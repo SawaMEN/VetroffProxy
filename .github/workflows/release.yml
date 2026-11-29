@@ -145,6 +145,7 @@ jobs:
           name: nss-${{ matrix.arch }}-archive
           path: dist/*
           if-no-files-found: error
+          retention-days: 3
   neqo:
     # Full native/release verification runs only for an explicit publish request.
     if: needs.request.outputs.publish == 'true'
@@ -252,7 +253,7 @@ jobs:
           name: unified-${{ matrix.arch }}-release-assets
           path: published/*
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 3
   publish:
     concurrency:
       group: publish-${{ needs.request.outputs.version }}
