@@ -75,3 +75,11 @@ The standalone SDK separates backend ownership from the session wrapper.
 Concurrent stop calls wait for the same cleanup and SOCKS worker completion.
 A controlled backend fixture verifies shutdown ordering. This is a preparatory
 interface, not a native Android Necko adapter or runtime qualification.
+
+## Sixth increment: Android source-build CI
+
+A dedicated CI workflow performs source-lock tests, real source preparation,
+native Android bootstrap and experimental compilation. Build provenance is
+retained separately from the candidate AAR. The target triple matches the
+locked Mozilla Android ARM64 configuration. Native compilation and on-device
+qualification remain unconfirmed until actual results are available.

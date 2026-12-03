@@ -19,7 +19,7 @@ class AndroidNeckoBuildTests(unittest.TestCase):
     def test_config_uses_native_android_project(self):
         config = android.mozconfig(Path("/tmp/gecko-android"), 4)
         self.assertIn("--enable-project=mobile/android", config)
-        self.assertIn("--target=aarch64", config)
+        self.assertIn("--target=aarch64-linux-android", config)
         self.assertNotIn("artifact", config)
         self.assertNotIn("enable-application=browser", config)
         for path, jobs in [(Path("/tmp/$(id)"), 2), (Path("/tmp/obj"), 0)]:
@@ -42,6 +42,15 @@ class AndroidNeckoBuildTests(unittest.TestCase):
             report = json.loads((out / "provenance.json").read_text())
             self.assertEqual(report["status"], "source-prepared")
             self.assertFalse(report["proxy_runtime_qualified"])
+
+    def test_native_build_rejects_stale_object_directory(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "source"
+            source.mkdir()
+            out = Path(folder) / "out"
+            (out / "obj").mkdir(parents=True)
+            with self.assertRaisesRegex(ValueError, "fresh Android object"):
+                android.build(source, out, 2, False)
 
     def test_package_validation(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -23,6 +23,16 @@ distinguishes preparation, compilation, packaging and archive checks.
 AArch64 ELF checks alone cannot prove Android/Bionic compatibility or device
 functionality. The experimental Android build is not yet validated.
 
+## Continuous integration
+
+The dedicated Android Necko source experiment workflow runs when its builder
+or pinned patches change. It first runs offline tests and verifies the actual
+locked source checkout, then bootstraps Mozilla's native Android toolchain and
+attempts compilation and packaging. Preparation evidence is uploaded before
+compilation. Any produced AAR is experimental and not a VetroffProxy runtime.
+No release is published by this workflow. The first run may expose toolchain,
+runner disk, patch portability or Gradle packaging issues.
+
 ## SDK lifecycle boundary
 
 The standalone SDK now owns a backend interface for SOCKS serving, status,

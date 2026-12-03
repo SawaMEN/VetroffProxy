@@ -23,7 +23,7 @@ def mozconfig(objdir, jobs):
     return f"""mk_add_options MOZ_OBJDIR={objdir}
 mk_add_options MOZ_MAKE_FLAGS=-j{jobs}
 ac_add_options --enable-project=mobile/android
-ac_add_options --target=aarch64
+ac_add_options --target=aarch64-linux-android
 ac_add_options --disable-debug
 ac_add_options --disable-debug-symbols
 """
@@ -62,6 +62,8 @@ def build(source, out, jobs, prepare_only):
     if out == source or out.is_relative_to(source):
         raise ValueError("keep build configuration outside the source checkout")
     config_text = mozconfig(out / "obj", jobs)
+    if not prepare_only and (out / "obj").exists():
+        raise ValueError("use a fresh Android object directory for native compilation")
     lock = build_necko.load_lock()
     # Reuse the pinned source/patch integrity contract, not the Linux
     # executable or its platform qualification. Android remains experimental.
@@ -103,6 +105,11 @@ def build(source, out, jobs, prepare_only):
         raise ValueError("expected one GeckoView AAR; use a clean object directory")
     archive = candidates[0]
     provenance["libraries"] = inspect_aar(archive)
+    # Keep one predictable artifact path independent of Gradle variant naming.
+    import shutil
+    packaged = out / "geckoview-android-arm64.aar"
+    shutil.copyfile(archive, packaged)
+    archive = packaged
     provenance["aar"] = {"name": archive.name,
                          "sha256": build_necko.sha256(archive)}
     provenance["status"] = "archive-checked-not-runtime-tested"
