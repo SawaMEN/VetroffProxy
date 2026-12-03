@@ -15,7 +15,7 @@ public final class ModuleApiSmoke {
         try {
             long port = session.startSOCKS();
             session.notifyNetworkChange();
-            return port + ":" + session.statusJSON() + ":" + session.lastError();
+            return port + ":" + session.statusJSON() + ":" + session.lastError() + ":" + session.lifecycleJSON();
         } finally {
             session.stop();
         }

@@ -75,3 +75,12 @@ constructor, versioned constructor, bounded constructor, status and lifecycle
 method signatures. Missing or incompatible bindings fail compilation before
 the AAR can be published. This is a compile-only check, not an Android device
 test or validation of VPN connectivity.
+
+## Lifecycle snapshot
+
+`session.lifecycleJSON()` returns an atomic local state, SOCKS port (zero
+when unavailable), and a fixed diagnostic label. States are idle, running,
+stopping, stopped and failed. Running describes the local listener only,
+not remote reachability. An unexpected listener exit closes its socket and
+sets a diagnostic even if the backend returned nil. A successful restart
+clears the previous diagnostic. Existing status and stop methods remain.
