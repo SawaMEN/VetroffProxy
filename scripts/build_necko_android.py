@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Experimental Android ARM64 Gecko source build; not a proxy runtime yet."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import zipfile
+
+import build_necko
+
+
+TARGET = "android-arm64"
+
+
+def mozconfig(objdir, jobs):
+    if not re.fullmatch(r"[/A-Za-z0-9_.-]+", str(objdir)):
+        raise ValueError("Gecko object path must not contain shell metacharacters")
+    if not 1 <= jobs <= 16:
+        raise ValueError("Gecko jobs must be between 1 and 16")
+    return f"""mk_add_options MOZ_OBJDIR={objdir}
+mk_add_options MOZ_MAKE_FLAGS=-j{jobs}
+ac_add_options --enable-project=mobile/android
+ac_add_options --target=aarch64
+ac_add_options --disable-debug
+ac_add_options --disable-debug-symbols
+"""
+
+
+def inspect_aar(path):
+    """Check packaging and architecture, not native runtime functionality."""
+    import struct
+
+    with zipfile.ZipFile(path) as aar:
+        names = aar.namelist()
+        if len(names) != len(set(names)):
+            raise ValueError("duplicate GeckoView archive entry")
+        libraries = [name for name in names
+                     if name.startswith("jni/") and name.endswith(".so")]
+        if not libraries or any(not name.startswith("jni/arm64-v8a/")
+                                for name in libraries):
+            raise ValueError("expected only Android ARM64 native libraries")
+        required = {"jni/arm64-v8a/libxul.so",
+                    "jni/arm64-v8a/libmozglue.so"}
+        if not required <= set(libraries) or "classes.jar" not in names:
+            raise ValueError("missing GeckoView runtime or Java API")
+        for name in libraries:
+            with aar.open(name) as stream:
+                header = stream.read(64)
+            if (len(header) != 64 or header[:7] != b"\x7fELF\x02\x01\x01"
+                    or struct.unpack_from("<H", header, 16)[0] != 3
+                    or struct.unpack_from("<H", header, 18)[0] != 183
+                    or struct.unpack_from("<I", header, 20)[0] != 1):
+                raise ValueError("invalid Android AArch64 shared object: " + name)
+        return sorted(libraries)
+
+
+def build(source, out, jobs, prepare_only):
+    source, out = source.resolve(), out.resolve()
+    if out == source or out.is_relative_to(source):
+        raise ValueError("keep build configuration outside the source checkout")
+    config_text = mozconfig(out / "obj", jobs)
+    lock = build_necko.load_lock()
+    # Reuse the pinned source/patch integrity contract, not the Linux
+    # executable or its platform qualification. Android remains experimental.
+    build_necko.prepare(source, lock)
+    out.mkdir(parents=True, exist_ok=True)
+    config = out / "mozconfig"
+    config.write_text(config_text)
+    provenance = {
+        "schema": 1,
+        "target_platform": TARGET,
+        "source_revision": lock["revision"],
+        "source_lock_sha256": build_necko.sha256(build_necko.LOCK),
+        "mozconfig_sha256": build_necko.sha256(config),
+        "status": "source-prepared",
+        "proxy_runtime_qualified": False,
+    }
+    manifest = out / "provenance.json"
+
+    def record():
+        manifest.write_text(json.dumps(provenance, indent=2) + "\n")
+
+    record()
+    if prepare_only:
+        return
+    env = os.environ.copy()
+    env["MOZCONFIG"] = str(config)
+    env["MOZ_OBJDIR"] = str(out / "obj")
+    env.pop("MOZ_ARTIFACT_BUILDS", None)
+    mach = [sys.executable, str(source / "mach"), "--no-interactive"]
+    build_necko.run(mach + ["build"], source, env=env)
+    provenance["status"] = "compiled-not-packaged"
+    record()
+    build_necko.run(mach + ["package"], source, env=env)
+    build_necko.run(mach + ["android", "archive-geckoview"], source, env=env)
+    provenance["status"] = "packaged-not-verified"
+    record()
+    candidates = sorted((out / "obj/gradle/build/mobile/android/geckoview/outputs/aar").glob("*.aar"))
+    if len(candidates) != 1:
+        raise ValueError("expected one GeckoView AAR; use a clean object directory")
+    archive = candidates[0]
+    provenance["libraries"] = inspect_aar(archive)
+    provenance["aar"] = {"name": archive.name,
+                         "sha256": build_necko.sha256(archive)}
+    provenance["status"] = "archive-checked-not-runtime-tested"
+    record()
+    print(archive)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", required=True, type=Path)
+    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--prepare-only", action="store_true")
+    args = parser.parse_args()
+    build(args.source, args.out, args.jobs, args.prepare_only)
+
+
+if __name__ == "__main__":
+    main()

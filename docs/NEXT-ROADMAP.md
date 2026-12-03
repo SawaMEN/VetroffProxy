@@ -60,3 +60,11 @@ A session snapshot test verifies the limit actually reaches the core.
 
 No native Android Mozilla build, adaptive transport implementation or
 new wire version is provided by this increment.
+
+## Fourth increment: Android Gecko source-build preparation
+
+The experimental Android builder reuses the pinned source and patch checks
+but generates a separate ARM64 mobile mozconfig. Archive validation checks
+native libraries and ABI; provenance does not mark the proxy qualified.
+See [Android Necko](ANDROID-NECKO.md). The native source build and Android
+runtime adapter are still outstanding.
