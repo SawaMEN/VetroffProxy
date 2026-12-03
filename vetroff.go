@@ -85,6 +85,11 @@ type ClientConfig struct {
 	Bond                   bool   // Bond lanes across explicitly trusted servers.
 	BondDiscover           bool   // Discover lanes from the primary server.
 	BondPipeline           int    // 0 (auto), 4 or 8.
+
+	// OuterDialContext opens only the physical HTTPS carrier socket. Optional;
+	// requires builtin Go TLS with h2-connect or h2-post and no Bond.
+	// TLS verification and original HTTP authority remain owned by the SDK.
+	OuterDialContext func(context.Context, string, string) (net.Conn, error)
 }
 
 // Client is configured at construction and may be shared by concurrent callers.
@@ -102,6 +107,9 @@ type Client struct {
 }
 
 func NewClient(config ClientConfig) (*Client, error) {
+	if config.OuterDialContext != nil && (config.TLSBackend != "go" || (config.Engine != "" && config.Engine != "builtin") || config.Bond || config.BondDiscover || config.BrowserProfile != "" || config.QUICBackend != "" || config.H3Fallback != "" || (config.Transport != "" && config.Transport != "h2-connect" && config.Transport != "h2-post")) {
+		return nil, errors.New("custom outer dialer requires builtin Go HTTP/2 without Bond")
+	}
 	if err := stealth.ValidateTimingJitter(config.TimingJitter, config.AdaptivePadding); err != nil {
 		return nil, err
 	}
@@ -158,6 +166,11 @@ func NewClient(config ClientConfig) (*Client, error) {
 	}
 	if err = core.SetXHTTPSettings(config.XHTTPPath, config.XHTTPHost); err != nil {
 		return nil, err
+	}
+	if config.OuterDialContext != nil {
+		if err = core.SetOuterDialer(config.OuterDialContext); err != nil {
+			return nil, err
+		}
 	}
 	if err = core.SetFallbackServers(config.FallbackServers); err != nil {
 		return nil, err

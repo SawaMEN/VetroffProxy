@@ -56,7 +56,7 @@ def payload_name(os):
             "android": "vetroff-tun.aar"}[os]
 
 
-def pack(inputs, output, version, commit, gvisor_license, wintun_license):
+def pack(inputs, output, version, commit, gvisor_license, wintun_license, netipx_license):
     validate_version(version)
     output.mkdir(parents=True, exist_ok=True)
     for os, arch in TARGETS:
@@ -70,6 +70,8 @@ def pack(inputs, output, version, commit, gvisor_license, wintun_license):
                     "gVisor-LICENSE": gvisor_license.read_bytes()}
         if os == "windows":
             contents["Wintun-Go-LICENSE"] = wintun_license.read_bytes()
+            contents["WFP-LICENSE"] = (ROOT / "host/tun/wintunhost/licenses/WFP-LICENSE").read_bytes()
+            contents["netipx-LICENSE"] = netipx_license.read_bytes()
         import hashlib
         metadata = dict(schema=1, version=version, commit=commit, os=os, arch=arch,
                         files={k: hashlib.sha256(v).hexdigest() for k, v in contents.items()})
@@ -95,7 +97,7 @@ def verify(folder, version, commit):
         with zipfile.ZipFile(path) as z:
             expected = {payload_name(os), "README.md", "LICENSE", "gVisor-LICENSE", "manifest.json"}
             if os == "windows":
-                expected.add("Wintun-Go-LICENSE")
+                expected.update({"Wintun-Go-LICENSE", "WFP-LICENSE", "netipx-LICENSE"})
             if set(z.namelist()) != expected or len(z.namelist()) != len(expected):
                 raise ValueError("unexpected TUN archive contents")
             manifest = json.loads(z.read("manifest.json"))
@@ -108,9 +110,9 @@ def verify(folder, version, commit):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
-    for name in ("input", "output", "gvisor-license", "wintun-license"):
+    for name in ("input", "output", "gvisor-license", "wintun-license", "netipx-license"):
         p.add_argument("--" + name, type=Path, required=True)
     p.add_argument("--version", required=True)
     p.add_argument("--commit", required=True)
     a = p.parse_args()
-    pack(a.input, a.output, a.version, a.commit, a.gvisor_license, a.wintun_license)
+    pack(a.input, a.output, a.version, a.commit, a.gvisor_license, a.wintun_license, a.netipx_license)

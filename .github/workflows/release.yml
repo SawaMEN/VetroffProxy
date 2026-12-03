@@ -227,7 +227,8 @@ jobs:
           set -euo pipefail
           gvisor=$(cd host/tun && go mod download -json gvisor.dev/gvisor | python3 -c 'import json,sys; print(json.load(sys.stdin)["Dir"])')
           wintun=$(cd host/tun && go mod download -json golang.zx2c4.com/wintun | python3 -c 'import json,sys; print(json.load(sys.stdin)["Dir"])')
-          python3 scripts/tun_release_assets.py --input tun-input --output tun-assets --version "$RELEASE_TAG" --commit "$GITHUB_SHA" --gvisor-license "$gvisor/LICENSE" --wintun-license "$wintun/LICENSE"
+          netipx=$(cd host/tun && go mod download -json go4.org/netipx | python3 -c 'import json,sys; print(json.load(sys.stdin)["Dir"])')
+          python3 scripts/tun_release_assets.py --input tun-input --output tun-assets --version "$RELEASE_TAG" --commit "$GITHUB_SHA" --gvisor-license "$gvisor/LICENSE" --wintun-license "$wintun/LICENSE" --netipx-license "$netipx/LICENSE"
       - uses: actions/upload-artifact@v4
         with:
           name: tun-platform-release-assets

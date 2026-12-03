@@ -33,7 +33,8 @@ import (
 // Client exposes local SOCKS5 TCP over the selected native HTTPS transport.
 // NSS is the default in NSS-tagged Linux builds for TCP transports; HTTP/3 defaults to Go QUIC; explicit Neqo uses NSS.
 type Client struct {
-	managed *managedTransport
+	managed   *managedTransport
+	outerDial contextDial
 	// RequireProtocolNegotiation rejects peers without draft/capability confirmation.
 	// Set before concurrent use. False preserves explicitly chosen builtin behavior.
 	RequireProtocolNegotiation bool
@@ -158,16 +159,20 @@ func newGoTransport(config *tls.Config) *http.Transport {
 	t, _ := newGoTransportWithProfile(config, "")
 	return t
 }
-func newGoTransportWithProfile(config *tls.Config, profile string) (*http.Transport, error) {
+func newGoTransportWithProfile(config *tls.Config, profile string, custom ...contextDial) (*http.Transport, error) {
+	dial := (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	if len(custom) != 0 && custom[0] != nil {
+		dial = custom[0]
+	}
 	protocols := new(http.Protocols)
 	protocols.SetHTTP2(true)
 	t := &http.Transport{
 		Protocols: protocols,
 		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return dialGoH2(ctx, network, addr, config)
+			return dialGoH2(ctx, network, addr, config, dial)
 		},
 		TLSClientConfig:   config.Clone(),
-		DialContext:       (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		DialContext:       dial,
 		ForceAttemptHTTP2: true, DisableCompression: true,
 		MaxIdleConns: 64, MaxIdleConnsPerHost: 16,
 		IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 10 * time.Second,
@@ -232,13 +237,28 @@ func (c *Client) SetTLSBackend(name string) error {
 		nodePolicies = old.nodePolicies
 		old.mu.Unlock()
 	}
-	transport, err := makeNativeTransport(c.nativeTransport, resolved, c.tlsConfig, basicAuth(c.Username, c.Password), c.xhttpSettings, c.h2ReceiveProfile, c.tlsClientProfile, c.quic)
+	transport, err := makeNativeTransport(c.nativeTransport, resolved, c.tlsConfig, basicAuth(c.Username, c.Password), c.xhttpSettings, c.h2ReceiveProfile, c.tlsClientProfile, c.quic, c.outerDial)
 	if err != nil {
 		return err
 	}
 	c.transport.CloseIdleConnections()
-	c.transport = &identityPool{base: transport, config: c.tlsConfig.Clone(), backend: resolved, mode: c.nativeTransport, quic: c.quic, h2ReceiveProfile: c.h2ReceiveProfile, tlsClientProfile: c.tlsClientProfile, xhttpSettings: c.xhttpSettings, auth: basicAuth(c.Username, c.Password), primary: c.ServerURL.Scheme + "://" + c.ServerURL.Host, policy: c.identity, nodePolicies: nodePolicies, entries: make(map[string]identityEntry), monitor: c.nodeMetrics}
+	c.transport = &identityPool{base: transport, config: c.tlsConfig.Clone(), backend: resolved, mode: c.nativeTransport, quic: c.quic, outerDial: c.outerDial, h2ReceiveProfile: c.h2ReceiveProfile, tlsClientProfile: c.tlsClientProfile, xhttpSettings: c.xhttpSettings, auth: basicAuth(c.Username, c.Password), primary: c.ServerURL.Scheme + "://" + c.ServerURL.Host, policy: c.identity, nodePolicies: nodePolicies, entries: make(map[string]identityEntry), monitor: c.nodeMetrics}
 	c.backend = name
+	return nil
+}
+
+// SetOuterDialer configures a restricted Go HTTP/2 carrier before Prepare.
+// It is not safe to change during concurrent use.
+func (c *Client) SetOuterDialer(dial contextDial) error {
+	if dial == nil || c.managed != nil || c.backend != "go" || (c.nativeTransport != "" && c.nativeTransport != "h2-connect" && c.nativeTransport != "h2-post") || c.bondClient != nil || c.bondDiscovery != nil {
+		return errors.New("outer dialer requires builtin Go HTTP/2 without Bond")
+	}
+	old := c.outerDial
+	c.outerDial = dial
+	if err := c.SetTLSBackend(c.backend); err != nil {
+		c.outerDial = old
+		return err
+	}
 	return nil
 }
 
