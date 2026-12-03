@@ -79,6 +79,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go test -mod=readonly ./... -count=1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Register narrow dynamic WFP test rules
+        run: |
+          $env:VETROFF_WFP_TEST = "1"
+          go test -mod=readonly ./wintunhost -run TestWFPNarrowRegistration -v -count=1 -timeout=90s
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build Windows AMD64 and ARM64
         run: |
           go build -mod=readonly -o vetroff-tun.exe .
@@ -118,7 +123,7 @@ jobs:
       - name: Open and close a fresh utun
         run: |
           go test -mod=readonly -c -o /tmp/vetroff-utun.test ./utunhost
-          sudo env VETROFF_UTUN_TEST=1 /tmp/vetroff-utun.test -test.run 'TestUTUNOpen|TestManagedRouteSmoke' -test.v
+          sudo env VETROFF_UTUN_TEST=1 /tmp/vetroff-utun.test -test.run 'TestUTUNOpen|TestManagedRouteSmoke|TestPFGuardSyntax' -test.v
       - uses: actions/upload-artifact@v4
         with:
           name: vetroff-native-tun-macos

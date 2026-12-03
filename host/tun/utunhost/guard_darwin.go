@@ -31,6 +31,9 @@ func pf(ctx context.Context, input string, args ...string) (string, error) {
 	cmd.Stdin = strings.NewReader(input)
 	out, err := cmd.Output()
 	if err != nil {
+		if exit, ok := err.(*exec.ExitError); ok {
+			return "", fmt.Errorf("pfctl: %w: %s", err, strings.TrimSpace(string(exit.Stderr)))
+		}
 		return "", fmt.Errorf("pfctl: %w", err)
 	}
 	return strings.TrimSpace(string(out)), nil

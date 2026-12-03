@@ -94,3 +94,5 @@ crash behavior are not guaranteed. The guard can interrupt connectivity and
 must only be tested on a disposable machine with local console access. It
 does not flush other firewall rules or connection states. It is not yet a
 complete leak-prevention or persistent fail-closed kill switch.
+
+The CI smoke test registers real WFP filters restricted to documentation-only IPs, checks enumeration and dynamic cleanup. It does not activate the global guard or verify live VPN traffic.

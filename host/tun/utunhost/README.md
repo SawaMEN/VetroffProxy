@@ -96,3 +96,5 @@ crash behavior are not guaranteed. The guard can interrupt connectivity and
 must only be tested on a disposable machine with local console access. It
 does not flush other firewall rules or connection states. It is not yet a
 complete leak-prevention or persistent fail-closed kill switch.
+
+The privileged CI smoke test validates the generated rules with the native PF parser in no-change mode. It does not activate the guard or verify live VPN traffic.
