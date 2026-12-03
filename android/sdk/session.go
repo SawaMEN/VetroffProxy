@@ -30,6 +30,7 @@ type Session struct {
 	stopDone  chan struct{}
 	stopErr   error
 	lastErr   string
+	onStopped func(vetroff.ClientSnapshot)
 }
 
 // NewSession validates a canonical vetroff:// link, including its credentials.
@@ -178,6 +179,9 @@ func (s *Session) Stop() error {
 	}
 	if serveDone != nil {
 		<-serveDone
+	}
+	if s.onStopped != nil && client != nil {
+		s.onStopped(client.Snapshot())
 	}
 	s.mu.Lock()
 	s.stopErr = err

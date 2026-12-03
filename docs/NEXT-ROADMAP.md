@@ -94,3 +94,20 @@ exercise actual H3 and certificate/lifecycle behavior; no security or network
 assertions are skipped. This is a test infrastructure change, not a production
 transport performance improvement. The Android Necko build is a separate CI
 job and its native qualification remains outstanding.
+
+## Opt-in adaptive session creation
+
+`Androidsdk.newAdaptiveSessions(link, "h3-connect")` creates a bounded
+host-side selector for a strict Go TLS H2 CONNECT profile. The alternate must
+be the corresponding H2/H3 CONNECT or POST carrier. Call
+`factory.newSession(link)` and stop it before requesting the next session.
+The exact original link must be provided on each call; the selector retains
+only its digest. It does not open probes, migrate live streams or replay data.
+
+Completed sessions contribute TCP setup observations (at least three samples).
+The selector expires quality after two minutes, uses a 20% preference margin,
+and can sample the approved alternate on a subsequent session. Terminal TLS,
+protocol, peer or unclassified errors block further factory use. Network
+changes clear only quality history. The caller must report confirmed OS route
+changes to both the factory and active session. This is not a per-stream
+adaptive scheduler and does not support native Mozilla engines yet.

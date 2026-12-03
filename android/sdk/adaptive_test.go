@@ -1,0 +1,110 @@
+package androidsdk
+
+import (
+	"testing"
+	"time"
+
+	"github.com/SawaMEN/VetroffProxy/internal/contract"
+	"github.com/SawaMEN/VetroffProxy/internal/enginestatus"
+	"github.com/SawaMEN/VetroffProxy/internal/profile"
+)
+
+func adaptiveLink(t *testing.T, strict bool) string {
+	t.Helper()
+	p := profile.Config{
+		Version: 1, Servers: []string{"https://example.com"},
+		Username: "test", Password: "private-test-password",
+		Transport: "h2-connect", TLSBackend: "go",
+	}
+	if strict {
+		p.ProtocolPolicy = contract.ProtocolStrict
+	}
+	link, err := profile.Encode(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return link
+}
+
+func TestAdaptiveSessionsPolicyAndLifecycle(t *testing.T) {
+	link := adaptiveLink(t, true)
+	for _, alternate := range []string{"wss", "h3-post", "h2-connect", ""} {
+		if _, err := NewAdaptiveSessions(link, alternate); err == nil {
+			t.Fatalf("accepted incompatible carrier %q", alternate)
+		}
+	}
+	if _, err := NewAdaptiveSessions(adaptiveLink(t, false), "h3-connect"); err == nil {
+		t.Fatal("accepted non-strict profile")
+	}
+	a, err := NewAdaptiveSessions(link, "h3-connect")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.NewSession(adaptiveLink(t, false)); err == nil {
+		t.Fatal("accepted changed profile")
+	}
+	s, err := a.NewSession(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Stop() })
+	if _, err := a.NewSession(link); err == nil {
+		t.Fatal("concurrent session accepted")
+	}
+	if got := s.client.Snapshot().Transport.Transport; got != "h2-connect" {
+		t.Fatalf("unexpected cold carrier %q", got)
+	}
+	if err := s.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	s2, err := a.NewSession(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Stop()
+}
+
+func TestAdaptiveQualityAndTerminalFailure(t *testing.T) {
+	now := time.Now()
+	a := &AdaptiveSessions{}
+	if a.choose(now) != 0 {
+		t.Fatal("cold start changed configured carrier")
+	}
+	a.finish(0, 0, enginestatus.Operations{TCP: enginestatus.OperationStats{
+		Succeeded: 3, TotalDurationUS: 300000,
+	}}, now)
+	if a.choose(now) != 1 {
+		t.Fatal("alternate was not selected for an authorized future session")
+	}
+	a.chosen = 1
+	a.finish(1, 0, enginestatus.Operations{TCP: enginestatus.OperationStats{
+		Succeeded: 3, TotalDurationUS: 60000,
+	}}, now)
+	if a.choose(now) != 1 {
+		t.Fatal("better observed carrier not retained")
+	}
+	a.finish(1, 0, enginestatus.Operations{TCP: enginestatus.OperationStats{
+		Failed: 3, TotalDurationUS: 300000,
+		Failures: enginestatus.Failures{Timeout: 3},
+	}}, now)
+	if a.choose(now) != 0 {
+		t.Fatal("timed-out carrier retained despite better measurements")
+	}
+	a.NetworkChanged()
+	if a.choose(now) != 0 {
+		t.Fatal("network change retained old carrier quality")
+	}
+	a.finish(1, 0, enginestatus.Operations{TCP: enginestatus.OperationStats{
+		Succeeded: 3, TotalDurationUS: 60000,
+	}}, now)
+	if a.quality[1].samples != 0 {
+		t.Fatal("old network observations were accepted")
+	}
+	a.finish(1, 0, enginestatus.Operations{UDPStream: enginestatus.OperationStats{
+		Failures: enginestatus.Failures{Trust: 1},
+	}}, now)
+	a.NetworkChanged()
+	if !a.blocked {
+		t.Fatal("network change cleared terminal failure")
+	}
+}
