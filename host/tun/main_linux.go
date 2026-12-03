@@ -1,0 +1,144 @@
+//go:build linux
+
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"os/signal"
+	"regexp"
+	"strings"
+	"syscall"
+
+	vetroff "github.com/SawaMEN/VetroffProxy"
+	"golang.org/x/sys/unix"
+)
+
+var validName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_.-]{0,14}$`)
+
+func validateDevice(name string, mtu int) error {
+	if !validName.MatchString(name) || name == "lo" {
+		return errors.New("invalid Linux TUN name")
+	}
+	if mtu < 1280 || mtu > 9000 {
+		return errors.New("MTU must be 1280..9000")
+	}
+	return nil
+}
+
+// Open a TUN device with no extra packet information header. The caller owns fd.
+func openDevice(name string) (int, error) {
+	fd, err := unix.Open("/dev/net/tun", unix.O_RDWR|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return -1, err
+	}
+	ifr, err := unix.NewIfreq(name)
+	if err == nil {
+		ifr.SetUint16(unix.IFF_TUN | unix.IFF_NO_PI)
+		err = unix.IoctlIfreq(fd, unix.TUNSETIFF, ifr)
+	}
+	if err != nil {
+		unix.Close(fd)
+		return -1, err
+	}
+	return fd, nil
+}
+
+func readLink(path string) (string, error) {
+	// O_NOFOLLOW + fstat avoid symlink and check/use races. O_NONBLOCK avoids FIFO hangs.
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return "", errors.New("cannot open private connection file")
+	}
+	f := os.NewFile(uintptr(fd), "connection")
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+		return "", errors.New("connection file must be regular and owner-only")
+	}
+	const limit = 1 << 20
+	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || len(raw) > limit {
+		return "", errors.New("cannot read private connection file")
+	}
+	return strings.TrimSpace(string(raw)), nil
+}
+
+func run(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("vetroff-tun", flag.ContinueOnError)
+	name := fs.String("device", "vetroff0", "Linux TUN interface")
+	mtu := fs.Int("mtu", 1500, "configured interface MTU")
+	linkFile := fs.String("link-file", "", "private connection file")
+	ca := fs.String("ca-cert", "", "additional trusted CA PEM")
+	tcpOnly := fs.Bool("tcp-only", false, "disable UDP forwarding")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 || *linkFile == "" {
+		return errors.New("--link-file is required; unexpected positional arguments are not allowed")
+	}
+	if err := validateDevice(*name, *mtu); err != nil {
+		return err
+	}
+	link, err := readLink(*linkFile)
+	if err != nil {
+		return err
+	}
+	cfg, err := vetroff.ClientConfigFromLink(link)
+	if err != nil {
+		return errors.New("invalid connection profile")
+	}
+	cfg.CACertFile = *ca
+	if *tcpOnly {
+		cfg.EnableUDP = false
+		cfg.UDPStreaming = false
+	}
+	client, err := vetroff.NewClient(cfg)
+	if err != nil {
+		return errors.New("cannot initialize VetroffProxy client")
+	}
+	defer client.Close()
+	fd, err := openDevice(*name)
+	if err != nil {
+		return fmt.Errorf("open TUN: %w", err)
+	}
+	defer unix.Close(fd)
+	ifaceMTU, err := deviceMTU(*name)
+	if err != nil {
+		return err
+	}
+	if ifaceMTU != *mtu {
+		return errors.New("TUN interface MTU differs from --mtu; configure interface first")
+	}
+	return serve(ctx, fd, uint32(*mtu), client, cfg.EnableUDP)
+}
+
+func deviceMTU(name string) (int, error) {
+	s, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return 0, err
+	}
+	defer unix.Close(s)
+	ifr, err := unix.NewIfreq(name)
+	if err != nil {
+		return 0, err
+	}
+	if err := unix.IoctlIfreq(s, unix.SIOCGIFMTU, ifr); err != nil {
+		return 0, err
+	}
+	return int(ifr.Uint32()), nil
+}
+
+func main() {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	if err := run(ctx, os.Args[1:]); err != nil && !errors.Is(err, flag.ErrHelp) {
+		log.Print(err)
+		os.Exit(1)
+	}
+}
