@@ -91,3 +91,5 @@ reboot or cover time before activation. DoH/DoT are not rewritten.
 The real network behavior still requires end-to-end testing.
 
 For Windows, see the experimental [Wintun host](wintunhost/README.md).
+
+For macOS, see the experimental [utun host](utunhost/README.md).
