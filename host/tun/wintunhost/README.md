@@ -31,3 +31,19 @@ UDP requires server support. Windows ACL ownership is not verified by this
 prototype; keep the profile private. Building the executable is not proof
 of driver initialization or end-to-end forwarding. Driver/device tests,
 automatic routing, loop prevention and WFP leak protection remain open.
+
+## Opt-in managed split routes (new experimental mode)
+
+Repeat --route with explicitly selected CIDRs, e.g. --route 192.0.2.222/32.
+The host configures its fresh interface's address and MTU, adds selected
+routes, and removes successful additions on normal exit or setup failure.
+Only numeric HTTPS primary/fallback IPs outside every selected prefix are
+accepted; Bond profiles and broad/default routes are refused. Configure a
+valid TLS identity for the numeric endpoint. The original manual mode is
+unchanged when no --route flags are supplied. Existing exact routes are
+not intentionally replaced. Use a fresh adapter name; the official Wintun DLL is still required.
+This is split routing, not per-app routing or a device-wide VPN. System DNS,
+firewall/kill switch, socket binding, roaming and domain-based upstreams
+remain unsupported. Traffic outside the chosen prefixes is not protected.
+Crash or external route edits may require manual recovery; avoid concurrent
+network changes during setup. Test narrow prefixes first on a disposable host.

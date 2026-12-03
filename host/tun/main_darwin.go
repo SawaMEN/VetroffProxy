@@ -16,6 +16,7 @@ import (
 
 	vetroff "github.com/SawaMEN/VetroffProxy"
 	"github.com/SawaMEN/VetroffProxy/host/tun/engine"
+	"github.com/SawaMEN/VetroffProxy/host/tun/routing"
 	"github.com/SawaMEN/VetroffProxy/host/tun/utunhost"
 	"golang.org/x/sys/unix"
 )
@@ -48,6 +49,8 @@ func runDarwin(ctx context.Context, args []string) (result error) {
 	tcpOnly := fs.Bool("tcp-only", false, "disable UDP forwarding")
 	dns4 := fs.String("dns4", "", "remote IPv4 resolver")
 	dns6 := fs.String("dns6", "", "remote IPv6 resolver")
+	var routes routing.Plan
+	fs.Var(&routes, "route", "explicit CIDR to capture (repeatable; numeric upstreams only)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -69,6 +72,12 @@ func runDarwin(ctx context.Context, args []string) (result error) {
 	if err != nil {
 		return errors.New("invalid connection profile")
 	}
+	if err := routes.ValidateEndpoints(cfg.ServerURL, cfg.FallbackServers, cfg.Bond); err != nil {
+		return err
+	}
+	if err := routes.CheckAddresses(); err != nil {
+		return err
+	}
 	cfg.CACertFile = *ca
 	if *tcpOnly {
 		cfg.EnableUDP = false
@@ -84,7 +93,10 @@ func runDarwin(ctx context.Context, args []string) (result error) {
 		return err
 	}
 	defer func() { result = errors.Join(result, device.Close()) }()
-	return engine.ServePackets(ctx, device, uint32(*mtu), client, cfg.EnableUDP, dns, func(context.Context) (func() error, error) {
+	return engine.ServePackets(ctx, device, uint32(*mtu), client, cfg.EnableUDP, dns, func(ctx context.Context) (func() error, error) {
+		if len(routes) != 0 {
+			return device.Configure(ctx, *mtu, routes)
+		}
 		log.Print(fmt.Sprintf("utun adapter %q created; configure addresses, matching MTU and narrow test routes manually", device.Name()))
 		return func() error { return nil }, nil
 	})

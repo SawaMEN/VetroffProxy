@@ -118,7 +118,7 @@ jobs:
       - name: Open and close a fresh utun
         run: |
           go test -mod=readonly -c -o /tmp/vetroff-utun.test ./utunhost
-          sudo env VETROFF_UTUN_TEST=1 /tmp/vetroff-utun.test -test.run TestUTUNOpen -test.v
+          sudo env VETROFF_UTUN_TEST=1 /tmp/vetroff-utun.test -test.run 'TestUTUNOpen|TestManagedRouteSmoke' -test.v
       - uses: actions/upload-artifact@v4
         with:
           name: vetroff-native-tun-macos

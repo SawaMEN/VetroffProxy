@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"io"
 	"log"
 	"os"
@@ -13,6 +14,7 @@ import (
 
 	vetroff "github.com/SawaMEN/VetroffProxy"
 	"github.com/SawaMEN/VetroffProxy/host/tun/engine"
+	"github.com/SawaMEN/VetroffProxy/host/tun/routing"
 	"github.com/SawaMEN/VetroffProxy/host/tun/wintunhost"
 )
 
@@ -47,6 +49,8 @@ func runWindows(ctx context.Context, args []string) (result error) {
 	tcpOnly := fs.Bool("tcp-only", false, "disable UDP forwarding")
 	dns4 := fs.String("dns4", "", "remote IPv4 resolver")
 	dns6 := fs.String("dns6", "", "remote IPv6 resolver")
+	var routes routing.Plan
+	fs.Var(&routes, "route", "explicit CIDR to capture (repeatable; numeric upstreams only)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -68,6 +72,12 @@ func runWindows(ctx context.Context, args []string) (result error) {
 	if err != nil {
 		return errors.New("invalid connection profile")
 	}
+	if err := routes.ValidateEndpoints(cfg.ServerURL, cfg.FallbackServers, cfg.Bond); err != nil {
+		return err
+	}
+	if err := routes.CheckAddresses(); err != nil {
+		return err
+	}
 	cfg.CACertFile = *ca
 	if *tcpOnly {
 		cfg.EnableUDP = false
@@ -78,12 +88,20 @@ func runWindows(ctx context.Context, args []string) (result error) {
 		return errors.New("cannot initialize VetroffProxy client")
 	}
 	defer client.Close()
+	if len(routes) != 0 {
+		if _, err := net.InterfaceByName(*name); err == nil {
+			return errors.New("managed routes require a fresh Wintun adapter name")
+		}
+	}
 	device, err := wintunhost.Open(*name)
 	if err != nil {
 		return err
 	}
 	defer func() { result = errors.Join(result, device.Close()) }()
-	return engine.ServePackets(ctx, device, uint32(*mtu), client, cfg.EnableUDP, dns, func(context.Context) (func() error, error) {
+	return engine.ServePackets(ctx, device, uint32(*mtu), client, cfg.EnableUDP, dns, func(ctx context.Context) (func() error, error) {
+		if len(routes) != 0 {
+			return device.Configure(ctx, *name, *mtu, routes)
+		}
 		log.Print(fmt.Sprintf("Wintun adapter %q created; configure addresses and test routes manually", *name))
 		return func() error { return nil }, nil
 	})

@@ -33,3 +33,19 @@ Actual end-to-end forwarding and leak prevention still require testing.
 For GUI integration, use an appropriately entitled and signed
 NEPacketTunnelProvider with the packet flow API rather than launching this
 root CLI from the application. This CLI does not implement that extension.
+
+## Opt-in managed split routes (new experimental mode)
+
+Repeat --route with explicitly selected CIDRs, e.g. --route 192.0.2.222/32.
+The host configures its fresh interface's address and MTU, adds selected
+routes, and removes successful additions on normal exit or setup failure.
+Only numeric HTTPS primary/fallback IPs outside every selected prefix are
+accepted; Bond profiles and broad/default routes are refused. Configure a
+valid TLS identity for the numeric endpoint. The original manual mode is
+unchanged when no --route flags are supplied. Existing exact routes are
+not intentionally replaced. The utun socket owns interface configuration.
+This is split routing, not per-app routing or a device-wide VPN. System DNS,
+firewall/kill switch, socket binding, roaming and domain-based upstreams
+remain unsupported. Traffic outside the chosen prefixes is not protected.
+Crash or external route edits may require manual recovery; avoid concurrent
+network changes during setup. Test narrow prefixes first on a disposable host.
