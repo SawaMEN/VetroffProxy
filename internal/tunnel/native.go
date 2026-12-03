@@ -50,7 +50,7 @@ func (c *Client) SetTransport(mode string) error {
 	return nil
 }
 
-func makeNativeTransport(mode, backend string, config *tls.Config, auth string, settings xhttp.Settings, receiveProfile, clientProfile string, quic quicSettings) (tlsTransport, error) {
+func makeNativeTransport(mode, backend string, config *tls.Config, auth string, settings xhttp.Settings, receiveProfile, clientProfile string, quic quicSettings, custom ...contextDial) (tlsTransport, error) {
 	if err := nsstls.ValidateClientProfile(clientProfile); err != nil {
 		return nil, err
 	}
@@ -58,6 +58,23 @@ func makeNativeTransport(mode, backend string, config *tls.Config, auth string, 
 		return nil, i18n.Error("TLS client profile requires NSS")
 	}
 
+	if len(custom) != 0 && custom[0] != nil {
+		if backend != "go" || (mode != "" && mode != "h2-connect" && mode != "h2-post") || quic.backend == "neqo" || settings != (xhttp.Settings{}) {
+			return nil, errors.New("custom outer dialer is limited to builtin Go HTTP/2")
+		}
+		t, err := newGoTransportWithProfile(config, receiveProfile, custom[0])
+		if err != nil {
+			return nil, err
+		}
+		var selected tlsTransport = t
+		if quic.status != nil {
+			selected = observedTransport{tlsTransport: selected, status: quic.status, route: "h2"}
+		}
+		if mode == "h2-post" {
+			return postTransport{tlsTransport: selected, host: config.ServerName}, nil
+		}
+		return selected, nil
+	}
 	if quic.backend == "neqo" && !isH3Transport(mode) {
 		return nil, errors.New("Neqo requires h3-post or h3-connect")
 	}

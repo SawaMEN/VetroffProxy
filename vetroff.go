@@ -60,6 +60,10 @@ type ClientConfig struct {
 	BrowserProfile         string // Experimental local TLS/H2 preset: firefox-158; requires NSS, fails closed.
 	TLSBackend             string // Empty selects auto (NSS for TCP if available, Go for default H3); Neqo uses NSS.
 	Transport              string // Empty selects h2-connect.
+	// OuterDialContext opens only the physical HTTPS carrier socket. Optional;
+	// requires builtin Go TLS with h2-connect or h2-post and no Bond.
+	// TLS verification and original HTTP authority remain owned by the SDK.
+	OuterDialContext func(context.Context, string, string) (net.Conn, error)
 	QUICBackend            string // Empty/quic-go preserves the default; neqo is an opt-in build.
 	H3Fallback             string // Empty/none or h2; only before a Neqo HTTP request is created.
 	QUICHandshakeTimeout   time.Duration
@@ -102,6 +106,9 @@ type Client struct {
 }
 
 func NewClient(config ClientConfig) (*Client, error) {
+	if config.OuterDialContext != nil && (config.TLSBackend != "go" || (config.Engine != "" && config.Engine != "builtin") || config.Bond || config.BondDiscover || config.BrowserProfile != "" || config.QUICBackend != "" || config.H3Fallback != "" || (config.Transport != "" && config.Transport != "h2-connect" && config.Transport != "h2-post")) {
+		return nil, errors.New("custom outer dialer requires builtin Go HTTP/2 without Bond")
+	}
 	if err := stealth.ValidateTimingJitter(config.TimingJitter, config.AdaptivePadding); err != nil {
 		return nil, err
 	}
@@ -158,6 +165,11 @@ func NewClient(config ClientConfig) (*Client, error) {
 	}
 	if err = core.SetXHTTPSettings(config.XHTTPPath, config.XHTTPHost); err != nil {
 		return nil, err
+	}
+	if config.OuterDialContext != nil {
+		if err = core.SetOuterDialer(config.OuterDialContext); err != nil {
+			return nil, err
+		}
 	}
 	if err = core.SetFallbackServers(config.FallbackServers); err != nil {
 		return nil, err

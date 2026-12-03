@@ -5,9 +5,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"net"
 	"io"
 	"log"
+	"net"
 	"os"
 	"os/signal"
 	"strings"
@@ -49,6 +49,7 @@ func runWindows(ctx context.Context, args []string) (result error) {
 	tcpOnly := fs.Bool("tcp-only", false, "disable UDP forwarding")
 	dns4 := fs.String("dns4", "", "remote IPv4 resolver")
 	dns6 := fs.String("dns6", "", "remote IPv6 resolver")
+	outbound := fs.String("outbound-interface", "", "bind Go HTTP/2 carrier sockets to an existing physical interface")
 	var routes routing.Plan
 	fs.Var(&routes, "route", "explicit CIDR to capture (repeatable; numeric upstreams only)")
 	if err := fs.Parse(args); err != nil {
@@ -72,8 +73,23 @@ func runWindows(ctx context.Context, args []string) (result error) {
 	if err != nil {
 		return errors.New("invalid connection profile")
 	}
-	if err := routes.ValidateEndpoints(cfg.ServerURL, cfg.FallbackServers, cfg.Bond); err != nil {
-		return err
+	if *outbound == "" {
+		if err := routes.ValidateEndpoints(cfg.ServerURL, cfg.FallbackServers, cfg.Bond); err != nil {
+			return err
+		}
+	} else {
+		if strings.EqualFold(*outbound, *name) {
+			return errors.New("outbound interface must not be the TUN")
+		}
+		index, err := routing.InterfaceIndex(*outbound)
+		if err != nil {
+			return err
+		}
+		dial, err := routing.PrepareOuter(ctx, cfg.ServerURL, cfg.FallbackServers, net.DefaultResolver.LookupNetIP, routing.BoundDialer(index))
+		if err != nil {
+			return err
+		}
+		cfg.OuterDialContext = dial
 	}
 	if err := routes.CheckAddresses(); err != nil {
 		return err

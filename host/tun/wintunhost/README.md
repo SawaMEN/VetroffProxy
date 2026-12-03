@@ -47,3 +47,17 @@ firewall/kill switch, socket binding, roaming and domain-based upstreams
 remain unsupported. Traffic outside the chosen prefixes is not protected.
 Crash or external route edits may require manual recovery; avoid concurrent
 network changes during setup. Test narrow prefixes first on a disposable host.
+
+### Bound outer TCP carrier (experimental)
+
+Use --outbound-interface with the name of an existing up physical interface
+(e.g. Wi-Fi or Ethernet on Windows, en0 on macOS) and a profile explicitly
+using Go TLS with h2-connect or h2-post. Primary and fallback HTTPS origins
+are resolved once before route installation; only their pinned addresses and
+ports may be dialed, using OS interface-bound TCP sockets. TLS authority,
+certificate validation and HTTP origin remain unchanged. No unbound fallback
+is allowed. Restart on network or upstream DNS changes. Unsupported carriers
+(including NSS, QUIC, XHTTP, WSS, Necko and Bond) fail closed in this mode.
+The old numeric-only split route mode remains available without the flag.
+Default routes and system DNS/kill switch remain disabled pending integration
+verification; a successful compile is not proof of traffic isolation.

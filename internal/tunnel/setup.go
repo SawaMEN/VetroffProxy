@@ -222,9 +222,12 @@ func retryableSetupError(err error) bool {
 
 // The default net/http transport can otherwise fall back to HTTP/1.1. Require
 // h2 before sending any proxy authorization, matching the NSS backend policy.
-func dialGoH2(ctx context.Context, network, addr string, config *tls.Config) (net.Conn, error) {
-	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
-	raw, err := dialer.DialContext(ctx, network, addr)
+func dialGoH2(ctx context.Context, network, addr string, config *tls.Config, custom ...contextDial) (net.Conn, error) {
+	dial := (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	if len(custom) != 0 && custom[0] != nil {
+		dial = custom[0]
+	}
+	raw, err := dial(ctx, network, addr)
 	if err != nil {
 		return nil, err
 	}
