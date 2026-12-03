@@ -68,3 +68,57 @@ func TestStreamFrameRejectsInvalidAndTruncated(t *testing.T) {
 		t.Fatalf("accepted oversized header: %v", err)
 	}
 }
+
+func TestReadFrameIntoOwnershipAndBounds(t *testing.T) {
+	raw, err := Encode(Packet{Host: "127.0.0.1", Port: 53, Data: []byte("payload")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stream bytes.Buffer
+	if err := WriteFrame(&stream, raw); err != nil {
+		t.Fatal(err)
+	}
+	scratch := make([]byte, MaxDatagram)
+	got, err := ReadFrameInto(&stream, scratch[:0])
+	if err != nil || !bytes.Equal(raw, got) || &got[0] != &scratch[0] {
+		t.Fatalf("scratch not reused: %v", err)
+	}
+	var short bytes.Buffer
+	if err := WriteFrame(&short, raw); err != nil {
+		t.Fatal(err)
+	}
+	got, err = ReadFrameInto(&short, scratch[:1:1])
+	if err != nil || !bytes.Equal(raw, got) || &got[0] == &scratch[0] {
+		t.Fatalf("short scratch fallback failed: %v", err)
+	}
+}
+
+func BenchmarkReadFrameOwnership(b *testing.B) {
+	raw, _ := Encode(Packet{Host: "127.0.0.1", Port: 53, Data: make([]byte, 1024)})
+	var stream bytes.Buffer
+	if err := WriteFrame(&stream, raw); err != nil {
+		b.Fatal(err)
+	}
+	for _, reuse := range []bool{false, true} {
+		name := "owned"
+		if reuse {
+			name = "scratch"
+		}
+		b.Run(name, func(b *testing.B) {
+			var reader bytes.Reader
+			var scratch []byte
+			if reuse {
+				scratch = make([]byte, MaxDatagram)
+			}
+			b.ReportAllocs()
+			b.SetBytes(int64(len(raw)))
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				reader.Reset(stream.Bytes())
+				if _, err := ReadFrameInto(&reader, scratch); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

@@ -31,3 +31,18 @@ Do not load two incompatible Go or NSS runtimes in one host process.
 Run the existing Go race tests, Android AAR workflow, external SDK integration,
 and old/new wire tests before promoting an increment to main. Native Android
 support requires real device/emulator testing, not only ELF inspection.
+
+## Second increment: bounded data-path and module packaging checks
+
+- Strict negotiation uses bounded token searches instead of temporary maps;
+  exact draft-0 and capability validation are unchanged.
+- Single-node SOCKS UDP download and server upload reuse one owned frame
+  scratch buffer per synchronous reader. Queues and public ownership APIs
+  continue to receive independent allocations.
+- Android AAR validation checks the exact generated module/session class paths,
+  duplicate archive entries and truncated ELF headers.
+- Benchmarks compare owned/reused UDP frames and record negotiation allocations.
+  No speedup is asserted without measured results.
+
+All changes require CI verification. No new transport, wire version or
+Android native Mozilla backend is claimed by this increment.

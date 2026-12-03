@@ -114,8 +114,11 @@ func (s *Server) serveUDPStream(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
+	// This handler consumes the packet synchronously; queued replies own
+	// separate allocations, so the receive scratch never crosses goroutines.
+	scratch := make([]byte, udpproto.MaxDatagram)
 	for {
-		raw, err := udpproto.ReadFrame(r.Body)
+		raw, err := udpproto.ReadFrameInto(r.Body, scratch)
 		if err != nil {
 			if !errors.Is(err, io.EOF) {
 				frameError = err

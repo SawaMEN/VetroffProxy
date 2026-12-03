@@ -9,19 +9,26 @@ import zipfile
 def check(path):
     with zipfile.ZipFile(path) as aar:
         entries = aar.namelist()
+        if len(entries) != len(set(entries)):
+            raise ValueError("duplicate AAR entry")
         libraries = [n for n in entries if n.startswith("jni/") and n.endswith(".so")]
         if libraries != ["jni/arm64-v8a/libgojni.so"]:
             raise ValueError("expected only arm64-v8a libgojni.so; got " + str(libraries))
         if "classes.jar" not in entries:
             raise ValueError("missing Java API")
         elf = aar.read(libraries[0])
-        if elf[:4] != bytes([127, 69, 76, 70]) or elf[4] != 2 or elf[5] != 1:
+        if len(elf) < 64 or elf[:4] != bytes([127, 69, 76, 70]) or elf[4] != 2 or elf[5] != 1:
             raise ValueError("not ELF64 little-endian")
         if struct.unpack_from("<H", elf, 18)[0] != 183:
             raise ValueError("JNI binary is not AArch64")
         with zipfile.ZipFile(io.BytesIO(aar.read("classes.jar"))) as jar:
-            if not any(n.endswith("/Session.class") for n in jar.namelist()):
+            classes = jar.namelist()
+            if len(classes) != len(set(classes)):
+                raise ValueError("duplicate Java binding entry")
+            if "com/vetroff/androidsdk/Session.class" not in classes:
                 raise ValueError("missing Session binding")
+            if "com/vetroff/androidsdk/Androidsdk.class" not in classes:
+                raise ValueError("missing Androidsdk module binding")
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:

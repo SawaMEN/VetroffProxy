@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -181,4 +182,29 @@ func FuzzProtocolTokens(f *testing.F) {
 			t.Fatal("unbounded capabilities accepted")
 		}
 	})
+}
+
+func TestProtocolTokenBoundsAndNormalizedDuplicates(t *testing.T) {
+	for _, value := range []string{
+		"tcp, tcp", "a,b,c,d,e,f,g,h,i", "tcp,", "TCP", "tcp\r",
+		strings.Repeat("x", 33), strings.Repeat("a", 257),
+	} {
+		if _, ok := protocolTokens(value); ok {
+			t.Fatalf("invalid token list accepted: %q", value)
+		}
+	}
+	tokens, ok := protocolTokens("a, b,c,d,e,f,g,\th")
+	if !ok || len(tokens) != 8 || tokens[1] != "b" || tokens[7] != "h" {
+		t.Fatalf("valid bounded tokens rejected: %v", tokens)
+	}
+}
+
+func BenchmarkProtocolTokens(b *testing.B) {
+	const input = "tcp,udp-v1,udp-stream-v2,padding-initial-v1,padding-adaptive-v1"
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if _, ok := protocolTokens(input); !ok {
+			b.Fatal("valid token list rejected")
+		}
+	}
 }
