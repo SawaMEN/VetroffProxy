@@ -17,7 +17,7 @@ def gh(*args):
     return subprocess.check_output(['gh', *args], text=True).strip()
 
 
-def publish(version, commit, source, replace_commit, notes, directory):
+def publish(version, commit, source, replace_commit, notes, directory, with_tun=False):
     validate_version(version)
     if not re.fullmatch(r'[0-9a-f]{40}', commit):
         raise ValueError('invalid source commit')
@@ -25,6 +25,12 @@ def publish(version, commit, source, replace_commit, notes, directory):
     expected = {f'vetroff_{version.removeprefix("v")}_linux_{arch}.tar.gz' for arch in ('amd64', 'arm64')}
     if {p.name for p in archives} != expected:
         raise ValueError('exactly two architecture archives are required')
+    core_names = expected.copy()
+    if with_tun:
+        import tun_release_assets
+        tun_release_assets.verify(directory, version, commit)
+        expected |= tun_release_assets.names(version)
+        archives += sorted(directory.glob('*.zip'))
     if source not in ('request', 'tag', 'replacement'):
         raise ValueError('unsupported release source')
     if source != 'replacement':
@@ -55,7 +61,7 @@ def publish(version, commit, source, replace_commit, notes, directory):
 
     check_ref()
     previous = {a['name']: a['id'] for a in release['assets']}
-    if set(previous) != expected:
+    if set(previous) not in (core_names, expected):
         raise ValueError('unexpected published assets; refusing replacement')
     staged = {}
     backups = []
@@ -107,5 +113,6 @@ if __name__ == '__main__':
     for field in ('version', 'commit', 'source', 'notes', 'input'):
         parser.add_argument('--' + field, required=True, type=Path if field in ('notes', 'input') else str)
     parser.add_argument('--replace-commit', default='')
+    parser.add_argument('--with-tun', action='store_true')
     args = parser.parse_args()
-    publish(args.version, args.commit, args.source, args.replace_commit, args.notes, args.input)
+    publish(args.version, args.commit, args.source, args.replace_commit, args.notes, args.input, args.with_tun)

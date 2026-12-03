@@ -1,5 +1,6 @@
 name: Native TUN host
 on:
+  workflow_call:
   push:
     paths:
       - 'host/tun/**'

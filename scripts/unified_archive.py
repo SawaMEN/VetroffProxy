@@ -50,4 +50,14 @@ def unpack(source, destination, version, commit, archive_name=None):
         if (not isinstance(name, str) or not re.fullmatch(r"lib[A-Za-z0-9_.+-]+\.so", name)
                 or observed.get("lib/" + name) != digest):
             raise ValueError("NSS library digest mismatch: " + str(name))
+    # Old archives remain installable; new TUN bundles must contain all components.
+    tun_names = {"vetroff-tun", "tun-build.json", "TUN.md", "licenses/gVisor-LICENSE"}
+    if tun_names & observed.keys():
+        if not tun_names <= observed.keys():
+            raise ValueError("incomplete TUN bundle")
+        tun = contract.read_json(destination / "tun-build.json")
+        expected = dict(schema=1, version=version, commit=commit, goos="linux",
+                        goarch=arch, sha256=observed["vetroff-tun"])
+        if tun != expected or not (destination / "vetroff-tun").stat().st_mode & 0o111:
+            raise ValueError("TUN source identity or mode mismatch")
     return nss

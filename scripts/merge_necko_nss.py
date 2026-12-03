@@ -144,6 +144,34 @@ def merge_files(necko, nss):
     return manifest
 
 
+def add_tun(bundle, binary, license_file, version, commit, arch):
+    verify_elf(binary, "linux-" + arch)
+    additions = {
+        "vetroff-tun": binary,
+        "licenses/gVisor-LICENSE": license_file,
+        "TUN.md": ROOT / "host/tun/README.md",
+    }
+    manifest_path = bundle / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    for name, source in additions.items():
+        dest = bundle / name
+        if dest.exists() or not source.is_file() or source.is_symlink():
+            raise ValueError("invalid or colliding TUN component: " + name)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, dest)
+        dest.chmod(0o755 if name == "vetroff-tun" else 0o644)
+        manifest["files"][name] = sha(dest)
+    metadata = bundle / "tun-build.json"
+    if metadata.exists():
+        raise ValueError("TUN metadata collision")
+    metadata.write_text(json.dumps(dict(schema=1, version=version, commit=commit,
+                                        goos="linux", goarch=arch,
+                                        sha256=sha(bundle / "vetroff-tun")),
+                                   sort_keys=True, indent=2) + "\n")
+    manifest["files"]["tun-build.json"] = sha(metadata)
+    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+
+
 def make_archive(bundle, archive_path):
     archive_path.parent.mkdir(parents=True, exist_ok=True)
     created = False
@@ -170,7 +198,7 @@ def make_archive(bundle, archive_path):
     return sha(archive_path)
 
 
-def merge(necko_archive, nss_archive, output, version, commit, arch="amd64"):
+def merge(necko_archive, nss_archive, output, version, commit, arch="amd64", tun=None, tun_license=None):
     if arch not in ("amd64", "arm64"):
         raise ValueError("unsupported unified architecture")
     release_verify.validate_version(version)
@@ -200,6 +228,12 @@ def merge(necko_archive, nss_archive, output, version, commit, arch="amd64"):
         if meta["version"] != version or meta["commit"] != commit:
             raise ValueError("NSS source/version mismatch")
         merge_files(necko, nss)
+        if tun is not None:
+            if tun_license is None:
+                raise ValueError("TUN dependency license required")
+            add_tun(necko, tun, tun_license, version, commit, arch)
+        elif tun_license is not None:
+            raise ValueError("TUN license without binary")
         necko_bundle.verify(necko, "linux-" + arch)
         digest = make_archive(necko, output)
     return digest
@@ -213,8 +247,10 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--version", required=True)
     parser.add_argument("--commit", required=True)
+    parser.add_argument("--tun", type=Path)
+    parser.add_argument("--tun-license", type=Path)
     a = parser.parse_args()
-    print("Unified SHA-256:", merge(a.necko, a.nss, a.out, a.version, a.commit, a.arch))
+    print("Unified SHA-256:", merge(a.necko, a.nss, a.out, a.version, a.commit, a.arch, a.tun, a.tun_license))
 
 
 if __name__ == "__main__":

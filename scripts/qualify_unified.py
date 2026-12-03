@@ -50,6 +50,10 @@ def qualify(a):
             info.get('nss_version') != nss['runtime']['mozilla']['nss_version'] or
             not {'necko', 'mozilla', 'builtin'} <= set(info.get('transport_engines', []))):
         raise ValueError('actual combined binary differs from source/version/backends')
+    if a.require_tun:
+        if not (bundle / 'tun-build.json').is_file():
+            raise ValueError('release requires native TUN')
+        subprocess.run([str(bundle / 'vetroff-tun'), '--help'], timeout=15, check=True)
     subprocess.run([str(bundle/'vetroff-necko'), '--bundle', str(bundle), '--verify'],
                    timeout=60, check=True)
     result = dict(schema=1, status='verified-before-transfer-gates', platform='linux-'+a.arch,
@@ -62,6 +66,8 @@ def qualify(a):
                           'NSS-install', 'unified-install', 'rollback', 'immutable-reinstall',
                           'native-helper-verification'], binary=info,
                   scope='Actual archived and installed files; transfer gates run next on this installed bundle.')
+    if a.require_tun:
+        result['checks'].append('native-TUN-installed-help')
     with a.report.open('x') as f:
         json.dump(result, f, indent=2, sort_keys=True)
         f.write('\n')
@@ -75,6 +81,7 @@ if __name__ == '__main__':
     p.add_argument('--version',required=True)
     p.add_argument('--commit',required=True)
     p.add_argument('--arch',choices=('amd64','arm64'),required=True)
+    p.add_argument('--require-tun', action='store_true')
     a=p.parse_args()
     result=qualify(a)
     print('Verified native unified archive:',result['archive'],result['archive_sha256'])

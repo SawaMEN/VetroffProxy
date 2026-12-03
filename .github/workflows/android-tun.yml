@@ -1,6 +1,7 @@
 name: Android native TUN AAR
 
 on:
+  workflow_call:
   push:
     paths:
       - 'host/tun/**'

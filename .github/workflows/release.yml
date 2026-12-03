@@ -180,6 +180,49 @@ jobs:
     with:
       release_version: ${{ needs.request.outputs.version }}
       source_run: ${{ needs.native-cache.outputs.run_id != '0' && needs.native-cache.outputs.run_id || github.run_id }}
+  tun-host:
+    if: needs.request.outputs.publish == 'true'
+    needs: [request]
+    uses: ./.github/workflows/tun-host.yml
+  tun-android:
+    if: needs.request.outputs.publish == 'true'
+    needs: [request]
+    uses: ./.github/workflows/android-tun.yml
+  tun-platform-assets:
+    if: needs.request.outputs.publish == 'true'
+    needs: [request, tun-host, tun-android]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+          cache-dependency-path: host/tun/go.sum
+      - uses: actions/download-artifact@v4
+        with:
+          name: vetroff-native-tun-windows
+          path: tun-input/windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: vetroff-native-tun-macos
+          path: tun-input/macos
+      - uses: actions/download-artifact@v4
+        with:
+          name: vetroff-native-tun-android-arm64
+          path: tun-input/android
+      - name: Package verified platform TUN assets
+        env:
+          RELEASE_TAG: ${{ needs.request.outputs.version }}
+        run: |
+          set -euo pipefail
+          gvisor=$(cd host/tun && go mod download -json gvisor.dev/gvisor | python3 -c 'import json,sys; print(json.load(sys.stdin)["Dir"])')
+          wintun=$(cd host/tun && go mod download -json golang.zx2c4.com/wintun | python3 -c 'import json,sys; print(json.load(sys.stdin)["Dir"])')
+          python3 scripts/tun_release_assets.py --input tun-input --output tun-assets --version "$RELEASE_TAG" --commit "$GITHUB_SHA" --gvisor-license "$gvisor/LICENSE" --wintun-license "$wintun/LICENSE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tun-platform-release-assets
+          path: tun-assets/*.zip
+          if-no-files-found: error
   index:
     # A cached Necko binary skips native-source. Explicit always() prevents
     # GitHub from propagating that skipped ancestor to this required job.
@@ -223,8 +266,10 @@ jobs:
           (cd necko-release && sha256sum --check SHA256SUMS)
           mkdir -p published
           archive="published/vetroff_${RELEASE_TAG#v}_linux_${RELEASE_ARCH}.tar.gz"
-          python3 scripts/merge_necko_nss.py --arch "$RELEASE_ARCH" --necko "necko-release/vetroff-necko-linux-${RELEASE_ARCH}.tar.gz" --nss "dist/vetroff_${RELEASE_TAG#v}_linux_${RELEASE_ARCH}_nss.tar.gz" --out "$archive" --version "$RELEASE_TAG" --commit "$GITHUB_SHA"
-          python3 scripts/qualify_unified.py --archive "$archive" --nss "dist/vetroff_${RELEASE_TAG#v}_linux_${RELEASE_ARCH}_nss.tar.gz" --version "$RELEASE_TAG" --commit "$GITHUB_SHA" --arch "$RELEASE_ARCH" --install "$RUNNER_TEMP/unified-install" --report "published/linux-${RELEASE_ARCH}-verification.json"
+          (cd host/tun && CGO_ENABLED=0 go build -mod=readonly -trimpath -o "$RUNNER_TEMP/vetroff-tun" .)
+          gvisor=$(cd host/tun && go mod download -json gvisor.dev/gvisor | python3 -c 'import json,sys; print(json.load(sys.stdin)["Dir"])')
+          python3 scripts/merge_necko_nss.py --tun "$RUNNER_TEMP/vetroff-tun" --tun-license "$gvisor/LICENSE" --arch "$RELEASE_ARCH" --necko "necko-release/vetroff-necko-linux-${RELEASE_ARCH}.tar.gz" --nss "dist/vetroff_${RELEASE_TAG#v}_linux_${RELEASE_ARCH}_nss.tar.gz" --out "$archive" --version "$RELEASE_TAG" --commit "$GITHUB_SHA"
+          python3 scripts/qualify_unified.py --require-tun --archive "$archive" --nss "dist/vetroff_${RELEASE_TAG#v}_linux_${RELEASE_ARCH}_nss.tar.gz" --version "$RELEASE_TAG" --commit "$GITHUB_SHA" --arch "$RELEASE_ARCH" --install "$RUNNER_TEMP/unified-install" --report "published/linux-${RELEASE_ARCH}-verification.json"
           (cd published && sha256sum *.tar.gz > "SHA256SUMS-linux-${RELEASE_ARCH}")
       - name: Real NSS SDK transfers from the combined library directory
         shell: bash
@@ -260,8 +305,8 @@ jobs:
       cancel-in-progress: false
     # Check dependencies explicitly: native-source may be intentionally skipped
     # when a cached verified Gecko runtime is reused.
-    if: ${{ always() && github.event_name == 'push' && needs.request.outputs.publish == 'true' && needs.index.result == 'success' && needs.neqo.result == 'success' }}
-    needs: [request, index, neqo]
+    if: ${{ always() && github.event_name == 'push' && needs.request.outputs.publish == 'true' && needs.index.result == 'success' && needs.neqo.result == 'success' && needs.tun-platform-assets.result == 'success' }}
+    needs: [request, index, neqo, tun-platform-assets]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -274,19 +319,24 @@ jobs:
           pattern: unified-*-release-assets
           merge-multiple: true
           path: dist
-      - name: Verify the two published archives again before signing
+      - uses: actions/download-artifact@v4
+        with:
+          name: tun-platform-release-assets
+          path: dist
+      - name: Verify all published archives again before signing
         env:
           RELEASE_TAG: ${{ needs.request.outputs.version }}
         shell: bash
         run: |
           set -euo pipefail
           test "$(find dist -maxdepth 1 -name '*.tar.gz' -type f | wc -l)" -eq 2
-          python3 scripts/unified_release_notes.py --input dist --version "$RELEASE_TAG" --commit "$GITHUB_SHA" --out "$RUNNER_TEMP/pre-sign-verified-release-notes.md"
+          python3 scripts/unified_release_notes.py --with-tun --input dist --version "$RELEASE_TAG" --commit "$GITHUB_SHA" --out "$RUNNER_TEMP/pre-sign-verified-release-notes.md"
       - name: Sign provenance for the exact release archives
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: |
             dist/*.tar.gz
+            dist/*.zip
           create-storage-record: false
       - name: Verify signed provenance before publishing
         env:
@@ -295,7 +345,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for archive in dist/*.tar.gz; do
+          for archive in dist/*.tar.gz dist/*.zip; do
             gh attestation verify "$archive" --repo "$GH_REPO" \
               --signer-workflow "$GH_REPO/.github/workflows/release.yml" \
               --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" \
@@ -311,11 +361,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 scripts/unified_release_notes.py --input dist --version "$RELEASE_TAG" --commit "$GITHUB_SHA" --out "$RUNNER_TEMP/verified-release-notes.md"
+          python3 scripts/unified_release_notes.py --with-tun --input dist --version "$RELEASE_TAG" --commit "$GITHUB_SHA" --out "$RUNNER_TEMP/verified-release-notes.md"
           if [ -f "docs/releases/$RELEASE_TAG.md" ]; then
             cat "docs/releases/$RELEASE_TAG.md" >> "$RUNNER_TEMP/verified-release-notes.md"
           fi
           cat docs/releases/necko-usage.md >> "$RUNNER_TEMP/verified-release-notes.md"
-          python3 scripts/publish_release.py --version "$RELEASE_TAG" --commit "$GITHUB_SHA" \
+          python3 scripts/publish_release.py --with-tun --version "$RELEASE_TAG" --commit "$GITHUB_SHA" \
             --source "$RELEASE_SOURCE" --replace-commit "$REPLACE_COMMIT" \
             --notes "$RUNNER_TEMP/verified-release-notes.md" --input dist
