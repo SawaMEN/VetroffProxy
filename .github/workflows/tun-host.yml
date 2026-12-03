@@ -49,6 +49,17 @@ jobs:
           command -v nft || sudo apt-get install -y nftables
           go test -mod=readonly -c -o /tmp/vetroff-tun.test .
           sudo unshare --net env VETROFF_TUN_NFT_TEST=1 /tmp/vetroff-tun.test -test.run TestGuardNFTNamespace -test.v
+      - name: End-to-end Linux TUN and leak guard in two namespaces
+        run: sudo python3 test_netns.py ./vetroff-tun /tmp/vetroff-tun.test
+      - name: Build Linux ARM64
+        run: CGO_ENABLED=0 GOARCH=arm64 go build -mod=readonly -o vetroff-tun-linux-arm64 .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vetroff-native-tun-linux
+          path: |
+            host/tun/vetroff-tun
+            host/tun/vetroff-tun-linux-arm64
+          if-no-files-found: error
   windows:
     runs-on: windows-latest
     timeout-minutes: 20
@@ -67,12 +78,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go test -mod=readonly ./... -count=1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Build Windows AMD64
-        run: go build -mod=readonly -o vetroff-tun.exe .
+      - name: Build Windows AMD64 and ARM64
+        run: |
+          go build -mod=readonly -o vetroff-tun.exe .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:GOARCH = "arm64"
+          $env:CGO_ENABLED = "0"
+          go build -mod=readonly -o vetroff-tun-arm64.exe .
       - uses: actions/upload-artifact@v4
         with:
-          name: vetroff-native-tun-windows-amd64
-          path: host/tun/vetroff-tun.exe
+          name: vetroff-native-tun-windows
+          path: |
+            host/tun/vetroff-tun.exe
+            host/tun/vetroff-tun-arm64.exe
           if-no-files-found: error
   macos:
     runs-on: macos-15

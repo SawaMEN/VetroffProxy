@@ -93,3 +93,16 @@ The real network behavior still requires end-to-end testing.
 For Windows, see the experimental [Wintun host](wintunhost/README.md).
 
 For macOS, see the experimental [utun host](utunhost/README.md).
+
+## Integration verification
+
+The Linux CI job now runs test_netns.py as root on a disposable runner.
+It creates two temporary network namespaces connected only by a veth pair.
+A local TLS Vetroff server and IPv4/IPv6 TCP/UDP echo services run in one;
+a real TUN, policy routes and UID firewall guard run in the other.
+The test checks payload integrity, zero-length UDP, denial of a direct
+connection, orderly cleanup and restoration of direct connectivity.
+No external VPN server, Internet traffic or production credentials are used.
+Linux and Windows ARM64 builds are also checked in CI. Cross-compilation
+does not establish real-device compatibility. Check the workflow results
+before treating any of these tests as passed.
