@@ -33,7 +33,7 @@ import (
 // Client exposes local SOCKS5 TCP over the selected native HTTPS transport.
 // NSS is the default in NSS-tagged Linux builds for TCP transports; HTTP/3 defaults to Go QUIC; explicit Neqo uses NSS.
 type Client struct {
-	managed *managedTransport
+	managed   *managedTransport
 	outerDial contextDial
 	// RequireProtocolNegotiation rejects peers without draft/capability confirmation.
 	// Set before concurrent use. False preserves explicitly chosen builtin behavior.

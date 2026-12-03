@@ -60,10 +60,6 @@ type ClientConfig struct {
 	BrowserProfile         string // Experimental local TLS/H2 preset: firefox-158; requires NSS, fails closed.
 	TLSBackend             string // Empty selects auto (NSS for TCP if available, Go for default H3); Neqo uses NSS.
 	Transport              string // Empty selects h2-connect.
-	// OuterDialContext opens only the physical HTTPS carrier socket. Optional;
-	// requires builtin Go TLS with h2-connect or h2-post and no Bond.
-	// TLS verification and original HTTP authority remain owned by the SDK.
-	OuterDialContext func(context.Context, string, string) (net.Conn, error)
 	QUICBackend            string // Empty/quic-go preserves the default; neqo is an opt-in build.
 	H3Fallback             string // Empty/none or h2; only before a Neqo HTTP request is created.
 	QUICHandshakeTimeout   time.Duration
@@ -89,6 +85,11 @@ type ClientConfig struct {
 	Bond                   bool   // Bond lanes across explicitly trusted servers.
 	BondDiscover           bool   // Discover lanes from the primary server.
 	BondPipeline           int    // 0 (auto), 4 or 8.
+
+	// OuterDialContext opens only the physical HTTPS carrier socket. Optional;
+	// requires builtin Go TLS with h2-connect or h2-post and no Bond.
+	// TLS verification and original HTTP authority remain owned by the SDK.
+	OuterDialContext func(context.Context, string, string) (net.Conn, error)
 }
 
 // Client is configured at construction and may be shared by concurrent callers.

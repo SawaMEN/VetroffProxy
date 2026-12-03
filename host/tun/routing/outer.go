@@ -109,7 +109,7 @@ func PrepareOuter(ctx context.Context, primary string, fallback []string, lookup
 
 func InterfaceIndex(name string) (int, error) {
 	iface, err := net.InterfaceByName(name)
-	if err != nil || iface.Index <= 0 || iface.Flags&net.FlagUp == 0 || iface.Flags&(net.FlagLoopback|net.FlagPointToPoint) != 0 {
+	if err != nil || iface.Index <= 0 || iface.Flags&net.FlagUp == 0 || iface.Flags&(net.FlagLoopback|net.FlagPointToPoint) != 0 || strings.HasPrefix(strings.ToLower(name), "utun") {
 		return 0, errors.New("select an existing up non-loopback, non-point-to-point outbound interface")
 	}
 	return iface.Index, nil
