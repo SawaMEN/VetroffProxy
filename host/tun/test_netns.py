@@ -53,6 +53,7 @@ ECHO = """
 import socket, sys
 for family, address in [(socket.AF_INET, '198.18.0.2'),
                         (socket.AF_INET6, 'fd00:1822:1::2')]:
+    print("TCP", address, flush=True)
     with socket.socket(family, socket.SOCK_STREAM) as s:
         s.settimeout(8)
         s.connect((address, 18080))
@@ -64,6 +65,7 @@ for family, address in [(socket.AF_INET, '198.18.0.2'),
             assert data, 'unexpected TCP EOF'
             received.extend(data)
         assert received == payload, 'TCP payload mismatch'
+    print("UDP", address, flush=True)
     with socket.socket(family, socket.SOCK_DGRAM) as s:
         s.settimeout(8)
         s.connect((address, 18080))
@@ -115,6 +117,11 @@ def main():
             ns(client, "ip", "-6", "addr", "add", "fd00:1822:2::1/64",
                "dev", "vetroff0", "nodad")
             ns(client, "ip", "link", "set", "vetroff0", "mtu", "1500", "up")
+            # Replies injected by TUN have a source only present in the UID
+            # policy table. Reverse-path checks on inbound packets have no
+            # application socket UID. Disable RPF only in this throwaway lab.
+            for iface in ("all", "vetroff0"):
+                ns(client, "sysctl", "-w", f"net.ipv4.conf.{iface}.rp_filter=0")
 
             server = subprocess.Popen(
                 ["ip", "netns", "exec", wan, "env",
@@ -141,7 +148,24 @@ def main():
 
             wait_until(routes_ready, processes)
             app(client, DIRECT, "deny")
-            app(client, ECHO)
+            for family, address in (("-4", "198.18.0.2"),
+                                    ("-6", "fd00:1822:1::2")):
+                route = ns(client, "ip", family, "route", "get", address,
+                           "uid", UID, capture_output=True).stdout
+                print(route, flush=True)
+                assert "dev vetroff0" in route, "traffic is not routed to TUN"
+            try:
+                app(client, ECHO)
+            except subprocess.CalledProcessError:
+                # Print counters before stopping the adapter or deleting namespaces.
+                for args in (("ip", "-s", "link", "show", "vetroff0"),
+                             ("ip", "-4", "rule", "show"),
+                             ("ip", "-6", "rule", "show"),
+                             ("nft", "list", "table", "inet", "vetroff_guard_" + UID),
+                             ("nstat", "-az")):
+                    subprocess.run(["ip", "netns", "exec", client, *args],
+                                   timeout=5, check=False)
+                raise
             if stop(tunnel) != 0:
                 raise RuntimeError("TUN did not shut down cleanly")
             for family in ("-4", "-6"):

@@ -106,3 +106,13 @@ No external VPN server, Internet traffic or production credentials are used.
 Linux and Windows ARM64 builds are also checked in CI. Cross-compilation
 does not establish real-device compatibility. Check the workflow results
 before treating any of these tests as passed.
+
+Linux reverse-path filtering caveat: UID policy routes select locally
+originated socket traffic, but IPv4 reverse-path checks on injected
+packets do not have that application's UID. Strict or loose rp_filter
+can reject otherwise valid replies depending on the main routing table.
+Check the effective per-interface and all-interface rp_filter values and
+reverse routing in an isolated test namespace first. The host does not
+modify these sysctls. The disposable CI namespace explicitly disables RPF
+on its own TUN and all-interface setting, leaving the runner's primary
+namespace untouched. No host-wide sysctl changes are performed.
