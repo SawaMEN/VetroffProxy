@@ -1,0 +1,44 @@
+package com.vetroff.consumer;
+
+import com.vetroff.androidsdk.Androidsdk;
+import com.vetroff.androidsdk.Session;
+
+/**
+ * External Java consumer compilation fixture. Never executed on a desktop JVM:
+ * the AAR's native library is Android ARM64 only.
+ */
+public final class ModuleApiSmoke {
+    private ModuleApiSmoke() {}
+
+    public static String legacy(String link) throws Exception {
+        Session session = Androidsdk.newSession(link);
+        try {
+            long port = session.startSOCKS();
+            session.notifyNetworkChange();
+            return port + ":" + session.statusJSON() + ":" + session.lastError();
+        } finally {
+            session.stop();
+        }
+    }
+
+    public static String versioned(String link) throws Exception {
+        String metadata = Androidsdk.moduleInfoJSON();
+        Androidsdk.checkCompatibility(1, 1, "vetroff-draft-0");
+        Session session = Androidsdk.newCompatibleSession(link, 1, 1, "vetroff-draft-0");
+        try {
+            return metadata + ":" + session.statusJSON();
+        } finally {
+            session.stop();
+        }
+    }
+
+    public static String budgeted(String link) throws Exception {
+        Session session = Androidsdk.newCompatibleSessionWithLimit(
+            link, 1, 1, "vetroff-draft-0", 32);
+        try {
+            return session.statusJSON();
+        } finally {
+            session.stop();
+        }
+    }
+}

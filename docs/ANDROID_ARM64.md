@@ -65,3 +65,13 @@ For VetrOFF Client, publish a rebuilt *hiddify-core.aar* with the SDK integrated
 CI pins Go from `go.mod`, Android NDK and gomobile revision. It checks the
 ARM64 ELF architecture, Java API, computes SHA-256 and attests the release AAR.
 Real Android VPN connection tests still require a device/emulator.
+
+## External Java API compilation gate
+
+The Android AAR workflow also compiles
+`android/consumer-smoke/ModuleApiSmoke.java` against the generated
+`classes.jar` and the Android platform API. The fixture exercises the legacy
+constructor, versioned constructor, bounded constructor, status and lifecycle
+method signatures. Missing or incompatible bindings fail compilation before
+the AAR can be published. This is a compile-only check, not an Android device
+test or validation of VPN connectivity.

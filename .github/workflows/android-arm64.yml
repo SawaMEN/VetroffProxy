@@ -9,6 +9,8 @@ on:
       - 'internal/**'
       - 'go.mod'
       - 'go.sum'
+      - 'scripts/check_android_aar.py'
+      - 'scripts/test_check_android_aar.py'
       - '.github/workflows/android-arm64.yml'
   pull_request:
     paths:
@@ -17,6 +19,8 @@ on:
       - 'internal/**'
       - 'go.mod'
       - 'go.sum'
+      - 'scripts/check_android_aar.py'
+      - 'scripts/test_check_android_aar.py'
       - '.github/workflows/android-arm64.yml'
   release:
     types: [published]
@@ -99,6 +103,13 @@ jobs:
             -target=android/arm64 -androidapi 24 -javapkg com.vetroff \
             -trimpath -o "dist/$NAME.aar" ./android/sdk
           python3 scripts/check_android_aar.py "dist/$NAME.aar"
+          # Compile an external consumer against the actual generated API,
+          # rather than relying only on Go tests or class-file names.
+          API_TEST="$(mktemp -d)"
+          trap 'rm -rf "$API_TEST"' EXIT
+          unzip -p "dist/$NAME.aar" classes.jar > "$API_TEST/classes.jar"
+          javac -proc:none -cp "$API_TEST/classes.jar:$ANDROID_HOME/platforms/android-28/android.jar" \
+            -d "$API_TEST" android/consumer-smoke/ModuleApiSmoke.java
           (cd dist && sha256sum "$NAME.aar" > SHA256SUMS-android-arm64-v8a)
       - uses: actions/upload-artifact@v4
         with:
