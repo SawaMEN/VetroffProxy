@@ -1,6 +1,6 @@
 //go:build linux
 
-package main
+package engine
 
 import (
 	"context"
@@ -160,7 +160,8 @@ func configureStack(s *stack.Stack, ep stack.LinkEndpoint) error {
 	return nil
 }
 
-func serve(parent context.Context, fd int, mtu uint32, client *vetroff.Client, enableUDP bool, dns dnsPolicy, activate func(context.Context) (func() error, error)) (result error) {
+// Serve runs a packet stack until cancellation. The caller owns the TUN fd.
+func Serve(parent context.Context, fd int, mtu uint32, client *vetroff.Client, enableUDP bool, dns DNSPolicy, activate func(context.Context) (func() error, error)) (result error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	ep, err := fdbased.New(&fdbased.Options{FDs: []int{fd}, MTU: mtu})

@@ -1,6 +1,6 @@
 //go:build linux
 
-package main
+package engine
 
 import (
 	"net/netip"
@@ -8,7 +8,7 @@ import (
 )
 
 func TestDNSPolicy(t *testing.T) {
-	p, err := parseDNS("9.9.9.9", "2620:fe::fe")
+	p, err := ParseDNS("9.9.9.9", "2620:fe::fe")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,16 +27,16 @@ func TestDNSPolicy(t *testing.T) {
 
 func TestDNSValidation(t *testing.T) {
 	for _, value := range []string{"example.org", "127.0.0.1", "0.0.0.0", "224.0.0.1", "192.168.1.1", "::ffff:9.9.9.9", "2620:fe::fe"} {
-		if _, err := parseDNS(value, ""); err == nil {
+		if _, err := ParseDNS(value, ""); err == nil {
 			t.Errorf("accepted IPv4 resolver %q", value)
 		}
 	}
 	for _, value := range []string{"::1", "fe80::1%eth0", "fc00::1", "ff02::1", "9.9.9.9"} {
-		if _, err := parseDNS("", value); err == nil {
+		if _, err := ParseDNS("", value); err == nil {
 			t.Errorf("accepted IPv6 resolver %q", value)
 		}
 	}
-	p, err := parseDNS("", "")
+	p, err := ParseDNS("", "")
 	dst := netip.MustParseAddrPort("9.9.9.9:53")
 	if err != nil || p.target(dst) != dst {
 		t.Fatal("default DNS policy must be transparent")

@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux && !android
 
 package main
 
@@ -16,6 +16,7 @@ import (
 	"syscall"
 
 	vetroff "github.com/SawaMEN/VetroffProxy"
+	"github.com/SawaMEN/VetroffProxy/host/tun/engine"
 	"golang.org/x/sys/unix"
 )
 
@@ -100,7 +101,7 @@ func run(ctx context.Context, args []string) error {
 	if *killSwitch && len(plan.prefixes) == 0 {
 		return errors.New("--kill-switch requires managed routes and --route-uid")
 	}
-	dns, err := parseDNS(*dns4, *dns6)
+	dns, err := engine.ParseDNS(*dns4, *dns6)
 	if err != nil {
 		return err
 	}
@@ -134,7 +135,7 @@ func run(ctx context.Context, args []string) error {
 	if ifaceMTU != *mtu {
 		return errors.New("TUN interface MTU differs from --mtu; configure interface first")
 	}
-	return serve(ctx, fd, uint32(*mtu), client, cfg.EnableUDP, dns, func(ctx context.Context) (func() error, error) {
+	return engine.Serve(ctx, fd, uint32(*mtu), client, cfg.EnableUDP, dns, func(ctx context.Context) (func() error, error) {
 		if len(plan.prefixes) == 0 {
 			return func() error { return nil }, nil
 		}

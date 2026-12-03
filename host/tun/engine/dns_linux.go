@@ -1,6 +1,6 @@
 //go:build linux
 
-package main
+package engine
 
 import (
 	"errors"
@@ -9,13 +9,13 @@ import (
 
 // DNS remapping is limited to already captured IP flows. It does not modify
 // resolv.conf or intercept Unix-domain system resolver APIs.
-type dnsPolicy struct {
+type DNSPolicy struct {
 	v4 netip.Addr
 	v6 netip.Addr
 }
 
-func parseDNS(v4, v6 string) (dnsPolicy, error) {
-	var policy dnsPolicy
+func ParseDNS(v4, v6 string) (DNSPolicy, error) {
+	var policy DNSPolicy
 	for _, item := range []struct {
 		value string
 		is4   bool
@@ -27,14 +27,14 @@ func parseDNS(v4, v6 string) (dnsPolicy, error) {
 		ip, err := netip.ParseAddr(item.value)
 		if err != nil || ip.Is4() != item.is4 || ip.Is4In6() || ip.Zone() != "" ||
 			!ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
-			return dnsPolicy{}, errors.New("DNS resolver must be a numeric public unicast address of the specified family")
+			return DNSPolicy{}, errors.New("DNS resolver must be a numeric public unicast address of the specified family")
 		}
 		*item.dest = ip
 	}
 	return policy, nil
 }
 
-func (p dnsPolicy) target(original netip.AddrPort) netip.AddrPort {
+func (p DNSPolicy) target(original netip.AddrPort) netip.AddrPort {
 	if original.Port() != 53 {
 		return original
 	}

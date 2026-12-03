@@ -58,7 +58,8 @@ configured interface addresses and the TUN device separately.
 IPv4/IPv6 packet handling, TCP CONNECT and UDP v2 associations are implemented
 but end-to-end forwarding and leak prevention are not yet verified. CI covers
 compilation and unit tests; namespace/real-device tests remain necessary.
-The host is Linux-only and is not included in regular VetroffProxy releases.
+The Linux CLI is not included in regular VetroffProxy releases. The shared
+packet engine also has an experimental [Android TUN AAR](androidtun/README.md).
 
 ## DNS and optional UID kill switch
 
