@@ -10,6 +10,7 @@ import re
 import merge_necko_nss
 import release_verify as contract
 import necko_bundle
+from necko_platform import verify_elf
 
 
 def unpack(source, destination, version, commit, archive_name=None):
@@ -60,4 +61,5 @@ def unpack(source, destination, version, commit, archive_name=None):
                         goarch=arch, sha256=observed["vetroff-tun"])
         if tun != expected or not (destination / "vetroff-tun").stat().st_mode & 0o111:
             raise ValueError("TUN source identity or mode mismatch")
+        verify_elf(destination / "vetroff-tun", "linux-" + arch)
     return nss

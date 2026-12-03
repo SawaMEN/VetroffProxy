@@ -29,12 +29,22 @@ jobs:
         run: python3 scripts/release_request.py
       - name: Verify replacement target exists before full Gecko compilation
         if: steps.resolve.outputs.publish == 'true' && steps.resolve.outputs.source == 'replacement'
+        timeout-minutes: 180
         env:
           GH_TOKEN: ${{ github.token }}
           TARGET_TAG: ${{ steps.resolve.outputs.version }}
           EXPECTED_SHA: ${{ steps.resolve.outputs.replace_commit }}
         run: |
           set -euo pipefail
+          # A replacement requested while its exact predecessor is still
+          # publishing must not race that release or create a competing tag.
+          if ! gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TARGET_TAG" --jq '.id' >/dev/null 2>&1; then
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?head_sha=$EXPECTED_SHA&event=push&per_page=10" --jq '.workflow_runs[] | select(.head_branch == "main") | .id')
+            test "$(printf '%s\n' "$runs" | grep -c '^[0-9][0-9]*$')" -eq 1 || { echo 'Cannot uniquely identify previous release workflow' >&2; exit 1; }
+            run_id="$runs"
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '.head_sha')" = "$EXPECTED_SHA"
+            gh run watch "$run_id" --repo "$GITHUB_REPOSITORY" --exit-status --interval 60
+          fi
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TARGET_TAG" --jq '.id' >/dev/null
           current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TARGET_TAG" --jq '.object.sha')
           test "$current" = "$EXPECTED_SHA" || { echo 'Release replacement tag mismatch' >&2; exit 1; }

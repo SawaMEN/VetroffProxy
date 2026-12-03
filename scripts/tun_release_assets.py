@@ -6,7 +6,7 @@ import stat
 import struct
 import zipfile
 
-from release_verify import validate_version, sha
+from release_verify import validate_version
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = (("windows", "amd64"), ("windows", "arm64"),

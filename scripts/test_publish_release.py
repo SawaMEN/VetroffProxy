@@ -75,6 +75,18 @@ class Publication(unittest.TestCase):
         self.assertEqual({3, 4}, set(self.assets))
         self.assertTrue(all(args[2] == 'DELETE' for args in self.calls[-2:]))
 
+    def test_replacement_expands_two_old_archives_to_include_tun(self):
+        import tun_release_assets
+        extra = tun_release_assets.names('v0.1.0')
+        for name in extra:
+            (self.root / name).write_bytes(b'verified TUN fixture')
+        with patch.object(publisher, 'gh', self.gh), patch.object(tun_release_assets, 'verify'):
+            publisher.publish('v0.1.0', NEW, 'replacement', OLD, self.notes, self.root, with_tun=True)
+        self.assertEqual(NEW, self.sha)
+        self.assertEqual(set(self.names) | extra, set(self.assets.values()))
+        self.assertNotIn(1, self.assets)
+        self.assertNotIn(2, self.assets)
+
     def test_failed_promotion_restores_old_names_and_tag(self):
         self.fail = 'notes'
         with self.assertRaisesRegex(RuntimeError, 'edit failed'):
