@@ -75,3 +75,12 @@ intentionally replaced. Normal exit rolls back installed routes; a crash or
 external route changes may require recovery. Do not use this mode as a kill
 switch. Real-device routing and bound-carrier tests remain necessary before
 using this mode beyond a disposable test host.
+
+### Opt-in system DNS
+
+Use --system-dns only with --default-routes and both public numeric resolver
+addresses (--dns4 and --dns6). Windows configures only the fresh Wintun adapter, and resets its DNS servers before removing routes.
+Both resolver routes must point to the TUN before DNS configuration is
+applied. Failed setup rolls back the routes and attempts DNS restoration.
+Other interfaces, scoped resolvers, application DoH/DoT and specific routes
+may still bypass the tunnel. This is not a DNS leak guarantee or kill switch.

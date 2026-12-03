@@ -51,6 +51,7 @@ func runWindows(ctx context.Context, args []string) (result error) {
 	dns6 := fs.String("dns6", "", "remote IPv6 resolver")
 	outbound := fs.String("outbound-interface", "", "bind Go HTTP/2 carrier sockets to an existing physical interface")
 	defaultRoutes := fs.Bool("default-routes", false, "experimental IPv4/IPv6 default-route capture; existing specific routes still win")
+	systemDNS := fs.Bool("system-dns", false, "opt-in system DNS configuration; requires both resolver addresses")
 	var routes routing.Plan
 	fs.Var(&routes, "route", "explicit CIDR to capture (repeatable; numeric upstreams only)")
 	if err := fs.Parse(args); err != nil {
@@ -71,6 +72,10 @@ func runWindows(ctx context.Context, args []string) (result error) {
 		return errors.New("default-route capture requires UDP support")
 	}
 	dns, err := engine.ParseDNS(*dns4, *dns6)
+	if err != nil {
+		return err
+	}
+	dnsSettings, err := routing.ValidateSystemDNS(*systemDNS, *defaultRoutes, *dns4, *dns6)
 	if err != nil {
 		return err
 	}
@@ -128,9 +133,16 @@ func runWindows(ctx context.Context, args []string) (result error) {
 	defer func() { result = errors.Join(result, device.Close()) }()
 	return engine.ServePackets(ctx, device, uint32(*mtu), client, cfg.EnableUDP, dns, func(ctx context.Context) (func() error, error) {
 		if *defaultRoutes {
-			log.Print("experimental default-route capture: specific routes may bypass TUN; no kill switch or system DNS guarantee")
+			log.Print("experimental default-route capture: specific routes may bypass TUN; no kill switch or DNS leak guarantee")
 		}
 		if len(routes) != 0 {
+			if dnsSettings.Enabled() {
+				return routing.ActivateDNS(ctx, func(ctx context.Context) (func() error, error) {
+					return device.Configure(ctx, *name, *mtu, routes)
+				}, func(ctx context.Context) (func() error, error) {
+					return device.ConfigureDNS(ctx, *name, dnsSettings)
+				})
+			}
 			return device.Configure(ctx, *name, *mtu, routes)
 		}
 		log.Print(fmt.Sprintf("Wintun adapter %q created; configure addresses and test routes manually", *name))

@@ -52,6 +52,8 @@ func runDarwin(ctx context.Context, args []string) (result error) {
 	dns6 := fs.String("dns6", "", "remote IPv6 resolver")
 	outbound := fs.String("outbound-interface", "", "bind Go HTTP/2 carrier sockets to an existing physical interface")
 	defaultRoutes := fs.Bool("default-routes", false, "experimental IPv4/IPv6 default-route capture; existing specific routes still win")
+	systemDNS := fs.Bool("system-dns", false, "opt-in system DNS configuration; requires both resolver addresses")
+	dnsService := fs.String("dns-service", "", "networksetup service mapped to outbound interface; required for system DNS")
 	var routes routing.Plan
 	fs.Var(&routes, "route", "explicit CIDR to capture (repeatable; numeric upstreams only)")
 	if err := fs.Parse(args); err != nil {
@@ -74,6 +76,13 @@ func runDarwin(ctx context.Context, args []string) (result error) {
 	dns, err := engine.ParseDNS(*dns4, *dns6)
 	if err != nil {
 		return err
+	}
+	dnsSettings, err := routing.ValidateSystemDNS(*systemDNS, *defaultRoutes, *dns4, *dns6)
+	if err != nil {
+		return err
+	}
+	if *systemDNS != (*dnsService != "") {
+		return errors.New("--system-dns and --dns-service must be specified together")
 	}
 	link, err := readDarwinLink(*linkFile)
 	if err != nil {
@@ -124,9 +133,16 @@ func runDarwin(ctx context.Context, args []string) (result error) {
 	defer func() { result = errors.Join(result, device.Close()) }()
 	return engine.ServePackets(ctx, device, uint32(*mtu), client, cfg.EnableUDP, dns, func(ctx context.Context) (func() error, error) {
 		if *defaultRoutes {
-			log.Print("experimental default-route capture: specific routes may bypass TUN; no kill switch or system DNS guarantee")
+			log.Print("experimental default-route capture: specific routes may bypass TUN; no kill switch or DNS leak guarantee")
 		}
 		if len(routes) != 0 {
+			if dnsSettings.Enabled() {
+				return routing.ActivateDNS(ctx, func(ctx context.Context) (func() error, error) {
+					return device.Configure(ctx, *mtu, routes)
+				}, func(ctx context.Context) (func() error, error) {
+					return device.ConfigureDNS(ctx, *outbound, *dnsService, dnsSettings)
+				})
+			}
 			return device.Configure(ctx, *mtu, routes)
 		}
 		log.Print(fmt.Sprintf("utun adapter %q created; configure addresses, matching MTU and narrow test routes manually", device.Name()))
