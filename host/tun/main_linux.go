@@ -81,6 +81,9 @@ func run(ctx context.Context, args []string) error {
 	routeUID := fs.Int64("route-uid", -1, "application UID to route; must differ from the host UID")
 	routeTable := fs.Int("route-table", 18221, "dedicated routing table (10000..60000)")
 	routePriority := fs.Int("route-priority", 18221, "dedicated policy rule priority (10000..30000)")
+	killSwitch := fs.Bool("kill-switch", false, "block direct IP output for managed UID while active (persists on crash)")
+	dns4 := fs.String("dns4", "", "remote IPv4 resolver for captured TCP/UDP port 53")
+	dns6 := fs.String("dns6", "", "remote IPv6 resolver for captured TCP/UDP port 53")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -92,6 +95,13 @@ func run(ctx context.Context, args []string) error {
 	}
 	plan := routePlan{device: *name, uid: *routeUID, table: *routeTable, priority: *routePriority, prefixes: routes}
 	if err := plan.validate(int64(os.Getuid()), int64(os.Geteuid())); err != nil {
+		return err
+	}
+	if *killSwitch && len(plan.prefixes) == 0 {
+		return errors.New("--kill-switch requires managed routes and --route-uid")
+	}
+	dns, err := parseDNS(*dns4, *dns6)
+	if err != nil {
 		return err
 	}
 	link, err := readLink(*linkFile)
@@ -124,7 +134,7 @@ func run(ctx context.Context, args []string) error {
 	if ifaceMTU != *mtu {
 		return errors.New("TUN interface MTU differs from --mtu; configure interface first")
 	}
-	return serve(ctx, fd, uint32(*mtu), client, cfg.EnableUDP, func(ctx context.Context) (func() error, error) {
+	return serve(ctx, fd, uint32(*mtu), client, cfg.EnableUDP, dns, func(ctx context.Context) (func() error, error) {
 		if len(plan.prefixes) == 0 {
 			return func() error { return nil }, nil
 		}
@@ -132,7 +142,17 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return nil, err
 		}
-		return plan.install(ctx, runIP)
+		if !*killSwitch {
+			return plan.install(ctx, runIP)
+		}
+		if err := plan.preflight(ctx, runIP); err != nil {
+			return nil, err
+		}
+		runNFT, err := systemNFT()
+		if err != nil {
+			return nil, err
+		}
+		return guardedRoutes(ctx, plan, runIP, runNFT)
 	})
 }
 

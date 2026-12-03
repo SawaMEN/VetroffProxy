@@ -160,7 +160,7 @@ func configureStack(s *stack.Stack, ep stack.LinkEndpoint) error {
 	return nil
 }
 
-func serve(parent context.Context, fd int, mtu uint32, client *vetroff.Client, enableUDP bool, activate func(context.Context) (func() error, error)) (result error) {
+func serve(parent context.Context, fd int, mtu uint32, client *vetroff.Client, enableUDP bool, dns dnsPolicy, activate func(context.Context) (func() error, error)) (result error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	ep, err := fdbased.New(&fdbased.Options{FDs: []int{fd}, MTU: mtu})
@@ -195,7 +195,7 @@ func serve(parent context.Context, fd int, mtu uint32, client *vetroff.Client, e
 			local := gonet.NewTCPConn(&queue, e)
 			defer local.Close()
 			dialCtx, stop := context.WithTimeout(ctx, 15*time.Second)
-			remote, dialErr := client.DialContext(dialCtx, "tcp", dst.String())
+			remote, dialErr := client.DialContext(dialCtx, "tcp", dns.target(dst).String())
 			stop()
 			if dialErr != nil {
 				return
@@ -218,7 +218,7 @@ func serve(parent context.Context, fd int, mtu uint32, client *vetroff.Client, e
 			}
 			go func() {
 				defer func() { <-slots }()
-				relayUDP(ctx, gonet.NewUDPConn(&queue, e), client, dst)
+				relayUDP(ctx, gonet.NewUDPConn(&queue, e), client, dns.target(dst))
 			}()
 			return true
 		})

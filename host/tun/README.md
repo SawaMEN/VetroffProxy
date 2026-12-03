@@ -45,8 +45,8 @@ these broad routes on a remote administration host without a recovery plan.
 Set `--route-table` and `--route-priority` to unused values if needed.
 Existing higher-priority rules can still take precedence. Traffic belonging
 to other UIDs, local services, and system resolver daemons is not necessarily
-tunneled. DNS settings, firewall, IPv6 addresses and kill switch are not
-managed. This is not a leak-proof VPN.
+tunneled. IPv6 addresses and system DNS settings are not managed. This is
+not a leak-proof VPN.
 
 The host rolls back its own successful additions on startup error and normal
 SIGINT/SIGTERM. It does not change or remove existing routes. SIGKILL, crash,
@@ -59,3 +59,32 @@ IPv4/IPv6 packet handling, TCP CONNECT and UDP v2 associations are implemented
 but end-to-end forwarding and leak prevention are not yet verified. CI covers
 compilation and unit tests; namespace/real-device tests remain necessary.
 The host is Linux-only and is not included in regular VetroffProxy releases.
+
+## DNS and optional UID kill switch
+
+`--dns4 9.9.9.9` and `--dns6 2620:fe::fe` remap captured TCP/UDP
+destination port 53 to the specified numeric resolver through the Vetroff
+exit. Responses retain the original virtual endpoint. Unconfigured address
+families and other ports are unchanged. UDP forwarding requires server
+support; TCP-only profiles cannot carry UDP DNS. No local DNS daemon or
+system resolver configuration is changed. Applications must use a DNS
+destination routed into TUN (not a local stub).
+
+`--kill-switch` requires managed routes and nftables. It atomically installs
+a separate inet table named `vetroff_guard_UID`, dropping locally generated
+IP traffic from that UID when its output interface is not the selected TUN.
+This also blocks direct loopback IP connections and destinations omitted
+from split routes. The host UID remains unaffected. Use an isolated test
+UID and network namespace first. The guard is installed before routes and
+removed after successful route cleanup; on process crash or failed cleanup
+it may remain and intentionally block the selected UID. Do not start a
+second guard for the same UID. After inspecting and removing stale routes
+and ensuring no other instance owns the table, recover with
+`sudo nft delete table inet vetroff_guard_UID` (replace UID).
+
+This is not a device-wide DNS leak guarantee: Unix-domain resolver APIs,
+delegation to other UIDs, privileged processes, previously transferred
+sockets, namespace changes and external firewall modifications are outside
+its scope. On normal stop the guard is removed; it does not persist across
+reboot or cover time before activation. DoH/DoT are not rewritten.
+The real network behavior still requires end-to-end testing.
