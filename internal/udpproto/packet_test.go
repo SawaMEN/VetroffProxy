@@ -75,3 +75,45 @@ func TestEmptyDatagramRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestEncodeExactCapacityAndIndependentPayload(t *testing.T) {
+	for _, tc := range []struct {
+		host   string
+		header int
+	}{
+		{"192.0.2.1", 10},
+		{"2001:db8::1", 22},
+		{"::ffff:192.0.2.1", 10},
+		{"dns.example", 7 + len("dns.example")},
+	} {
+		t.Run(tc.host, func(t *testing.T) {
+			payload := bytes.Repeat([]byte{0x42}, MaxDatagram-tc.header)
+			raw, err := Encode(Packet{Host: tc.host, Port: 53, Data: payload})
+			if err != nil || len(raw) != MaxDatagram || cap(raw) != len(raw) {
+				t.Fatalf("unexpected datagram size or capacity: %d/%d, %v", len(raw), cap(raw), err)
+			}
+			payload[0] = 0xff
+			if raw[tc.header] != 0x42 {
+				t.Fatal("encoded datagram aliases input")
+			}
+			if _, err := Encode(Packet{Host: tc.host, Port: 53, Data: append(payload, 1)}); err == nil {
+				t.Fatal("oversized datagram accepted")
+			}
+		})
+	}
+}
+
+func BenchmarkEncodeDatagram(b *testing.B) {
+	for _, host := range []string{"192.0.2.1", "2001:db8::1", "dns.example"} {
+		b.Run(host, func(b *testing.B) {
+			packet := Packet{Host: host, Port: 53, Data: make([]byte, 1024)}
+			b.ReportAllocs()
+			b.SetBytes(int64(len(packet.Data)))
+			for i := 0; i < b.N; i++ {
+				if _, err := Encode(packet); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

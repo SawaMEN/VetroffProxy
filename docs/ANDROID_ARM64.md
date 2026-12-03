@@ -46,6 +46,10 @@ loaded module contract, SDK schema, supported wire versions and runtime metadata
 `checkCompatibility(1, 1, "vetroff-draft-0")` rejects mismatched expectations.
 `newCompatibleSession(link, 1, 1, "vetroff-draft-0")` combines that check with
 session construction. Existing `newSession(link)` callers remain supported.
+For a host with a resource budget, `newCompatibleSessionWithLimit(link, 1, 1,
+"vetroff-draft-0", 32)` sets the combined connection/pending limit. The new
+constructor accepts 1–4096; older constructors retain their defaults. This
+is not a byte-rate limit or a guarantee of maximum process RSS.
 These checks do not establish remote compatibility; strict peer negotiation
 is governed by the connection profile. Verify the release artifact before
 loading native code. A closed session is not reusable; construct a new one.

@@ -96,3 +96,28 @@ func TestCompatibleSessionLifecycle(t *testing.T) {
 		t.Fatal("closed session restarted")
 	}
 }
+
+func TestCompatibleSessionResourceLimit(t *testing.T) {
+	link, err := profile.Encode(profile.Config{
+		Version: 1, Servers: []string{"https://example.com"},
+		Username: "test", Password: "private-test-password",
+		Transport: "h2-connect", TLSBackend: "go",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, limit := range []int{0, -1, 4097} {
+		if s, err := NewCompatibleSessionWithLimit(link, ModuleSchema, vetroff.SDKSchema, vetroff.ProtocolDraft, limit); s != nil || err == nil {
+			t.Fatalf("invalid limit accepted: %d", limit)
+		}
+	}
+	s, err := NewCompatibleSessionWithLimit(link, ModuleSchema, vetroff.SDKSchema, vetroff.ProtocolDraft, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	var snapshot vetroff.ClientSnapshot
+	if err := json.Unmarshal([]byte(s.StatusJSON()), &snapshot); err != nil || snapshot.Limit != 32 {
+		t.Fatalf("resource limit not applied: %d, %v", snapshot.Limit, err)
+	}
+}

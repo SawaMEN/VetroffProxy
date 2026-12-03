@@ -46,3 +46,17 @@ support requires real device/emulator testing, not only ELF inspection.
 
 All changes require CI verification. No new transport, wire version or
 Android native Mozilla backend is claimed by this increment.
+
+## Third increment: exact UDP allocation and host resource budget
+
+UDP encoding calculates the bounded packet size before allocating, uses a
+single owned output buffer, and preserves address normalization and frame bytes.
+Tests cover exact maximum size, one-byte overflow, IPv4-mapped addresses and
+independent payload ownership. A microbenchmark measures allocations.
+
+The Android module adds an optional connection-budget constructor. It
+preserves the profile and old constructors, and rejects out-of-range budgets.
+A session snapshot test verifies the limit actually reaches the core.
+
+No native Android Mozilla build, adaptive transport implementation or
+new wire version is provided by this increment.

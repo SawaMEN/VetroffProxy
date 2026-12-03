@@ -61,3 +61,25 @@ func NewCompatibleSession(link string, moduleSchema, sdkSchema int, wireVersion 
 	}
 	return NewSession(link)
 }
+
+// NewCompatibleSessionWithLimit gives an embedding application explicit
+// control of the combined TCP/UDP/pending connection limit, without changing
+// the profile's transport, authentication or wire negotiation policy.
+func NewCompatibleSessionWithLimit(link string, moduleSchema, sdkSchema int, wireVersion string, maxConnections int) (*Session, error) {
+	if err := CheckCompatibility(moduleSchema, sdkSchema, wireVersion); err != nil {
+		return nil, err
+	}
+	if maxConnections < 1 || maxConnections > 4096 {
+		return nil, errors.New("module connection limit must be 1 through 4096")
+	}
+	cfg, err := vetroff.ClientConfigFromLink(link)
+	if err != nil {
+		return nil, err
+	}
+	cfg.MaxConnections = maxConnections
+	client, err := vetroff.NewClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &Session{client: client}, nil
+}
