@@ -48,5 +48,4 @@ jobs:
         run: |
           command -v nft || sudo apt-get install -y nftables
           go test -mod=readonly -c -o /tmp/vetroff-tun.test .
-          sudo unshare --net env VETROFF_TUN_NFT_TEST=1 /tmp/vetroff-tun.test -test.run '^TestGuardNFTNamespace
- -test.v
+          sudo unshare --net env VETROFF_TUN_NFT_TEST=1 /tmp/vetroff-tun.test -test.run TestGuardNFTNamespace -test.v
