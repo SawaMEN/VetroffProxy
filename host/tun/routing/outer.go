@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -24,7 +25,7 @@ func hostKey(host string) string {
 // It permits only these exact hosts and ports; the SDK retains original TLS
 // authority. No resolver or unbound dial is used after initialization.
 // DNS rotation requires restarting this session.
-func PrepareOuter(ctx context.Context, primary string, fallback []string, lookup LookupFunc, dial DialFunc) (DialFunc, error) {
+func PrepareOuter(ctx context.Context, primary string, fallback []string, lookup LookupFunc, dial DialFunc, observe ...func([]netip.AddrPort)) (DialFunc, error) {
 	if lookup == nil || dial == nil {
 		return nil, errors.New("outer resolver and interface dialer required")
 	}
@@ -41,6 +42,11 @@ func PrepareOuter(ctx context.Context, primary string, fallback []string, lookup
 		if port == "" {
 			port = "443"
 		}
+		portNumber, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || portNumber == 0 {
+			return nil, errors.New("invalid outer HTTPS port")
+		}
+		port = strconv.FormatUint(portNumber, 10)
 		key := net.JoinHostPort(host, port)
 		if _, ok := pinned[key]; ok {
 			continue
@@ -66,6 +72,19 @@ func PrepareOuter(ctx context.Context, primary string, fallback []string, lookup
 		}
 		if len(pinned[key]) == 0 {
 			return nil, errors.New("no usable outer address")
+		}
+	}
+	var endpoints []netip.AddrPort
+	for key, candidates := range pinned {
+		_, port, _ := net.SplitHostPort(key)
+		number, _ := strconv.ParseUint(port, 10, 16)
+		for _, addr := range candidates {
+			endpoints = append(endpoints, netip.AddrPortFrom(addr, uint16(number)))
+		}
+	}
+	for _, callback := range observe {
+		if callback != nil {
+			callback(append([]netip.AddrPort(nil), endpoints...))
 		}
 	}
 	return func(ctx context.Context, network, address string) (net.Conn, error) {

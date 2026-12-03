@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"net/netip"
 	"os"
 	"os/signal"
 	"strings"
@@ -52,6 +53,7 @@ func runWindows(ctx context.Context, args []string) (result error) {
 	outbound := fs.String("outbound-interface", "", "bind Go HTTP/2 carrier sockets to an existing physical interface")
 	defaultRoutes := fs.Bool("default-routes", false, "experimental IPv4/IPv6 default-route capture; existing specific routes still win")
 	systemDNS := fs.Bool("system-dns", false, "opt-in system DNS configuration; requires both resolver addresses")
+	guard := fs.Bool("experimental-egress-guard", false, "experimental firewall restrictions; not a crash-proof kill switch")
 	var routes routing.Plan
 	fs.Var(&routes, "route", "explicit CIDR to capture (repeatable; numeric upstreams only)")
 	if err := fs.Parse(args); err != nil {
@@ -67,6 +69,9 @@ func runWindows(ctx context.Context, args []string) (result error) {
 	routes, err = routes.DefaultCapture(*outbound, *defaultRoutes)
 	if err != nil {
 		return err
+	}
+	if *guard && (!*defaultRoutes || !*systemDNS) {
+		return errors.New("experimental egress guard requires --default-routes and --system-dns")
 	}
 	if *defaultRoutes && *tcpOnly {
 		return errors.New("default-route capture requires UDP support")
@@ -87,6 +92,7 @@ func runWindows(ctx context.Context, args []string) (result error) {
 	if err != nil {
 		return errors.New("invalid connection profile")
 	}
+	var endpoints []netip.AddrPort
 	if *outbound == "" {
 		if err := routes.ValidateEndpoints(cfg.ServerURL, cfg.FallbackServers, cfg.Bond); err != nil {
 			return err
@@ -99,7 +105,7 @@ func runWindows(ctx context.Context, args []string) (result error) {
 		if err != nil {
 			return err
 		}
-		dial, err := routing.PrepareOuter(ctx, cfg.ServerURL, cfg.FallbackServers, net.DefaultResolver.LookupNetIP, routing.CheckedBoundDialer(*outbound, index, routing.BoundDialer(index)))
+		dial, err := routing.PrepareOuter(ctx, cfg.ServerURL, cfg.FallbackServers, net.DefaultResolver.LookupNetIP, routing.CheckedBoundDialer(*outbound, index, routing.BoundDialer(index)), func(pinned []netip.AddrPort) { endpoints = pinned })
 		if err != nil {
 			return err
 		}
@@ -131,6 +137,14 @@ func runWindows(ctx context.Context, args []string) (result error) {
 		return err
 	}
 	defer func() { result = errors.Join(result, device.Close()) }()
+	if *guard {
+		cleanup, err := device.Guard(ctx, *name, *outbound, endpoints)
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, cleanup()) }()
+		log.Print("experimental egress guard active; existing flows and crash behavior are not guaranteed")
+	}
 	return engine.ServePackets(ctx, device, uint32(*mtu), client, cfg.EnableUDP, dns, func(ctx context.Context) (func() error, error) {
 		if *defaultRoutes {
 			log.Print("experimental default-route capture: specific routes may bypass TUN; no kill switch or DNS leak guarantee")

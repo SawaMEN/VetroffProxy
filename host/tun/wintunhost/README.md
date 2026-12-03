@@ -84,3 +84,13 @@ Both resolver routes must point to the TUN before DNS configuration is
 applied. Failed setup rolls back the routes and attempts DNS restoration.
 Other interfaces, scoped resolvers, application DoH/DoT and specific routes
 may still bypass the tunnel. This is not a DNS leak guarantee or kill switch.
+
+### Experimental egress guard (not a production kill switch)
+
+The flag --experimental-egress-guard requires --default-routes, --system-dns
+and a bound Go HTTP/2 carrier. A private dynamic WFP sublayer restricts outbound ALE authorization. Only the TUN interface, loopback and this executable's pinned TCP endpoints on the selected physical interface are permitted by this sublayer. Other existing firewall sublayers may still block permitted traffic. The rules disappear when the process terminates, including a crash.
+Existing flows, route changes, DHCP/NDP, other VPN/firewall components and
+crash behavior are not guaranteed. The guard can interrupt connectivity and
+must only be tested on a disposable machine with local console access. It
+does not flush other firewall rules or connection states. It is not yet a
+complete leak-prevention or persistent fail-closed kill switch.

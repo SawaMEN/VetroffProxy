@@ -41,7 +41,7 @@ class TunAssets(unittest.TestCase):
             license_file = root / "license"
             license_file.write_text("test license")
             out = root / "out"
-            assets.pack(root, out, VERSION, COMMIT, license_file, license_file)
+            assets.pack(root, out, VERSION, COMMIT, license_file, license_file, license_file)
             assets.verify(out, VERSION, COMMIT)
             with self.assertRaises(ValueError):
                 assets.verify(out, VERSION, "b" * 40)

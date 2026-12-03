@@ -86,3 +86,13 @@ Both resolver routes must point to the TUN before DNS configuration is
 applied. Failed setup rolls back the routes and attempts DNS restoration.
 Other interfaces, scoped resolvers, application DoH/DoT and specific routes
 may still bypass the tunnel. This is not a DNS leak guarantee or kill switch.
+
+### Experimental egress guard (not a production kill switch)
+
+The flag --experimental-egress-guard requires --default-routes, --system-dns
+and a bound Go HTTP/2 carrier. PF must already be enabled and the administrator must configure an empty dedicated final anchor named vetroff-tun in the root ruleset. This program never rewrites the global ruleset or enables/disables PF. Its anchor permits TUN, loopback and root TCP traffic to the exact pinned endpoints on the physical interface, and blocks other outbound flows. Other root processes may share the endpoint exception. Existing states, earlier quick rules and skipped interfaces may bypass the anchor. A crash may leave this anchor active; an administrator can clear only its rules with sudo pfctl -a vetroff-tun -F rules.
+Existing flows, route changes, DHCP/NDP, other VPN/firewall components and
+crash behavior are not guaranteed. The guard can interrupt connectivity and
+must only be tested on a disposable machine with local console access. It
+does not flush other firewall rules or connection states. It is not yet a
+complete leak-prevention or persistent fail-closed kill switch.
