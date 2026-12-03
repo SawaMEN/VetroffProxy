@@ -33,7 +33,9 @@ jobs:
           go-version: '1.26.11'
           cache-dependency-path: host/tun/go.sum
       - name: Check formatting
-        run: test -z "$(gofmt -l .)"
+        run: |
+          gofmt -d .
+          test -z "$(gofmt -l .)"
       - name: Verify module sums
         run: go mod download && go mod verify
       - name: Vet and test

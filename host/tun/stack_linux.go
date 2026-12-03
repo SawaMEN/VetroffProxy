@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -26,9 +27,9 @@ import (
 )
 
 const (
-	nicID       tcpip.NICID = 1
-	flowLimit              = 256
-	idleUDP                = 30 * time.Second
+	nicID     tcpip.NICID = 1
+	flowLimit             = 256
+	idleUDP               = 30 * time.Second
 )
 
 func destination(id stack.TransportEndpointID) (netip.AddrPort, bool) {
@@ -159,7 +160,7 @@ func configureStack(s *stack.Stack, ep stack.LinkEndpoint) error {
 	return nil
 }
 
-func serve(parent context.Context, fd int, mtu uint32, client *vetroff.Client, enableUDP bool) error {
+func serve(parent context.Context, fd int, mtu uint32, client *vetroff.Client, enableUDP bool, activate func(context.Context) (func() error, error)) (result error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	ep, err := fdbased.New(&fdbased.Options{FDs: []int{fd}, MTU: mtu})
@@ -226,7 +227,16 @@ func serve(parent context.Context, fd int, mtu uint32, client *vetroff.Client, e
 	if err := configureStack(s, ep); err != nil {
 		return err
 	}
-	log.Print("TUN stack initialized; routes and server connectivity are not verified")
+	cleanup, err := activate(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := cleanup(); err != nil {
+			result = errors.Join(result, err)
+		}
+	}()
+	log.Print("TUN stack initialized; server connectivity is not verified")
 	<-ctx.Done()
 	return nil
 }
