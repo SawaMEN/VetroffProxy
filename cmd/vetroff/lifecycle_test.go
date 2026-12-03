@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SawaMEN/VetroffProxy/internal/testnet"
 	"github.com/SawaMEN/VetroffProxy/internal/tlsidentity"
 	"github.com/SawaMEN/VetroffProxy/internal/tunnel"
 	"github.com/quic-go/quic-go/http3"
@@ -58,15 +59,14 @@ func TestServerCertificateReloadAndShutdownH2H3(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tcp, err := net.Listen("tcp", "127.0.0.1:0")
+	tcp, udp, err := testnet.ListenPair()
 	if err != nil {
 		t.Fatal(err)
 	}
-	udp, err := net.ListenPacket("udp", tcp.Addr().String())
-	if err != nil {
-		tcp.Close()
-		t.Fatal(err)
-	}
+	t.Cleanup(func() {
+		_ = tcp.Close()
+		_ = udp.Close()
+	})
 	heldClosed := make(chan struct{}, 2)
 	handler := &tunnel.Server{Cover: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("operational"))

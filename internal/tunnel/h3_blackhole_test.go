@@ -6,7 +6,6 @@ import (
 	"encoding/pem"
 	"io"
 	"net"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync"
@@ -106,12 +105,12 @@ func TestH3BlackholedSetupRecoversOnNewPathAndPreservesExistingStream(t *testing
 	var dials atomic.Int64
 	target := testDestination(t, func(c net.Conn) { dials.Add(1); io.Copy(c, c) })
 	server := &Server{Username: "alice", Password: "secret", AllowPrivate: true}
-	node := httptest.NewUnstartedServer(server)
+	node, udp := pairedNativeEndpoint(t, server)
 	node.EnableHTTP2 = true
 	node.TLS = &tls.Config{MinVersion: tls.VersionTLS13}
 	node.StartTLS()
 	defer node.Close()
-	startNativeH3(t, node, server)
+	startNativeH3On(t, node, server, udp)
 	gate := startUDPGate(t, node.Listener.Addr().String())
 	defer gate.close()
 	ca := filepath.Join(t.TempDir(), "ca.pem")

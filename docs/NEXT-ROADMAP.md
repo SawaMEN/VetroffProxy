@@ -83,3 +83,14 @@ native Android bootstrap and experimental compilation. Build provenance is
 retained separately from the candidate AAR. The target triple matches the
 locked Mozilla Android ARM64 configuration. Native compilation and on-device
 qualification remain unconfirmed until actual results are available.
+
+## Seventh increment: cross-platform test socket reservation
+
+Windows operational CI reported UDP access-denied errors after TCP ephemeral
+port selection in three H2/H3 fixtures. Reserve the UDP and TCP loopback pair
+before starting either server, retrying a bounded number of TCP conflicts.
+Both descriptors remain owned by the fixture. The three affected tests still
+exercise actual H3 and certificate/lifecycle behavior; no security or network
+assertions are skipped. This is a test infrastructure change, not a production
+transport performance improvement. The Android Necko build is a separate CI
+job and its native qualification remains outstanding.

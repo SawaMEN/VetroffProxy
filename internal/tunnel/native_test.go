@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SawaMEN/VetroffProxy/internal/testnet"
 	"github.com/SawaMEN/VetroffProxy/internal/tlsidentity"
 	"github.com/SawaMEN/VetroffProxy/internal/xhttp"
 )
@@ -196,12 +197,34 @@ func TestNativePolicyAndCancellation(t *testing.T) {
 	}
 }
 
+// pairedNativeEndpoint reserves both sockets before either server starts.
+func pairedNativeEndpoint(t testing.TB, handler http.Handler) (*httptest.Server, net.PacketConn) {
+	t.Helper()
+	tcp, udp, err := testnet.ListenPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = tcp.Close()
+		_ = udp.Close()
+	})
+	endpoint := httptest.NewUnstartedServer(handler)
+	_ = endpoint.Listener.Close()
+	endpoint.Listener = tcp
+	return endpoint, udp
+}
+
 func startNativeH3(t testing.TB, endpoint *httptest.Server, server *Server) {
 	t.Helper()
 	udp, err := net.ListenPacket("udp", endpoint.Listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
+	startNativeH3On(t, endpoint, server, udp)
+}
+
+func startNativeH3On(t testing.TB, endpoint *httptest.Server, server *Server, udp net.PacketConn) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- server.ServeHTTP3(ctx, udp, endpoint.TLS, 32) }()
