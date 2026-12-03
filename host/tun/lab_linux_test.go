@@ -22,6 +22,7 @@ import (
 	"time"
 
 	vetroff "github.com/SawaMEN/VetroffProxy"
+	"github.com/SawaMEN/VetroffProxy/internal/contract"
 	"github.com/SawaMEN/VetroffProxy/internal/profile"
 )
 
@@ -111,7 +112,7 @@ func TestTUNLabServer(t *testing.T) {
 	link, err := profile.Encode(profile.Config{
 		Version: 1, Servers: []string{server.URL},
 		Username: creds.Username, Password: creds.Password,
-		Transport: "h2-connect", TLSBackend: "go",
+		Transport: "h2-connect", TLSBackend: "go", ProtocolPolicy: contract.ProtocolStrict,
 	})
 	if err != nil {
 		t.Fatal(err)
