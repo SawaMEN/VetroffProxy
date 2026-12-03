@@ -1,0 +1,125 @@
+name: Native TUN host
+on:
+  push:
+    paths:
+      - 'host/tun/**'
+      - 'vetroff*.go'
+      - 'internal/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/tun-host.yml'
+  pull_request:
+    paths:
+      - 'host/tun/**'
+      - 'vetroff*.go'
+      - 'internal/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/tun-host.yml'
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: host/tun
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+          cache-dependency-path: host/tun/go.sum
+      - name: Check formatting
+        run: |
+          gofmt -d .
+          test -z "$(gofmt -l .)"
+      - name: Verify module sums
+        run: go mod download && go mod verify
+      - name: Vet and test
+        run: |
+          go vet -mod=readonly ./...
+          go test -mod=readonly -race ./... -count=1 -timeout=120s
+      - name: Build
+        run: go build -mod=readonly -o vetroff-tun .
+      - name: Isolated nftables transaction test
+        run: |
+          command -v nft || sudo apt-get install -y nftables
+          go test -mod=readonly -c -o /tmp/vetroff-tun.test .
+          sudo unshare --net env VETROFF_TUN_NFT_TEST=1 /tmp/vetroff-tun.test -test.run TestGuardNFTNamespace -test.v
+      - name: End-to-end Linux TUN and leak guard in two namespaces
+        run: sudo python3 test_netns.py ./vetroff-tun /tmp/vetroff-tun.test
+      - name: Build Linux ARM64
+        run: CGO_ENABLED=0 GOARCH=arm64 go build -mod=readonly -o vetroff-tun-linux-arm64 .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vetroff-native-tun-linux
+          path: |
+            host/tun/vetroff-tun
+            host/tun/vetroff-tun-linux-arm64
+          if-no-files-found: error
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: host/tun
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+          cache-dependency-path: host/tun/go.sum
+      - name: Test Windows host
+        run: |
+          go vet -mod=readonly ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go test -mod=readonly ./... -count=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build Windows AMD64 and ARM64
+        run: |
+          go build -mod=readonly -o vetroff-tun.exe .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:GOARCH = "arm64"
+          $env:CGO_ENABLED = "0"
+          go build -mod=readonly -o vetroff-tun-arm64.exe .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vetroff-native-tun-windows
+          path: |
+            host/tun/vetroff-tun.exe
+            host/tun/vetroff-tun-arm64.exe
+          if-no-files-found: error
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: host/tun
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+          cache-dependency-path: host/tun/go.sum
+      - name: Test macOS host
+        run: |
+          go vet -mod=readonly ./...
+          go test -mod=readonly ./... -count=1 -timeout=120s
+      - name: Build both architectures
+        run: |
+          mkdir -p dist
+          CGO_ENABLED=0 GOARCH=arm64 go build -mod=readonly -o dist/vetroff-tun-arm64 .
+          CGO_ENABLED=0 GOARCH=amd64 go build -mod=readonly -o dist/vetroff-tun-amd64 .
+          file dist/vetroff-tun-*
+      - name: Open and close a fresh utun
+        run: |
+          go test -mod=readonly -c -o /tmp/vetroff-utun.test ./utunhost
+          sudo env VETROFF_UTUN_TEST=1 /tmp/vetroff-utun.test -test.run TestUTUNOpen -test.v
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vetroff-native-tun-macos
+          path: host/tun/dist/vetroff-tun-*
+          if-no-files-found: error

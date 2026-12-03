@@ -1,0 +1,102 @@
+name: Android native TUN AAR
+
+on:
+  push:
+    paths:
+      - 'host/tun/**'
+      - 'vetroff*.go'
+      - 'internal/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/android-tun.yml'
+  pull_request:
+    paths:
+      - 'host/tun/**'
+      - 'vetroff*.go'
+      - 'internal/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/android-tun.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: host/tun/go.mod
+          cache: true
+          cache-dependency-path: host/tun/go.sum
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      # GitHub's Ubuntu image already ships the Android SDK command-line tools.
+      # setup-android@v3 attempts to install the removed legacy "tools" SDK
+      # package and fails before the actual platform/NDK install.
+      - name: Install Android SDK platform and NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$SDKMANAGER" ]]; then
+            SDKMANAGER="$(command -v sdkmanager)"
+          fi
+          test -x "$SDKMANAGER"
+          # yes may receive SIGPIPE once sdkmanager finishes: retain the
+          # sdkmanager exit status rather than the input producer's.
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses >/dev/null
+          licenses_status=${PIPESTATUS[1]}
+          set -o pipefail
+          test "$licenses_status" -eq 0
+          "$SDKMANAGER" --sdk_root="$SDK" --install "platforms;android-28" "ndk;27.2.12479018"
+          test -d "$SDK/platforms/android-28"
+          test -d "$SDK/ndk/27.2.12479018"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Test native TUN API on Linux
+        working-directory: host/tun
+        run: |
+          go test -mod=readonly ./androidtun ./engine -count=1
+          go vet -mod=readonly ./androidtun ./engine
+      - name: Install pinned gomobile toolchain
+        working-directory: host/tun
+        shell: bash
+        run: |
+          set -euo pipefail
+          REV=19777044486779222400e9ca16c4306f9c6dbfa9
+          # Current gomobile requires the gobind module in the build graph.
+          go get -tool "golang.org/x/mobile/cmd/gobind@$REV"
+          go install "golang.org/x/mobile/cmd/gomobile@$REV"
+          go install "golang.org/x/mobile/cmd/gobind@$REV"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          "$(go env GOPATH)/bin/gomobile" init
+      - name: Build native TUN ARM64 AAR
+        working-directory: host/tun
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          "$(go env GOPATH)/bin/gomobile" bind -target=android/arm64 -androidapi 24 -javapkg com.vetroff -trimpath -o dist/vetroff-tun-android-arm64.aar ./androidtun
+          unzip -p dist/vetroff-tun-android-arm64.aar classes.jar > dist/classes.jar
+          javap -classpath dist/classes.jar com.vetroff.androidtun.Androidtun com.vetroff.androidtun.Session
+          unzip -l dist/vetroff-tun-android-arm64.aar | grep 'jni/arm64-v8a/libgojni.so'
+          (cd dist && sha256sum vetroff-tun-android-arm64.aar > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vetroff-native-tun-android-arm64
+          path: |
+            host/tun/dist/*.aar
+            host/tun/dist/*-sources.jar
+            host/tun/dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30

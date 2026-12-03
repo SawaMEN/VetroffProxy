@@ -1,0 +1,61 @@
+# Android native TUN AAR (experimental)
+
+The separate androidtun package shares the Linux gVisor forwarding stack
+and calls the VetroffProxy SDK directly without SOCKS or root.
+
+## Host contract
+
+Obtain VPN consent via VpnService.prepare and run a properly declared
+foreground VpnService. Configure addresses, MTU, routes and DNS. Before
+establish, exclude the VPN application's own package with
+Builder.addDisallowedApplication. Do not mix the allowed-app and
+disallowed-app APIs. This avoids recapturing the SDK's transport sockets,
+but also excludes all other traffic of that application. It is not
+compatible with tunneling the host application's own traffic.
+
+The native session duplicates the descriptor, sets it nonblocking and owns
+only the duplicate. Keep the original ParcelFileDescriptor open; stop
+the session before closing it. Never call detachFd here. Start and stop
+on a worker thread. Call NotifyNetworkChange for underlying network
+changes. Close both resources on revoke, shutdown and startup error.
+Always-on/lockdown behavior is the host's responsibility, not Linux nftables.
+
+Illustrative Kotlin inside a VpnService after permission and foreground
+service requirements are satisfied (verify generated signatures with javap):
+
+```kotlin
+import com.vetroff.androidtun.Androidtun
+
+val tun = Builder()
+    .setSession("VetrOFF")
+    .setMtu(1500)
+    .setBlocking(false)
+    .addAddress("198.18.0.1", 30)
+    .addAddress("fd00:1822::1", 64)
+    .addRoute("0.0.0.0", 0)
+    .addRoute("::", 0)
+    .addDnsServer("9.9.9.9")
+    .addDnsServer("2620:fe::fe")
+    .addDisallowedApplication(packageName)
+    .establish() ?: error("VPN establishment failed")
+
+try {
+    val session = Androidtun.start(
+        connectionLink, tun.fd, 1500, "9.9.9.9", "2620:fe::fe", false
+    )
+    // Store both session and tun until shutdown.
+    // On shutdown: session.stop(), then tun.close() in finally.
+} catch (e: Exception) {
+    tun.close()
+    throw e
+}
+```
+
+Successful Start or Running is local readiness only. DNS and UDP require
+compatible server support. Bond profiles are TCP-only. Do not log share
+links. Traffic, network switching and leak tests on Android remain required.
+
+The Android TUN workflow builds a separate ARM64 AAR. Do not load it beside
+another Go networking AAR in the same process, including VetrOFF Client's
+hiddify-core AAR. This is a library, not an APK or a replacement for the
+existing SOCKS-only Android SDK.

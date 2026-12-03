@@ -1,0 +1,100 @@
+//go:build darwin && !ios
+
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+
+	vetroff "github.com/SawaMEN/VetroffProxy"
+	"github.com/SawaMEN/VetroffProxy/host/tun/engine"
+	"github.com/SawaMEN/VetroffProxy/host/tun/utunhost"
+	"golang.org/x/sys/unix"
+)
+
+func readDarwinLink(path string) (string, error) {
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return "", errors.New("cannot open private connection file")
+	}
+	f := os.NewFile(uintptr(fd), "connection")
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+		return "", errors.New("connection file must be regular and owner-only")
+	}
+	const limit = 1 << 20
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || len(data) > limit {
+		return "", errors.New("cannot read connection file")
+	}
+	return strings.TrimSpace(string(data)), nil
+}
+
+func runDarwin(ctx context.Context, args []string) (result error) {
+	fs := flag.NewFlagSet("vetroff-tun", flag.ContinueOnError)
+	name := fs.String("device", "utun", "utun for automatic allocation or utunN")
+	mtu := fs.Int("mtu", 1500, "packet engine MTU (configure matching interface MTU)")
+	linkFile := fs.String("link-file", "", "owner-only connection file")
+	ca := fs.String("ca-cert", "", "additional trusted CA PEM")
+	tcpOnly := fs.Bool("tcp-only", false, "disable UDP forwarding")
+	dns4 := fs.String("dns4", "", "remote IPv4 resolver")
+	dns6 := fs.String("dns6", "", "remote IPv6 resolver")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 || *linkFile == "" {
+		return errors.New("--link-file is required; unexpected positional arguments are not allowed")
+	}
+	if *mtu < 1280 || *mtu > 9000 {
+		return errors.New("MTU must be 1280..9000")
+	}
+	dns, err := engine.ParseDNS(*dns4, *dns6)
+	if err != nil {
+		return err
+	}
+	link, err := readDarwinLink(*linkFile)
+	if err != nil {
+		return err
+	}
+	cfg, err := vetroff.ClientConfigFromLink(link)
+	if err != nil {
+		return errors.New("invalid connection profile")
+	}
+	cfg.CACertFile = *ca
+	if *tcpOnly {
+		cfg.EnableUDP = false
+		cfg.UDPStreaming = false
+	}
+	client, err := vetroff.NewClient(cfg)
+	if err != nil {
+		return errors.New("cannot initialize VetroffProxy client")
+	}
+	defer client.Close()
+	device, err := utunhost.Open(*name)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, device.Close()) }()
+	return engine.ServePackets(ctx, device, uint32(*mtu), client, cfg.EnableUDP, dns, func(context.Context) (func() error, error) {
+		log.Print(fmt.Sprintf("utun adapter %q created; configure addresses, matching MTU and narrow test routes manually", device.Name()))
+		return func() error { return nil }, nil
+	})
+}
+
+func main() {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	if err := runDarwin(ctx, os.Args[1:]); err != nil && !errors.Is(err, flag.ErrHelp) {
+		log.Print(err)
+		os.Exit(1)
+	}
+}

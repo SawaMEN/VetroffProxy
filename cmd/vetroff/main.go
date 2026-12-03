@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -349,9 +350,13 @@ func main() {
 		fs := i18n.NewFlagSet("vetroff " + os.Args[1])
 		protocolPolicy := fs.String("protocol-policy", "builtin", "protocol confirmation: builtin or strict; a connection profile owns this setting")
 		eventsJSON, stdinEOF := new(bool), new(bool)
+		var tun tunOptions
 		if os.Args[1] == "client" {
 			fs.BoolVar(eventsJSON, "events-json", false, "emit process lifecycle JSON lines on stdout (schema 1)")
 			fs.BoolVar(stdinEOF, "shutdown-on-stdin-eof", false, "gracefully stop when the host closes stdin")
+			fs.StringVar(&tun.device, "tun-device", "", "optional Linux TUN device managed by tun2socks")
+			fs.StringVar(&tun.helper, "tun-helper", "", "absolute path to trusted tun2socks v2 executable")
+			fs.IntVar(&tun.mtu, "tun-mtu", 1500, "TUN MTU (1280..9000)")
 		}
 		xhttpPath := fs.String("xhttp-path", "", i18n.Text("XHTTP path prefix (default: built-in route)"))
 		xhttpHost := fs.String("xhttp-host", "", i18n.Text("outer XHTTP Host override (does not change TLS SNI)"))
@@ -448,6 +453,12 @@ func main() {
 			fs.BoolVar(allowPublicSOCKS, "socks-allow-lan", false, i18n.Text("explicitly permit non-loopback SOCKS5; requires local SOCKS password and a secure network"))
 		}
 		i18n.Parse(fs, os.Args[2:])
+		if err := tun.validate(); err != nil {
+			log.Fatal(err)
+		}
+		if tun.device != "" && (*eventsJSON || *allowPublicSOCKS || os.Getenv("VETROFF_SOCKS_USER") != "" || os.Getenv("VETROFF_SOCKS_PASSWORD") != "") {
+			log.Fatal("TUN bridge requires private unauthenticated SOCKS and does not support --events-json")
+		}
 		if *stdinEOF && *linkFile == "-" {
 			log.Fatal("stdin shutdown requires a separate connection file")
 		}
@@ -462,7 +473,7 @@ func main() {
 			conflict := false
 			fs.Visit(func(f *flag.Flag) {
 				switch f.Name {
-				case "events-json", "shutdown-on-stdin-eof", "listen", "ca-cert", "lang", "link", "link-file", "enable-udp", "udp-stream", "udp-multi-node", "max-connections", "h2-receive-profile", "tls-client-profile", "bond-lanes", "quic-backend", "h3-fallback", "quic-handshake-timeout", "engine", "necko-bundle", "browser-profile", "engine-status-interval", "node-pins-file", "socks-allow-lan", "bond-route", "bond-adaptive", "bond-autotune", "bond-traffic", "bond-metrics-interval", "node-status-interval":
+				case "tun-device", "tun-helper", "tun-mtu", "events-json", "shutdown-on-stdin-eof", "listen", "ca-cert", "lang", "link", "link-file", "enable-udp", "udp-stream", "udp-multi-node", "max-connections", "h2-receive-profile", "tls-client-profile", "bond-lanes", "quic-backend", "h3-fallback", "quic-handshake-timeout", "engine", "necko-bundle", "browser-profile", "engine-status-interval", "node-pins-file", "socks-allow-lan", "bond-route", "bond-adaptive", "bond-autotune", "bond-traffic", "bond-metrics-interval", "node-status-interval":
 				default:
 					conflict = true
 				}
@@ -794,7 +805,14 @@ func main() {
 		if err := emitProcessEvent(*eventsJSON, processEvent{Sequence: 1, Type: "ready", Role: "client", TCPListen: listener.Addr().String()}); err != nil {
 			failClient("process event output failed")
 		}
-		serveErr := client.ServeContext(ctx, listener)
+		var serveErr error
+		if tun.device != "" {
+			serveErr = tun.run(ctx, listener.Addr(), func(runCtx context.Context) error {
+				return client.ServeContext(runCtx, listener)
+			})
+		} else {
+			serveErr = client.ServeContext(ctx, listener)
+		}
 		client.Close()
 		outcome := "shutdown"
 		if serveErr != nil {
