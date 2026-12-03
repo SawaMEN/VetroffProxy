@@ -32,7 +32,7 @@ var forbidden = []netip.Prefix{
 	netip.MustParsePrefix("fd76:6574:726f:6666::/64"),
 }
 
-// Plan is an explicit opt-in list, not a full-tunnel/default-route manager.
+// Plan is a list of explicitly managed destination prefixes.
 type Plan []netip.Prefix
 
 func (p *Plan) String() string {
@@ -67,6 +67,28 @@ func (p *Plan) Set(value string) error {
 	}
 	*p = append(*p, prefix)
 	return nil
+}
+
+// DefaultCapture supersedes the system default routes without replacing
+// them. More-specific existing routes (including local networks) still
+// take precedence, so this is not a leak-proof full-device VPN.
+// The caller must enforce a bound, allowlisted carrier before activation.
+func (p Plan) DefaultCapture(outbound string, enabled bool) (Plan, error) {
+	if !enabled {
+		return p, nil
+	}
+	if len(p) != 0 {
+		return nil, errors.New("--default-routes cannot be combined with --route")
+	}
+	if strings.TrimSpace(outbound) == "" {
+		return nil, errors.New("--default-routes requires --outbound-interface")
+	}
+	return Plan{
+		netip.MustParsePrefix("0.0.0.0/1"),
+		netip.MustParsePrefix("128.0.0.0/1"),
+		netip.MustParsePrefix("::/1"),
+		netip.MustParsePrefix("8000::/1"),
+	}, nil
 }
 
 // ValidateEndpoints deliberately does not resolve DNS names and does not

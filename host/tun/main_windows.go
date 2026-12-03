@@ -50,6 +50,7 @@ func runWindows(ctx context.Context, args []string) (result error) {
 	dns4 := fs.String("dns4", "", "remote IPv4 resolver")
 	dns6 := fs.String("dns6", "", "remote IPv6 resolver")
 	outbound := fs.String("outbound-interface", "", "bind Go HTTP/2 carrier sockets to an existing physical interface")
+	defaultRoutes := fs.Bool("default-routes", false, "experimental IPv4/IPv6 default-route capture; existing specific routes still win")
 	var routes routing.Plan
 	fs.Var(&routes, "route", "explicit CIDR to capture (repeatable; numeric upstreams only)")
 	if err := fs.Parse(args); err != nil {
@@ -60,6 +61,14 @@ func runWindows(ctx context.Context, args []string) (result error) {
 	}
 	if *mtu < 1280 || *mtu > 9000 {
 		return errors.New("MTU must be 1280..9000")
+	}
+	var err error
+	routes, err = routes.DefaultCapture(*outbound, *defaultRoutes)
+	if err != nil {
+		return err
+	}
+	if *defaultRoutes && *tcpOnly {
+		return errors.New("default-route capture requires UDP support")
 	}
 	dns, err := engine.ParseDNS(*dns4, *dns6)
 	if err != nil {
@@ -85,11 +94,14 @@ func runWindows(ctx context.Context, args []string) (result error) {
 		if err != nil {
 			return err
 		}
-		dial, err := routing.PrepareOuter(ctx, cfg.ServerURL, cfg.FallbackServers, net.DefaultResolver.LookupNetIP, routing.BoundDialer(index))
+		dial, err := routing.PrepareOuter(ctx, cfg.ServerURL, cfg.FallbackServers, net.DefaultResolver.LookupNetIP, routing.CheckedBoundDialer(*outbound, index, routing.BoundDialer(index)))
 		if err != nil {
 			return err
 		}
 		cfg.OuterDialContext = dial
+	}
+	if *defaultRoutes && !cfg.EnableUDP {
+		return errors.New("default-route capture requires a UDP-capable profile")
 	}
 	if err := routes.CheckAddresses(); err != nil {
 		return err
@@ -115,6 +127,9 @@ func runWindows(ctx context.Context, args []string) (result error) {
 	}
 	defer func() { result = errors.Join(result, device.Close()) }()
 	return engine.ServePackets(ctx, device, uint32(*mtu), client, cfg.EnableUDP, dns, func(ctx context.Context) (func() error, error) {
+		if *defaultRoutes {
+			log.Print("experimental default-route capture: specific routes may bypass TUN; no kill switch or system DNS guarantee")
+		}
 		if len(routes) != 0 {
 			return device.Configure(ctx, *name, *mtu, routes)
 		}

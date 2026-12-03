@@ -35,6 +35,33 @@ func TestPlan(t *testing.T) {
 	}
 }
 
+func TestDefaultCapture(t *testing.T) {
+	var p Plan
+	if _, err := p.DefaultCapture("", true); err == nil {
+		t.Fatal("default capture without bound carrier")
+	}
+	full, err := p.DefaultCapture("Ethernet", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !full.HasIPv4() || !full.HasIPv6() || full.String() != "0.0.0.0/1,128.0.0.0/1,::/1,8000::/1" {
+		t.Fatal(full)
+	}
+	if len(p) != 0 {
+		t.Fatal("original plan changed")
+	}
+	if err := p.Set("192.0.2.0/24"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.DefaultCapture("Ethernet", true); err == nil {
+		t.Fatal("combined default and explicit capture")
+	}
+	unchanged, err := p.DefaultCapture("", false)
+	if err != nil || unchanged.String() != p.String() {
+		t.Fatal(unchanged, err)
+	}
+}
+
 func TestRollbackAndCancellation(t *testing.T) {
 	var calls []string
 	op := func(name string, fail bool) Operation {

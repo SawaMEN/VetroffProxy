@@ -61,5 +61,19 @@ certificate validation and HTTP origin remain unchanged. No unbound fallback
 is allowed. Restart on network or upstream DNS changes. Unsupported carriers
 (including NSS, QUIC, XHTTP, WSS, Necko and Bond) fail closed in this mode.
 The old numeric-only split route mode remains available without the flag.
-Default routes and system DNS/kill switch remain disabled pending integration
-verification; a successful compile is not proof of traffic isolation.
+System DNS and kill switch remain disabled pending integration verification;
+a successful compile is not proof of traffic isolation.
+
+### Experimental default-route capture
+
+Use --default-routes together with --outbound-interface, without any --route
+flags, and a UDP-capable Go HTTP/2 profile. This adds two half-default routes
+per IP family, leaving the original default gateways intact. More-specific
+routes, including local network and any pre-existing host routes, can bypass
+the tunnel. It is not a leak-proof full-device VPN. Captured port 53 traffic
+can be redirected via --dns4/--dns6, but system DNS configuration is not
+changed. The flag is off by default. Existing conflicting routes are not
+intentionally replaced. Normal exit rolls back installed routes; a crash or
+external route changes may require recovery. Do not use this mode as a kill
+switch. Real-device routing and bound-carrier tests remain necessary before
+using this mode beyond a disposable test host.

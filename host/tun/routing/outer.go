@@ -107,6 +107,18 @@ func PrepareOuter(ctx context.Context, primary string, fallback []string, lookup
 	}, nil
 }
 
+// CheckedBoundDialer ensures that a changed or removed interface cannot
+// silently select another route. A new session is required on network change.
+func CheckedBoundDialer(name string, index int, dial DialFunc) DialFunc {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		current, err := InterfaceIndex(name)
+		if err != nil || current != index {
+			return nil, errors.New("outbound interface changed; restart TUN session")
+		}
+		return dial(ctx, network, address)
+	}
+}
+
 func InterfaceIndex(name string) (int, error) {
 	iface, err := net.InterfaceByName(name)
 	if err != nil || iface.Index <= 0 || iface.Flags&net.FlagUp == 0 || iface.Flags&(net.FlagLoopback|net.FlagPointToPoint) != 0 || strings.HasPrefix(strings.ToLower(name), "utun") {
