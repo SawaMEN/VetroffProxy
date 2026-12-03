@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	vetroff "github.com/SawaMEN/VetroffProxy"
+	"github.com/SawaMEN/VetroffProxy/internal/profile"
 )
 
 func TestModuleInfoJSON(t *testing.T) {
@@ -29,10 +30,10 @@ func TestModuleInfoJSON(t *testing.T) {
 
 func TestCheckCompatibility(t *testing.T) {
 	tests := []struct {
-		name string
+		name        string
 		module, sdk int
-		wire string
-		ok bool
+		wire        string
+		ok          bool
 	}{
 		{"current", ModuleSchema, vetroff.SDKSchema, vetroff.ProtocolDraft, true},
 		{"future module", ModuleSchema + 1, vetroff.SDKSchema, vetroff.ProtocolDraft, false},
@@ -61,5 +62,37 @@ func TestCompatibleSessionRejectsBeforeProfileParsing(t *testing.T) {
 	s, err = NewCompatibleSession(secret, ModuleSchema, vetroff.SDKSchema, vetroff.ProtocolDraft)
 	if s != nil || err == nil || errors.Is(err, errModuleCompatibility) {
 		t.Fatal("compatible session did not proceed to profile validation")
+	}
+}
+
+func TestCompatibleSessionLifecycle(t *testing.T) {
+	link, err := profile.Encode(profile.Config{
+		Version: 1, Servers: []string{"https://example.com"},
+		Username: "test", Password: "private-test-password",
+		Transport: "h2-connect", TLSBackend: "go",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewCompatibleSession(link, ModuleSchema, vetroff.SDKSchema, vetroff.ProtocolDraft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Stop() })
+	port, err := s.StartSOCKS()
+	if err != nil || port <= 0 {
+		t.Fatalf("local listener failed: %v", err)
+	}
+	if _, err := s.StartSOCKS(); err == nil {
+		t.Fatal("duplicate local listener accepted")
+	}
+	if err := s.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.StartSOCKS(); err == nil {
+		t.Fatal("closed session restarted")
 	}
 }
