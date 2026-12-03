@@ -89,3 +89,5 @@ sockets, namespace changes and external firewall modifications are outside
 its scope. On normal stop the guard is removed; it does not persist across
 reboot or cover time before activation. DoH/DoT are not rewritten.
 The real network behavior still requires end-to-end testing.
+
+For Windows, see the experimental [Wintun host](wintunhost/README.md).

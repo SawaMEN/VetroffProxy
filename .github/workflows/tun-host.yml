@@ -49,3 +49,28 @@ jobs:
           command -v nft || sudo apt-get install -y nftables
           go test -mod=readonly -c -o /tmp/vetroff-tun.test .
           sudo unshare --net env VETROFF_TUN_NFT_TEST=1 /tmp/vetroff-tun.test -test.run TestGuardNFTNamespace -test.v
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: host/tun
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+          cache-dependency-path: host/tun/go.sum
+      - name: Test Windows host
+        run: |
+          go vet -mod=readonly ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go test -mod=readonly ./... -count=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build Windows AMD64
+        run: go build -mod=readonly -o vetroff-tun.exe .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vetroff-native-tun-windows-amd64
+          path: host/tun/vetroff-tun.exe
+          if-no-files-found: error

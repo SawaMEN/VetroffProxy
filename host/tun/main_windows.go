@@ -1,0 +1,99 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"os/signal"
+	"strings"
+
+	vetroff "github.com/SawaMEN/VetroffProxy"
+	"github.com/SawaMEN/VetroffProxy/host/tun/engine"
+	"github.com/SawaMEN/VetroffProxy/host/tun/wintunhost"
+)
+
+func readWindowsLink(path string) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", errors.New("connection file must be regular")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", errors.New("cannot open connection file")
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return "", errors.New("connection file changed")
+	}
+	const limit = 1 << 20
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || len(data) > limit {
+		return "", errors.New("cannot read connection file")
+	}
+	return strings.TrimSpace(string(data)), nil
+}
+
+func runWindows(ctx context.Context, args []string) (result error) {
+	fs := flag.NewFlagSet("vetroff-tun", flag.ContinueOnError)
+	name := fs.String("device", "VetrOFF TUN", "Wintun interface name")
+	mtu := fs.Int("mtu", 1500, "packet engine MTU (configure matching interface MTU)")
+	linkFile := fs.String("link-file", "", "private connection file with restricted Windows ACL")
+	ca := fs.String("ca-cert", "", "additional trusted CA PEM")
+	tcpOnly := fs.Bool("tcp-only", false, "disable UDP forwarding")
+	dns4 := fs.String("dns4", "", "remote IPv4 resolver")
+	dns6 := fs.String("dns6", "", "remote IPv6 resolver")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 || *linkFile == "" {
+		return errors.New("--link-file is required; unexpected positional arguments are not allowed")
+	}
+	if *mtu < 1280 || *mtu > 9000 {
+		return errors.New("MTU must be 1280..9000")
+	}
+	dns, err := engine.ParseDNS(*dns4, *dns6)
+	if err != nil {
+		return err
+	}
+	link, err := readWindowsLink(*linkFile)
+	if err != nil {
+		return err
+	}
+	cfg, err := vetroff.ClientConfigFromLink(link)
+	if err != nil {
+		return errors.New("invalid connection profile")
+	}
+	cfg.CACertFile = *ca
+	if *tcpOnly {
+		cfg.EnableUDP = false
+		cfg.UDPStreaming = false
+	}
+	client, err := vetroff.NewClient(cfg)
+	if err != nil {
+		return errors.New("cannot initialize VetroffProxy client")
+	}
+	defer client.Close()
+	device, err := wintunhost.Open(*name)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, device.Close()) }()
+	return engine.ServePackets(ctx, device, uint32(*mtu), client, cfg.EnableUDP, dns, func(context.Context) (func() error, error) {
+		log.Print(fmt.Sprintf("Wintun adapter %q created; configure addresses and test routes manually", *name))
+		return func() error { return nil }, nil
+	})
+}
+
+func main() {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	if err := runWindows(ctx, os.Args[1:]); err != nil && !errors.Is(err, flag.ErrHelp) {
+		log.Print(err)
+		os.Exit(1)
+	}
+}
