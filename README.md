@@ -28,7 +28,8 @@ go build -o vetroff ./cmd/vetroff
 
 [Документация](docs/README.md) · [Настройки](docs/FEATURES.md) · [Go SDK](docs/INTEGRATION.md)
 
-TUN и маршрутизацию настраивает приложение-хост. Протокол и SDK экспериментальные;
+Экспериментальный [TUN-режим Linux](docs/TUN.md) использует отдельный tun2socks.
+Для SDK TUN и маршрутизацию настраивает приложение-хост. Протокол и SDK экспериментальные;
 обход DPI и совпадение с Firefox не гарантируются.
 
 [MIT](LICENSE)
