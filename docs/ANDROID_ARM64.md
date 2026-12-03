@@ -53,6 +53,8 @@ is not a byte-rate limit or a guarantee of maximum process RSS.
 These checks do not establish remote compatibility; strict peer negotiation
 is governed by the connection profile. Verify the release artifact before
 loading native code. A closed session is not reusable; construct a new one.
+Concurrent stop calls wait for backend cleanup and the SOCKS worker to exit.
+The internal backend interface currently has only the Go implementation.
 This AAR is not a dynamically installable plugin by itself.
 
 **VetrOFF Client already embeds VetroffProxy inside its sing-box Go kernel.**

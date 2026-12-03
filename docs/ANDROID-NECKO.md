@@ -23,6 +23,13 @@ distinguishes preparation, compilation, packaging and archive checks.
 AArch64 ELF checks alone cannot prove Android/Bionic compatibility or device
 functionality. The experimental Android build is not yet validated.
 
+## SDK lifecycle boundary
+
+The standalone SDK now owns a backend interface for SOCKS serving, status,
+network-change notification and shutdown. Concurrent stop calls join the same
+cleanup operation. This interface is tested with a controlled fake backend;
+there is not yet a GeckoView or JNI implementation of that interface.
+
 ## Remaining integration gates
 
 1. Confirm the pinned patches compile for Android and record compiler/SDK/NDK

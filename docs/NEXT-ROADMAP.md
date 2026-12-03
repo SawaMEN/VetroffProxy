@@ -68,3 +68,10 @@ but generates a separate ARM64 mobile mozconfig. Archive validation checks
 native libraries and ABI; provenance does not mark the proxy qualified.
 See [Android Necko](ANDROID-NECKO.md). The native source build and Android
 runtime adapter are still outstanding.
+
+## Fifth increment: Android backend lifecycle boundary
+
+The standalone SDK separates backend ownership from the session wrapper.
+Concurrent stop calls wait for the same cleanup and SOCKS worker completion.
+A controlled backend fixture verifies shutdown ordering. This is a preparatory
+interface, not a native Android Necko adapter or runtime qualification.
