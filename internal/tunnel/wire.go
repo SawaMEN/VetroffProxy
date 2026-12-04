@@ -3,6 +3,7 @@ package tunnel
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
@@ -39,18 +40,18 @@ func protocolTokens(value string) ([]string, bool) {
 	if len(tokens) > 8 {
 		return nil, false
 	}
-	seen := make(map[string]bool)
 	for i, token := range tokens {
 		token = strings.Trim(token, " \t")
-		if token == "" || len(token) > 32 || seen[token] {
+		if token == "" || len(token) > 32 || slices.Contains(tokens[:i], token) {
 			return nil, false
 		}
-		for _, b := range []byte(token) {
+		for j := 0; j < len(token); j++ {
+			b := token[j]
 			if (b < 'a' || b > 'z') && (b < '0' || b > '9') && b != '-' {
 				return nil, false
 			}
 		}
-		tokens[i], seen[token] = token, true
+		tokens[i] = token
 	}
 	return tokens, true
 }
@@ -92,26 +93,22 @@ func (s *Server) acceptProtocol(w http.ResponseWriter, r *http.Request) bool {
 			return false
 		}
 	}
-	available := make(map[string]bool)
-	capabilities := make([]string, 0, 4)
+	var storage [5]string
+	capabilities := storage[:0]
 	if !s.BondRelayOnly {
-		available["tcp"] = true
 		capabilities = append(capabilities, "tcp")
 		if s.EnableUDP {
-			available["udp-v1"], available["udp-stream-v2"] = true, true
 			capabilities = append(capabilities, "udp-v1", "udp-stream-v2")
 		}
 		if s.Padding {
-			available["padding-initial-v1"] = true
 			capabilities = append(capabilities, "padding-initial-v1")
 		}
 		if s.AdaptivePadding {
-			available["padding-adaptive-v1"] = true
 			capabilities = append(capabilities, "padding-adaptive-v1")
 		}
 	}
 	for _, token := range tokens {
-		if !available[token] {
+		if !slices.Contains(capabilities, token) {
 			http.Error(w, "unsupported protocol capability", http.StatusBadRequest)
 			return false
 		}
@@ -176,12 +173,8 @@ func (c *Client) verifyProtocol(r *http.Response, capability string) error {
 	if !valid {
 		return ErrProtocolNegotiation
 	}
-	confirmed := make(map[string]bool)
-	for _, token := range tokens {
-		confirmed[token] = true
-	}
-	if !confirmed[capability] || (capability == "tcp" && c.Padding && !confirmed["padding-initial-v1"]) ||
-		(capability == "tcp" && c.AdaptivePadding && !confirmed["padding-adaptive-v1"]) {
+	if !slices.Contains(tokens, capability) || (capability == "tcp" && c.Padding && !slices.Contains(tokens, "padding-initial-v1")) ||
+		(capability == "tcp" && c.AdaptivePadding && !slices.Contains(tokens, "padding-adaptive-v1")) {
 		return ErrProtocolNegotiation
 	}
 	return nil

@@ -12,6 +12,13 @@ import (
 var ErrFrame = errors.New("invalid UDP stream frame")
 
 func ReadFrame(r io.Reader) ([]byte, error) {
+	return ReadFrameInto(r, nil)
+}
+
+// ReadFrameInto reuses caller-owned scratch capacity when sufficient. The
+// returned bytes may alias scratch and are valid until it is reused. Callers
+// transferring ownership to another goroutine must use ReadFrame or copy.
+func ReadFrameInto(r io.Reader, scratch []byte) ([]byte, error) {
 	var header [2]byte
 	if _, err := io.ReadFull(r, header[:]); err != nil {
 		return nil, err
@@ -20,7 +27,12 @@ func ReadFrame(r io.Reader) ([]byte, error) {
 	if size == 0 || size > MaxDatagram {
 		return nil, ErrFrame
 	}
-	data := make([]byte, size)
+	var data []byte
+	if cap(scratch) >= size {
+		data = scratch[:size]
+	} else {
+		data = make([]byte, size)
+	}
 	if _, err := io.ReadFull(r, data); err != nil {
 		if err == io.EOF {
 			err = io.ErrUnexpectedEOF

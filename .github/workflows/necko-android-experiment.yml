@@ -1,0 +1,90 @@
+name: Android Necko source experiment
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/build_necko_android.py'
+      - 'scripts/test_build_necko_android.py'
+      - 'scripts/build_necko.py'
+      - 'experiments/firefox-necko/gecko.lock.json'
+      - 'experiments/firefox-necko/patches/**'
+      - '.github/workflows/necko-android-experiment.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: necko-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      MOZBUILD_STATE_PATH: ${{ github.workspace }}/mozbuild-android
+      MACH_BUILD_PYTHON_NATIVE_PACKAGE_SOURCE: pip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: vetroff
+          persist-credentials: false
+      - name: Offline source-builder tests and source lock
+        id: lock
+        working-directory: vetroff
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts -p 'test_build_necko*.py' -v
+          python3 - <<'PY'
+          import os, sys
+          sys.path.insert(0, "scripts")
+          import build_necko
+          lock = build_necko.load_lock()
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write("revision=" + lock["revision"] + "\n")
+          PY
+      - name: Free unused disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc
+          df -h .
+      - uses: actions/checkout@v4
+        with:
+          repository: mozilla-firefox/firefox
+          ref: ${{ steps.lock.outputs.revision }}
+          path: gecko
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify and apply pinned patches
+        working-directory: vetroff
+        run: python3 scripts/build_necko_android.py --source ../gecko --out ../android-necko --prepare-only
+      - name: Preserve source preparation evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-necko-source-preparation
+          path: |
+            android-necko/provenance.json
+            android-necko/mozconfig
+          if-no-files-found: error
+      - name: Bootstrap native GeckoView toolchain
+        working-directory: gecko
+        run: python3 mach --no-interactive bootstrap --application-choice=mobile_android --no-agentic-tools
+      - name: Compile and inspect experimental Android ARM64 GeckoView
+        working-directory: vetroff
+        run: python3 scripts/build_necko_android.py --source ../gecko --out ../android-necko --jobs 3
+      - name: Preserve experimental AAR (not an Android Vetroff runtime)
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-necko-geckoview-unqualified
+          path: android-necko/geckoview-android-arm64.aar
+          if-no-files-found: error
+          retention-days: 7
+      - name: Preserve last successful build stage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-necko-build-provenance
+          path: |
+            android-necko/provenance.json
+            android-necko/mozconfig
+          if-no-files-found: ignore

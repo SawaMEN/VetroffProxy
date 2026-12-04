@@ -24,13 +24,19 @@ func TestServeContextStopsActiveAndIncompleteConnections(t *testing.T) {
 				defer hub.Close()
 				server.Bond = hub
 			}
-			node := httptest.NewUnstartedServer(server)
+			var node *httptest.Server
+			var udp net.PacketConn
+			if mode == "h3-post" {
+				node, udp = pairedNativeEndpoint(t, server)
+			} else {
+				node = httptest.NewUnstartedServer(server)
+			}
 			node.EnableHTTP2 = true
 			node.TLS = &tls.Config{MinVersion: tls.VersionTLS13}
 			node.StartTLS()
 			defer node.Close()
 			if mode == "h3-post" {
-				startNativeH3(t, node, server)
+				startNativeH3On(t, node, server, udp)
 			}
 			ca := filepath.Join(t.TempDir(), "ca.pem")
 			if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: node.Certificate().Raw}), 0600); err != nil {

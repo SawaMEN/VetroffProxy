@@ -11,13 +11,25 @@ import (
 	vetroff "github.com/SawaMEN/VetroffProxy"
 )
 
-// Session owns one VetroffProxy client and an optional localhost SOCKS server.
+// sessionBackend is the lifecycle boundary for the current Go client. A future
+// native backend must implement these semantics before it can be selected.
+type sessionBackend interface {
+	ServeSOCKS(net.Listener) error
+	Snapshot() vetroff.ClientSnapshot
+	NotifyNetworkChange() error
+	Close() error
+}
+
+// Session owns one backend and an optional localhost SOCKS server.
 type Session struct {
-	mu       sync.Mutex
-	client   *vetroff.Client
-	listener net.Listener
-	closed   bool
-	lastErr  string
+	mu        sync.Mutex
+	client    sessionBackend
+	listener  net.Listener
+	serveDone chan struct{}
+	closed    bool
+	stopDone  chan struct{}
+	stopErr   error
+	lastErr   string
 }
 
 // NewSession validates a canonical vetroff:// link, including its credentials.
@@ -46,8 +58,12 @@ func (s *Session) StartSOCKS() (int, error) {
 		return 0, err
 	}
 	s.listener = ln
+	done := make(chan struct{})
+	s.serveDone = done
+	client := s.client
 	go func() {
-		err := s.client.ServeSOCKS(ln)
+		defer close(done)
+		err := client.ServeSOCKS(ln)
 		s.mu.Lock()
 		if err != nil && !s.closed {
 			// Do not expose transport errors, link secrets or remote addresses.
@@ -98,18 +114,35 @@ func (s *Session) NotifyNetworkChange() error {
 func (s *Session) Stop() error {
 	s.mu.Lock()
 	if s.closed {
+		done := s.stopDone
 		s.mu.Unlock()
-		return nil
+		if done != nil {
+			<-done
+		}
+		s.mu.Lock()
+		err := s.stopErr
+		s.mu.Unlock()
+		return err
 	}
 	s.closed = true
-	ln, client := s.listener, s.client
+	done := make(chan struct{})
+	s.stopDone = done
+	ln, client, serveDone := s.listener, s.client, s.serveDone
 	s.listener = nil
 	s.mu.Unlock()
 	if ln != nil {
 		_ = ln.Close()
 	}
+	var err error
 	if client != nil {
-		return client.Close()
+		err = client.Close()
 	}
-	return nil
+	if serveDone != nil {
+		<-serveDone
+	}
+	s.mu.Lock()
+	s.stopErr = err
+	close(done)
+	s.mu.Unlock()
+	return err
 }

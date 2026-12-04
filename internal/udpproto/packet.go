@@ -74,31 +74,49 @@ func Parse(b []byte) (Packet, error) {
 	return p, nil
 }
 
+// Encode allocates exactly the capacity required by the complete datagram.
+// The returned bytes own their storage, including a copy of the payload.
 func Encode(p Packet) ([]byte, error) {
 	if p.Port == 0 || len(p.Data) > MaxDatagram {
 		return nil, ErrPacket
 	}
-	b := []byte{0, 0, 0}
-	if a, err := netip.ParseAddr(p.Host); err == nil {
-		a = a.Unmap()
-		if a.Is4() {
-			b = append(b, 1)
+	addr, err := netip.ParseAddr(p.Host)
+	var addressSize int
+	var addressType byte
+	if err == nil {
+		addr = addr.Unmap()
+		if addr.Is4() {
+			addressType, addressSize = 1, 4
 		} else {
-			b = append(b, 4)
+			addressType, addressSize = 4, 16
 		}
-		b = append(b, a.AsSlice()...)
 	} else {
 		if len(p.Host) == 0 || len(p.Host) > 255 || strings.ContainsAny(p.Host, "\x00\r\n\t /\\@?#") {
 			return nil, ErrPacket
 		}
-		b = append(b, 3, byte(len(p.Host)))
-		b = append(b, p.Host...)
+		addressType, addressSize = 3, 1+len(p.Host)
 	}
-	b = binary.BigEndian.AppendUint16(b, p.Port)
-	if len(b)+len(p.Data) > MaxDatagram {
+	size := 4 + addressSize + 2 + len(p.Data)
+	if size > MaxDatagram {
 		return nil, ErrPacket
 	}
-	return append(b, p.Data...), nil
+	b := make([]byte, size)
+	b[3] = addressType
+	switch addressType {
+	case 1:
+		a := addr.As4()
+		copy(b[4:], a[:])
+	case 4:
+		a := addr.As16()
+		copy(b[4:], a[:])
+	case 3:
+		b[4] = byte(len(p.Host))
+		copy(b[5:], p.Host)
+	}
+	offset := 4 + addressSize
+	binary.BigEndian.PutUint16(b[offset:], p.Port)
+	copy(b[offset+2:], p.Data)
+	return b, nil
 }
 
 func (p Packet) Target() string {

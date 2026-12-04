@@ -9,18 +9,21 @@ import zipfile
 import check_android_aar
 
 
-def make_aar(path, machine=183, include_class=True, extra_abi=False):
+def make_aar(path, machine=183, include_class=True, extra_abi=False,
+             include_module=True, truncated_elf=False):
     elf = bytearray(64)
     elf[:4] = bytes([127, 69, 76, 70])
     elf[4:6] = bytes([2, 1])
     struct.pack_into("<H", elf, 18, machine)
     java = io.BytesIO()
     with zipfile.ZipFile(java, "w") as jar:
+        if include_module:
+            jar.writestr("com/vetroff/androidsdk/Androidsdk.class", b"dummy")
         if include_class:
             jar.writestr("com/vetroff/androidsdk/Session.class", b"dummy")
     with zipfile.ZipFile(path, "w") as aar:
         aar.writestr("classes.jar", java.getvalue())
-        aar.writestr("jni/arm64-v8a/libgojni.so", bytes(elf))
+        aar.writestr("jni/arm64-v8a/libgojni.so", bytes(elf[:5] if truncated_elf else elf))
         if extra_abi:
             aar.writestr("jni/armeabi-v7a/libgojni.so", bytes(elf))
 
@@ -51,6 +54,20 @@ class AndroidAARTests(unittest.TestCase):
             path = Path(folder) / "noapi.aar"
             make_aar(path, include_class=False)
             with self.assertRaisesRegex(ValueError, "Session"):
+                check_android_aar.check(path)
+
+    def test_rejects_missing_module_binding(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "nomodule.aar"
+            make_aar(path, include_module=False)
+            with self.assertRaisesRegex(ValueError, "Androidsdk"):
+                check_android_aar.check(path)
+
+    def test_rejects_truncated_elf(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "truncated.aar"
+            make_aar(path, truncated_elf=True)
+            with self.assertRaisesRegex(ValueError, "ELF64"):
                 check_android_aar.check(path)
 
 

@@ -137,8 +137,10 @@ func (c *Client) handleUDPStream(parent context.Context, control net.Conn, socke
 	downloadDone := make(chan struct{})
 	go func() {
 		defer close(downloadDone)
+		// WriteToUDP consumes the packet before the next read.
+		scratch := make([]byte, udpproto.MaxDatagram)
 		for {
-			wire, err := udpproto.ReadFrame(stream.response)
+			wire, err := udpproto.ReadFrameInto(stream.response, scratch)
 			if err != nil {
 				cancel()
 				return

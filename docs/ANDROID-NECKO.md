@@ -1,0 +1,57 @@
+# Android Necko source-build experiment
+
+Status: build preparation only. The Android SDK currently uses Go, and the
+Linux xpcshell runtime cannot be treated as an Android library. GeckoView is
+Mozilla's Android embedding library, not an existing raw Vetroff transport.
+
+## Native build
+
+Use a separate checkout at the revision in
+[gecko.lock.json](../experiments/firefox-necko/gecko.lock.json).
+Follow Mozilla's [GeckoView engineering guide](https://firefox-source-docs.mozilla.org/mobile/android/geckoview/contributor/for-gecko-engineers.html)
+to bootstrap Android build dependencies (choose GeckoView/Firefox for Android).
+Do not use artifact builds, which would omit local native source changes.
+
+From this repository:
+
+    python3 scripts/build_necko_android.py --source /path/gecko --out /path/android-build --prepare-only
+    python3 scripts/build_necko_android.py --source /path/gecko --out /path/android-build --jobs 4
+
+The separate builder prepares pinned patches, configures the Android ARM64
+project, and attempts a source build and GeckoView AAR packaging. Its manifest
+distinguishes preparation, compilation, packaging and archive checks.
+AArch64 ELF checks alone cannot prove Android/Bionic compatibility or device
+functionality. The experimental Android build is not yet validated.
+
+## Continuous integration
+
+The dedicated Android Necko source experiment workflow runs when its builder
+or pinned patches change. It first runs offline tests and verifies the actual
+locked source checkout, then bootstraps Mozilla's native Android toolchain and
+attempts compilation and packaging. Preparation evidence is uploaded before
+compilation. Any produced AAR is experimental and not a VetroffProxy runtime.
+No release is published by this workflow. The first run may expose toolchain,
+runner disk, patch portability or Gradle packaging issues.
+
+## SDK lifecycle boundary
+
+The standalone SDK now owns a backend interface for SOCKS serving, status,
+network-change notification and shutdown. Concurrent stop calls join the same
+cleanup operation. This interface is tested with a controlled fake backend;
+there is not yet a GeckoView or JNI implementation of that interface.
+
+## Remaining integration gates
+
+1. Confirm the pinned patches compile for Android and record compiler/SDK/NDK
+   versions, resulting archive hashes and native dependencies.
+2. Design a minimal Android host/runtime adapter with explicit lifecycle,
+   thread ownership, error propagation and authenticated local communication.
+3. Integrate Android VPN socket ownership with the host and verify no routing
+   loops or unintended traffic outside the configured VPN policy.
+4. Test raw TCP and UDP semantics, cancellation, half-close, backpressure and
+   shutdown on ARM64 devices, including Wi-Fi/mobile network changes.
+5. Measure CPU, RSS, app size and battery consumption, then verify SDK and
+   protocol compatibility before offering an Android Necko release.
+
+Never enable the Android backend in production metadata until the runtime
+and on-device integration are implemented and qualified.

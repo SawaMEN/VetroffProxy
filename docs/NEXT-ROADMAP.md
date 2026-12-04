@@ -1,0 +1,96 @@
+# Next development cycle
+
+Seven workstreams. Existing features and historical evidence are not counted as
+new implementation. A workstream is complete only after its acceptance tests pass.
+
+| # | Workstream | Acceptance |
+|---|---|---|
+| 1 | Modular SDK | Explicit module contract, independently packaged Android module, host integration and installation/update/removal tests |
+| 2 | Protocol compatibility | Pinned old/new peer matrix, explicit wire capability validation, no downgrade on authentication or negotiation failure |
+| 3 | Android Necko | Reproducible ARM64 Android native build, verified package, VPN socket ownership, on-device connection and lifecycle tests |
+| 4 | Adaptive transport | Explicit compatible candidate set; new sessions only; bounded metrics; no replay or weakening of trust; loss/latency tests |
+| 5 | Traffic behavior evaluation | Reproducible controlled network measurements, overhead and latency comparisons, no unsupported equivalence claims |
+| 6 | TCP and UDP | Throughput, queue bounds, half-close, loss, association lifecycle and backpressure regression tests |
+| 7 | CPU and memory | Paired allocation, CPU, RSS and mobile energy measurements; no regressions in correctness |
+
+## First increment: Android module compatibility
+
+The standalone Android binding exports ModuleInfoJSON, CheckCompatibility and
+NewCompatibleSession. Module schema 1 is separate from SDK schema 1 and
+vetroff-draft-0. The host must authenticate the release artifact before loading
+the native library; metadata only checks local compatibility after loading.
+Old NewSession remains available. No server wire format has changed.
+
+The Android AAR still uses the Go backend. No Android Necko support is claimed.
+AARs are build-time dependencies; independent runtime installation requires a
+host architecture and Android packaging/loading design, tested on devices.
+Do not load two incompatible Go or NSS runtimes in one host process.
+
+## Required verification
+
+Run the existing Go race tests, Android AAR workflow, external SDK integration,
+and old/new wire tests before promoting an increment to main. Native Android
+support requires real device/emulator testing, not only ELF inspection.
+
+## Second increment: bounded data-path and module packaging checks
+
+- Strict negotiation uses bounded token searches instead of temporary maps;
+  exact draft-0 and capability validation are unchanged.
+- Single-node SOCKS UDP download and server upload reuse one owned frame
+  scratch buffer per synchronous reader. Queues and public ownership APIs
+  continue to receive independent allocations.
+- Android AAR validation checks the exact generated module/session class paths,
+  duplicate archive entries and truncated ELF headers.
+- Benchmarks compare owned/reused UDP frames and record negotiation allocations.
+  No speedup is asserted without measured results.
+
+All changes require CI verification. No new transport, wire version or
+Android native Mozilla backend is claimed by this increment.
+
+## Third increment: exact UDP allocation and host resource budget
+
+UDP encoding calculates the bounded packet size before allocating, uses a
+single owned output buffer, and preserves address normalization and frame bytes.
+Tests cover exact maximum size, one-byte overflow, IPv4-mapped addresses and
+independent payload ownership. A microbenchmark measures allocations.
+
+The Android module adds an optional connection-budget constructor. It
+preserves the profile and old constructors, and rejects out-of-range budgets.
+A session snapshot test verifies the limit actually reaches the core.
+
+No native Android Mozilla build, adaptive transport implementation or
+new wire version is provided by this increment.
+
+## Fourth increment: Android Gecko source-build preparation
+
+The experimental Android builder reuses the pinned source and patch checks
+but generates a separate ARM64 mobile mozconfig. Archive validation checks
+native libraries and ABI; provenance does not mark the proxy qualified.
+See [Android Necko](ANDROID-NECKO.md). The native source build and Android
+runtime adapter are still outstanding.
+
+## Fifth increment: Android backend lifecycle boundary
+
+The standalone SDK separates backend ownership from the session wrapper.
+Concurrent stop calls wait for the same cleanup and SOCKS worker completion.
+A controlled backend fixture verifies shutdown ordering. This is a preparatory
+interface, not a native Android Necko adapter or runtime qualification.
+
+## Sixth increment: Android source-build CI
+
+A dedicated CI workflow performs source-lock tests, real source preparation,
+native Android bootstrap and experimental compilation. Build provenance is
+retained separately from the candidate AAR. The target triple matches the
+locked Mozilla Android ARM64 configuration. Native compilation and on-device
+qualification remain unconfirmed until actual results are available.
+
+## Seventh increment: cross-platform test socket reservation
+
+Windows operational CI reported UDP access-denied errors after TCP ephemeral
+port selection in three H2/H3 fixtures. Reserve the UDP and TCP loopback pair
+before starting either server, retrying a bounded number of TCP conflicts.
+Both descriptors remain owned by the fixture. The three affected tests still
+exercise actual H3 and certificate/lifecycle behavior; no security or network
+assertions are skipped. This is a test infrastructure change, not a production
+transport performance improvement. The Android Necko build is a separate CI
+job and its native qualification remains outstanding.
