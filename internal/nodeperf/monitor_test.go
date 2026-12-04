@@ -73,3 +73,33 @@ func TestEmptyOriginIgnored(t *testing.T) {
 		t.Fatal("unexpected origin")
 	}
 }
+
+func TestSelectionSnapshotMatchesQualityAndOwnsStorage(t *testing.T) {
+	m := New()
+	for _, origin := range []string{"https://b", "https://a"} {
+		m.Observe(origin, 15*time.Millisecond, 200, nil)
+		m.Transfer(origin, 123, 456)
+	}
+	var scratch [8]Snapshot
+	raw := m.SelectionSnapshot(scratch[:0])
+	full := m.Snapshot()
+	if len(raw) != len(full) || len(raw) != 2 {
+		t.Fatal("snapshot length mismatch")
+	}
+	for _, want := range full {
+		got := measurementFor(raw, want.Origin)
+		want.UploadBps, want.DownloadBps = 0, 0
+		if got != want {
+			t.Fatalf("quality snapshot differs: got %+v want %+v", got, want)
+		}
+	}
+	raw[0].Samples = 999
+	if got := measurementFor(m.SelectionSnapshot(scratch[:0]), raw[0].Origin); got.Samples != 1 {
+		t.Fatal("caller mutated monitor state")
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		_ = m.SelectionSnapshot(scratch[:0])
+	}); allocs != 0 {
+		t.Fatalf("selection snapshot allocated: %.1f", allocs)
+	}
+}

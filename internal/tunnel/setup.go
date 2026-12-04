@@ -274,17 +274,23 @@ func (c *Client) SetBalance(mode string) error {
 func (c *Client) reserveEndpoint(tried []bool) (int, func()) {
 	c.schedulerMu.Lock()
 	if c.balance == "adaptive" && c.nodeMetrics != nil {
-		endpoints := append([]*url.URL{c.ServerURL}, c.fallbackServers...)
-		candidates := make([]nodeperf.Candidate, len(tried))
+		var candidateScratch [8]nodeperf.Candidate
+		candidates := candidateScratch[:0]
 		for i := range tried {
-			candidates[i] = nodeperf.Candidate{
-				Origin:  endpoints[i].Scheme + "://" + endpoints[i].Host,
+			endpoint := c.ServerURL
+			if i > 0 {
+				endpoint = c.fallbackServers[i-1]
+			}
+			candidates = append(candidates, nodeperf.Candidate{
+				Origin:  endpoint.Scheme + "://" + endpoint.Host,
 				Active:  c.activeEndpoints[i],
 				RetryAt: c.endpointRetryAt[i],
 				Tried:   tried[i],
-			}
+			})
 		}
-		selected, next := nodeperf.Select(candidates, c.nodeMetrics.Snapshot(), c.adaptiveState, time.Now())
+		var qualityScratch [8]nodeperf.Snapshot
+		quality := c.nodeMetrics.SelectionSnapshot(qualityScratch[:0])
+		selected, next := nodeperf.Select(candidates, quality, c.adaptiveState, time.Now())
 		c.adaptiveState = next
 		if selected < 0 {
 			c.schedulerMu.Unlock()

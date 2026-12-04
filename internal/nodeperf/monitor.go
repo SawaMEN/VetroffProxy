@@ -216,3 +216,15 @@ func (m *Monitor) Snapshot() []Snapshot {
 	sort.Slice(out, func(i, j int) bool { return out[i].Origin < out[j].Origin })
 	return out
 }
+
+// SelectionSnapshot copies passive quality data into caller-owned storage.
+// Unlike Snapshot, it does not calculate transfer rates or sort the result:
+// the scheduler consumes neither. The caller must not share dst concurrently.
+func (m *Monitor) SelectionSnapshot(dst []Snapshot) []Snapshot {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, n := range m.nodes {
+		dst = append(dst, n.snapshot)
+	}
+	return dst
+}
