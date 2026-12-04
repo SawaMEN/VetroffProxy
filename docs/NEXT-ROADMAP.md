@@ -166,3 +166,13 @@ the xpcshell profile/bootstrap/event loop. Generate a non-autostarting
 privileged ES module from the same implementation; test imports and
 retain existing wire code. Do not select the module as an Android
 transport until the Android privileged integration and device gates pass.
+
+## Sixteenth increment: staged Android native module
+
+The shared module is now staged into the locked GeckoView source build
+under an explicit build flag, with idempotent source preparation and
+digest verification of native build output. The new source workflow
+artifact is isolated from the earlier device-tested AAR. Add JVM build
+cache and bounded retries for the observed Maven HTTP 429 failure.
+Android module dispatch, TCP/UDP device transport and VPN integration
+remain outstanding.

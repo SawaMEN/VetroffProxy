@@ -31,6 +31,12 @@ jobs:
           repository: ${{ github.repository }}
           github-token: ${{ github.token }}
           path: android/necko-smoke-app/libs
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: necko-smoke-gradle-9.8.1-${{ runner.os }}-${{ hashFiles('android/necko-smoke-app/build.gradle', 'android/necko-smoke-app/settings.gradle', 'android/necko-smoke-app/gradle.properties') }}
       - name: Install pinned SDK and Gradle
         shell: bash
         run: |
@@ -55,7 +61,18 @@ jobs:
         run: |
           set -euo pipefail
           test -f libs/geckoview-android-arm64.aar
-          gradle --no-daemon assembleDebug
+          # Retry only temporary Maven HTTP failures, not compiler errors.
+          for attempt in 1 2 3; do
+            if gradle --no-daemon assembleDebug > "$RUNNER_TEMP/necko-gradle.log" 2>&1; then
+              cat "$RUNNER_TEMP/necko-gradle.log"
+              break
+            fi
+            cat "$RUNNER_TEMP/necko-gradle.log"
+            if [[ "$attempt" == 3 ]] || ! grep -Eq 'status code (429|502|503|504)' "$RUNNER_TEMP/necko-gradle.log"; then
+              exit 1
+            fi
+            sleep "$((attempt * 30))"
+          done
           APK="$(find build/outputs/apk/debug -name '*.apk' -type f)"
           test -f "$APK"
           mkdir -p dist

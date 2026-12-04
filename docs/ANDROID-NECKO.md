@@ -183,3 +183,20 @@ checks the module and exercises its non-autostart behavior. This is a
 portable build input, not an installed GeckoView module: the privileged
 Android dispatch/packaging, validated configuration transfer, socket
 ownership, and device transport tests are still required.
+
+## Android source module packaging experiment
+
+The Android native builder accepts `--include-runtime-module`. This
+validates the original locked Gecko build manifest, generates the shared
+module from the repository's client source, adds it to EXTRA_JS_MODULES
+and records both hashes. It supports repeating the prepare phase with
+identical content and rejects unexpected local changes. Native compilation
+must expose an exact matching module in dist/bin/modules. The experimental
+source workflow now builds this variant into a separately named artifact.
+There is no autostart, public dispatch API, or VPN transport qualification;
+the older diagnostic AAR is intentionally still used by the APK workflow.
+
+At 96c4498 six of seven checks passed; the diagnostic APK build failed
+during Maven Central dependency resolution (HTTP 429). The APK workflow
+now caches Gradle dependencies and retries only selected temporary HTTP
+errors, keeping compile failures terminal.
