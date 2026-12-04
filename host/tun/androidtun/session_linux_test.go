@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -67,5 +68,106 @@ func TestStartupFailure(t *testing.T) {
 	})
 	if s != nil || err == nil || err.Error() != "TUN stack initialization failed" {
 		t.Fatalf("unexpected startup result: %v", err)
+	}
+}
+
+func TestUnexpectedWorkerExitIsFailure(t *testing.T) {
+	exit := make(chan struct{})
+	s, err := launch(nil, func(ctx context.Context, ready func(context.Context) (func() error, error)) error {
+		if _, err := ready(ctx); err != nil {
+			return err
+		}
+		<-exit
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.State() != "running" {
+		t.Fatal("worker not running")
+	}
+	close(exit)
+	if !s.wait(time.Second) || s.State() != "failed" || s.Running() || s.LastError() == "" {
+		t.Fatal("unexpected clean exit not reported as failure")
+	}
+	if err := s.Stop(); err != nil || s.State() != "failed" {
+		t.Fatal("stop erased failure")
+	}
+}
+
+func TestStoppingUntilCleanupJoins(t *testing.T) {
+	cleaning := make(chan struct{})
+	release := make(chan struct{})
+	s, err := launch(nil, func(ctx context.Context, ready func(context.Context) (func() error, error)) error {
+		if _, err := ready(ctx); err != nil {
+			return err
+		}
+		<-ctx.Done()
+		close(cleaning)
+		<-release
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+		_ = s.Stop()
+	}()
+	done := make(chan error, 1)
+	go func() { done <- s.Stop() }()
+	select {
+	case <-cleaning:
+	case <-time.After(time.Second):
+		t.Fatal("shutdown not requested")
+	}
+	if s.State() != "stopping" || s.Running() {
+		t.Fatal("cleanup advertised as running")
+	}
+	if err := s.NotifyNetworkChange(); err == nil {
+		t.Fatal("accepted network change during shutdown")
+	}
+	close(release)
+	select {
+	case err := <-done:
+		if err != nil || s.State() != "stopped" {
+			t.Fatal("shutdown did not join")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("shutdown did not return")
+	}
+}
+
+func TestStartupTimeoutJoinsCleanup(t *testing.T) {
+	cleaned := make(chan struct{})
+	s, err := launchWithTimeouts(nil, func(ctx context.Context, _ func(context.Context) (func() error, error)) error {
+		<-ctx.Done()
+		close(cleaned)
+		return ctx.Err()
+	}, 10*time.Millisecond, time.Second)
+	if s != nil || err == nil || err.Error() != "TUN stack initialization timed out" {
+		t.Fatalf("unexpected startup result: %v", err)
+	}
+	select {
+	case <-cleaned:
+	default:
+		t.Fatal("startup timeout returned before cleanup")
+	}
+}
+
+func TestStuckStartupRequiresProcessDisposal(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	s, err := launchWithTimeouts(nil, func(ctx context.Context, _ func(context.Context) (func() error, error)) error {
+		<-ctx.Done()
+		<-release
+		return ctx.Err()
+	}, 10*time.Millisecond, 10*time.Millisecond)
+	if s != nil || err == nil || err.Error() != "TUN startup cleanup timed out; discard host process" {
+		t.Fatalf("unexpected startup cleanup result: %v", err)
 	}
 }

@@ -15,9 +15,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Session owns a duplicate TUN descriptor and one VetroffProxy client.
+// Session owns a duplicate TUN descriptor and one transport backend.
 type Session struct {
 	client *vetroff.Client
+	ctx    context.Context
 	cancel context.CancelFunc
 	done   chan struct{}
 	mu     sync.Mutex
@@ -110,13 +111,17 @@ func StartExperimentalNecko(listenerPort int32, ipcToken string, fd int32, mtu i
 }
 
 func launch(client *vetroff.Client, run func(context.Context, func(context.Context) (func() error, error)) error) (*Session, error) {
+	return launchWithTimeouts(client, run, 10*time.Second, 5*time.Second)
+}
+
+func launchWithTimeouts(client *vetroff.Client, run func(context.Context, func(context.Context) (func() error, error)) error, startupTimeout, cleanupTimeout time.Duration) (*Session, error) {
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Session{client: client, cancel: cancel, done: make(chan struct{})}
+	s := &Session{client: client, ctx: ctx, cancel: cancel, done: make(chan struct{})}
 	ready := make(chan struct{})
 	go func() {
 		defer close(s.done)
 		defer cancel()
-		err := run(ctx, func(ctx context.Context) (func() error, error) {
+		_ = run(ctx, func(ctx context.Context) (func() error, error) {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
@@ -124,10 +129,11 @@ func launch(client *vetroff.Client, run func(context.Context, func(context.Conte
 			return func() error { return nil }, nil
 		})
 		s.mu.Lock()
-		s.failed = err != nil && ctx.Err() == nil
+		// Even a clean, unsolicited worker exit is a lost TUN session.
+		s.failed = ctx.Err() == nil
 		s.mu.Unlock()
 	}()
-	timer := time.NewTimer(10 * time.Second)
+	timer := time.NewTimer(startupTimeout)
 	defer timer.Stop()
 	select {
 	case <-ready:
@@ -141,6 +147,11 @@ func launch(client *vetroff.Client, run func(context.Context, func(context.Conte
 		return nil, errors.New("TUN stack initialization failed")
 	case <-timer.C:
 		cancel()
+		// Do not return an ordinary startup failure while cleanup still owns
+		// the duplicated descriptor. A stuck worker requires process disposal.
+		if !s.wait(cleanupTimeout) {
+			return nil, errors.New("TUN startup cleanup timed out; discard host process")
+		}
 		return nil, errors.New("TUN stack initialization timed out")
 	}
 }
@@ -148,23 +159,42 @@ func launch(client *vetroff.Client, run func(context.Context, func(context.Conte
 // Stop is idempotent. The host must also close its original descriptor.
 func (s *Session) Stop() error {
 	s.cancel()
-	timer := time.NewTimer(5 * time.Second)
+	if !s.wait(5 * time.Second) {
+		return errors.New("TUN session shutdown timed out")
+	}
+	return nil
+}
+
+func (s *Session) wait(timeout time.Duration) bool {
+	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
 	case <-s.done:
-		return nil
+		return true
 	case <-timer.C:
-		return errors.New("TUN session shutdown timed out")
+		return false
+	}
+}
+
+// State reports local worker lifecycle, not remote reachability. Stopping
+// means cancellation has been requested but resource cleanup has not joined.
+func (s *Session) State() string {
+	select {
+	case <-s.done:
+		if s.LastError() != "" {
+			return "failed"
+		}
+		return "stopped"
+	default:
+		if s.ctx.Err() != nil {
+			return "stopping"
+		}
+		return "running"
 	}
 }
 
 func (s *Session) Running() bool {
-	select {
-	case <-s.done:
-		return false
-	default:
-		return true
-	}
+	return s.State() == "running"
 }
 
 // LastError returns a fixed diagnostic label, not a connection secret or URL.

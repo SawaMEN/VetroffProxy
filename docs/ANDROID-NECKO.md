@@ -358,3 +358,13 @@ Report caller cancellation and backend closure rather than treating a canceled
 IPC read as a peer rejection. The regression fixtures stall a local CONNECT
 reply, then exercise concurrent shutdown and caller cancellation, including
 capacity release. These are local Go tests, not device VPN qualification.
+
+## TUN session lifecycle diagnostics and startup cleanup
+
+The shared Android TUN wrapper now distinguishes running, stopping,
+stopped and failed. Unexpected worker termination is a failure even on
+a nil return. Startup timeout requests cancellation and waits for bounded
+cleanup before returning; a stuck cleanup reports a process-disposal
+requirement. Tests cover normal and stuck startup cleanup, unsolicited
+termination and shutdown visibility. The API remains experimental and
+does not establish Android routing correctness or device VPN readiness.

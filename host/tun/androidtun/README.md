@@ -59,3 +59,11 @@ The Android TUN workflow builds a separate ARM64 AAR. Do not load it beside
 another Go networking AAR in the same process, including VetrOFF Client's
 hiddify-core AAR. This is a library, not an APK or a replacement for the
 existing SOCKS-only Android SDK.
+
+The additive Session.state() API reports running, stopping, stopped or
+failed. Running becomes false as soon as cancellation is requested, rather
+than after cleanup finishes. Always call stop and await it before replacing
+the session. An unsolicited worker exit is a failure even if its final
+error is nil. A startup timeout cancels and joins cleanup for up to five
+additional seconds; a cleanup timeout requires discarding the owning host
+process, not starting another stack with ambiguous descriptor ownership.
