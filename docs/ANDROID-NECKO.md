@@ -230,3 +230,7 @@ Before assembly, it verifies the source lock, AAR SHA-256, module digest
 inside omni.ja and provenance flags. The module APK is a separate CI
 artifact and is not qualified for VPN traffic. A manual successful
 `module-ok / schema 1` is required on a device.
+
+## First successful module-enabled native build
+
+Native build [47344971361](https://github.com/SawaMEN/VetroffProxy/actions/runs/47344971361) completed successfully, including packaged module verification. Its temporary AAR is now the default input to the diagnostic APK workflow. The manual input can select another successful module-enabled run, or explicitly select `legacy` for the older AAR. The build remains diagnostic-only, with provenance and digest validation; device execution and VPN transport qualification are still outstanding. Refresh the pinned run before its temporary artifact expires.
