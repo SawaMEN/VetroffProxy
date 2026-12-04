@@ -349,3 +349,12 @@ replaying traffic. The host must also stop the runtime and reconstruct
 both sides. UID exclusion is not per-socket protection and must be
 validated on device; the host's own traffic is outside the VPN. No
 production VpnService or leak-prevention guarantee is provided.
+
+## TUN IPC shutdown and cancellation regression tests
+
+Serialize backend setup admission with shutdown and join admitted setup calls
+after closing their sockets. A concurrent Close waits for the same cleanup.
+Report caller cancellation and backend closure rather than treating a canceled
+IPC read as a peer rejection. The regression fixtures stall a local CONNECT
+reply, then exercise concurrent shutdown and caller cancellation, including
+capacity release. These are local Go tests, not device VPN qualification.

@@ -27,6 +27,7 @@ type NeckoBackend struct {
 	active map[*neckoConn]struct{}
 	closed bool
 	once   sync.Once
+	setup  sync.WaitGroup
 }
 
 // NewNeckoBackend accepts only a numeric loopback port and the private
@@ -81,6 +82,8 @@ func (b *NeckoBackend) Close() error {
 		for _, c := range conns {
 			_ = c.Close()
 		}
+		// No new setup can be admitted after closed is set under mu.
+		b.setup.Wait()
 	})
 	return nil
 }
@@ -121,16 +124,23 @@ func (b *NeckoBackend) authenticate(c net.Conn) error {
 
 // Setup cancellation owns only this socket. Once established, the backend
 // owns it until the caller closes it or the backend shuts down.
-func (b *NeckoBackend) connect(ctx context.Context, request []byte, reply func(io.Reader) error) (*neckoConn, error) {
+func (b *NeckoBackend) connect(ctx context.Context, request []byte, reply func(io.Reader) error) (_ *neckoConn, resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if b.ctx.Err() != nil {
+	// Serialize admission with Close so Wait cannot race a new Add.
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
 		return nil, net.ErrClosed
 	}
 	if !take(b.slots) {
+		b.mu.Unlock()
 		return nil, vetroff.ErrCapacity
 	}
+	b.setup.Add(1)
+	b.mu.Unlock()
+	defer b.setup.Done()
 	slotOwned := true
 	defer func() {
 		if slotOwned {
@@ -141,6 +151,20 @@ func (b *NeckoBackend) connect(ctx context.Context, request []byte, reply func(i
 	defer cancel()
 	stopOwner := context.AfterFunc(b.ctx, cancel)
 	defer stopOwner()
+	// A socket closed by cancellation may report EOF or a generic IPC
+	// failure. Preserve the actual owner/caller cancellation reason.
+	defer func() {
+		if resultErr != nil {
+			switch {
+			case b.ctx.Err() != nil:
+				resultErr = net.ErrClosed
+			case ctx.Err() != nil:
+				resultErr = ctx.Err()
+			case setup.Err() != nil:
+				resultErr = setup.Err()
+			}
+		}
+	}()
 	raw, err := (&net.Dialer{}).DialContext(setup, "tcp4", b.listen)
 	if err != nil {
 		return nil, err
@@ -179,7 +203,10 @@ func (b *NeckoBackend) connect(ctx context.Context, request []byte, reply func(i
 		}
 	}
 	if !stopSetup() || setup.Err() != nil {
-		return nil, context.DeadlineExceeded
+		if err := setup.Err(); err != nil {
+			return nil, err
+		}
+		return nil, net.ErrClosed
 	}
 	if b.ctx.Err() != nil {
 		return nil, net.ErrClosed

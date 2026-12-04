@@ -184,3 +184,103 @@ func TestNeckoBackendCancellationAndValidation(t *testing.T) {
 	}
 	awaitFixture(t, done)
 }
+
+func TestNeckoCloseJoinsPendingSetup(t *testing.T) {
+	requested := make(chan struct{})
+	b, done := newNeckoFixture(t, func(c net.Conn) error {
+		if err := expectIPC(c, []byte{5, 1, 0, 1, 192, 0, 2, 1, 1, 187}); err != nil {
+			return err
+		}
+		close(requested)
+		var data [1]byte
+		if _, err := c.Read(data[:]); err != io.EOF {
+			return errors.New("pending socket not closed")
+		}
+		return nil
+	})
+	result := make(chan error, 1)
+	go func() {
+		c, err := b.DialContext(context.Background(), "tcp", "192.0.2.1:443")
+		if c != nil {
+			_ = c.Close()
+		}
+		result <- err
+	}()
+	select {
+	case <-requested:
+	case <-time.After(5 * time.Second):
+		t.Fatal("setup not started")
+	}
+	stopped := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func() { stopped <- b.Close() }()
+	}
+	for i := 0; i < 2; i++ {
+		select {
+		case err := <-stopped:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("backend close did not join setup")
+		}
+	}
+	b.mu.Lock()
+	active := len(b.active)
+	b.mu.Unlock()
+	if active != 0 || len(b.slots) != 0 {
+		t.Fatal("shutdown retained active sockets or capacity")
+	}
+	select {
+	case err := <-result:
+		if !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("shutdown reason: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("pending setup not released")
+	}
+	awaitFixture(t, done)
+}
+
+func TestNeckoSetupReportsCallerCancellation(t *testing.T) {
+	requested := make(chan struct{})
+	b, done := newNeckoFixture(t, func(c net.Conn) error {
+		if err := expectIPC(c, []byte{5, 1, 0, 1, 192, 0, 2, 1, 1, 187}); err != nil {
+			return err
+		}
+		close(requested)
+		var data [1]byte
+		if _, err := c.Read(data[:]); err != io.EOF {
+			return errors.New("canceled socket not closed")
+		}
+		return nil
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		c, err := b.DialContext(ctx, "tcp", "192.0.2.1:443")
+		if c != nil {
+			_ = c.Close()
+		}
+		result <- err
+	}()
+	select {
+	case <-requested:
+	case <-time.After(5 * time.Second):
+		t.Fatal("setup not started")
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancellation reason: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("canceled setup not released")
+	}
+	if len(b.slots) != 0 {
+		t.Fatal("canceled setup retained capacity")
+	}
+	awaitFixture(t, done)
+}
