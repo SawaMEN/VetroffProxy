@@ -84,3 +84,8 @@ stopping, stopped and failed. Running describes the local listener only,
 not remote reachability. An unexpected listener exit closes its socket and
 sets a diagnostic even if the backend returned nil. A successful restart
 clears the previous diagnostic. Existing status and stop methods remain.
+
+The adaptive factory also provides `statusJSON()`, a local diagnostic
+snapshot of the last selected carrier, both candidate scores and sample
+counts, freshness and the network generation. It contains no profile data.
+An idle factory has not necessarily established any connection.

@@ -1,6 +1,6 @@
 # Android Necko source-build experiment
 
-Status: build preparation only. The Android SDK currently uses Go, and the
+Status: experimental Android ARM64 GeckoView source compilation and archive validation passed. The Android SDK currently uses Go, and the
 Linux xpcshell runtime cannot be treated as an Android library. GeckoView is
 Mozilla's Android embedding library, not an existing raw Vetroff transport.
 
@@ -21,7 +21,7 @@ The separate builder prepares pinned patches, configures the Android ARM64
 project, and attempts a source build and GeckoView AAR packaging. Its manifest
 distinguishes preparation, compilation, packaging and archive checks.
 AArch64 ELF checks alone cannot prove Android/Bionic compatibility or device
-functionality. The experimental Android build is not yet validated.
+functionality. The archive has passed the structural checks, not Android device validation.
 
 ## Continuous integration
 
@@ -32,6 +32,18 @@ attempts compilation and packaging. Preparation evidence is uploaded before
 compilation. Any produced AAR is experimental and not a VetroffProxy runtime.
 No release is published by this workflow. The first run may expose toolchain,
 runner disk, patch portability or Gradle packaging issues.
+
+## Recorded native build result
+
+The [Android source experiment, run 47220843771](https://github.com/SawaMEN/VetroffProxy/actions/runs/47220843771)
+completed successfully for commit
+`2a3460d8e581a4e137eb1451d5d8bf47eb6da403`. The source preparation, native
+bootstrap, compilation, archive inspection and artifact upload steps passed.
+The workflow produced
+[android-necko-geckoview-unqualified](https://github.com/SawaMEN/VetroffProxy/actions/runs/47220843771/artifacts/15788921150)
+(97,651,344 bytes as a GitHub artifact ZIP) and build provenance. The artifacts
+are temporary CI outputs, not released SDKs. No device or VPN runtime test
+was performed by that workflow.
 
 ## SDK lifecycle boundary
 

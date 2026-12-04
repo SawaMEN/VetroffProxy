@@ -2,6 +2,7 @@ package androidsdk
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"sync"
 	"time"
@@ -65,22 +66,63 @@ func compatibleCarriers(a, b string) bool {
 	}
 }
 
+// StatusJSON returns local selection diagnostics without the original link,
+// digest, server addresses or credentials. Scores are setup metrics, not RTT.
+func (a *AdaptiveSessions) StatusJSON() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := time.Now()
+	type carrier struct {
+		Transport string  `json:"transport"`
+		Samples   uint64  `json:"samples"`
+		Score     float64 `json:"score"`
+		Fresh     bool    `json:"fresh"`
+	}
+	var candidates [2]carrier
+	for i, q := range a.quality {
+		candidates[i] = carrier{
+			Transport: a.modes[i], Samples: q.samples,
+			Score: q.score, Fresh: freshQuality(q, now),
+		}
+	}
+	state := "idle"
+	switch {
+	case a.blocked:
+		state = "blocked"
+	case a.active:
+		state = "active"
+	case a.modes[0] == "":
+		state = "unconfigured"
+	}
+	data, err := json.Marshal(struct {
+		State        string     `json:"state"`
+		LastSelected string     `json:"last_selected"`
+		NetworkEpoch uint64     `json:"network_epoch"`
+		Candidates   [2]carrier `json:"candidates"`
+	}{state, a.modes[a.chosen], a.epoch, candidates})
+	if err != nil {
+		return "{}"
+	}
+	return string(data)
+}
+
+func freshQuality(q sessionQuality, now time.Time) bool {
+	return q.samples >= 3 && !now.Before(q.at) && now.Sub(q.at) <= 2*time.Minute
+}
+
 // choose uses only observations of completed SDK sessions. The fixed two-slot
 // history expires after two minutes. Prefer the configured carrier on cold
 // start, and require a 20% improvement to change a measured preference.
 func (a *AdaptiveSessions) choose(now time.Time) int {
 	current, other := a.chosen, 1-a.chosen
 	c, o := a.quality[current], a.quality[other]
-	fresh := func(q sessionQuality) bool {
-		return q.samples >= 3 && !now.Before(q.at) && now.Sub(q.at) <= 2*time.Minute
-	}
-	if !fresh(c) {
-		if fresh(o) {
+	if !freshQuality(c, now) {
+		if freshQuality(o, now) {
 			return other
 		}
 		return 0
 	}
-	if !fresh(o) {
+	if !freshQuality(o, now) {
 		// Obtain actual observations on the explicitly authorized alternative
 		// on a future session, not by opening extra connections.
 		return other
@@ -97,7 +139,7 @@ func (a *AdaptiveSessions) choose(now time.Time) int {
 func (a *AdaptiveSessions) NewSession(link string) (*Session, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.active || a.blocked || a.modes[0] == "" ||
+	if a.active || a.blocked || a.modes[0] == "" || len(link) > profile.MaxLinkBytes ||
 		sha256.Sum256([]byte(link)) != a.digest {
 		return nil, errors.New("adaptive session unavailable or profile changed")
 	}

@@ -1,6 +1,8 @@
 package androidsdk
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -106,5 +108,58 @@ func TestAdaptiveQualityAndTerminalFailure(t *testing.T) {
 	a.NetworkChanged()
 	if !a.blocked {
 		t.Fatal("network change cleared terminal failure")
+	}
+}
+
+func TestAdaptiveStatusAndExpiredObservations(t *testing.T) {
+	link := adaptiveLink(t, true)
+	a, err := NewAdaptiveSessions(link, "h3-connect")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	a.finish(0, 0, enginestatus.Operations{TCP: enginestatus.OperationStats{
+		Succeeded: 3, TotalDurationUS: 90000,
+	}}, now.Add(-3*time.Minute))
+	if a.choose(now) != 0 {
+		t.Fatal("expired measurement changed cold-start selection")
+	}
+	var status struct {
+		State        string `json:"state"`
+		LastSelected string `json:"last_selected"`
+		NetworkEpoch uint64 `json:"network_epoch"`
+		Candidates   []struct {
+			Fresh   bool   `json:"fresh"`
+			Samples uint64 `json:"samples"`
+		} `json:"candidates"`
+	}
+	read := func() {
+		t.Helper()
+		value := a.StatusJSON()
+		if strings.Contains(value, "example.com") || strings.Contains(value, "private-test-password") ||
+			strings.Contains(value, link) {
+			t.Fatal("adaptive status exposed profile data")
+		}
+		if err := json.Unmarshal([]byte(value), &status); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read()
+	if status.State != "idle" || status.LastSelected != "h2-connect" ||
+		len(status.Candidates) != 2 || status.Candidates[0].Fresh ||
+		status.Candidates[0].Samples != 3 {
+		t.Fatalf("unexpected expired quality: %+v", status)
+	}
+	a.NetworkChanged()
+	read()
+	if status.NetworkEpoch != 1 || status.Candidates[0].Samples != 0 {
+		t.Fatal("network change retained measurements")
+	}
+	a.finish(0, 1, enginestatus.Operations{TCP: enginestatus.OperationStats{
+		Failures: enginestatus.Failures{Protocol: 1},
+	}}, now)
+	read()
+	if status.State != "blocked" {
+		t.Fatal("terminal failure missing from diagnostics")
 	}
 }

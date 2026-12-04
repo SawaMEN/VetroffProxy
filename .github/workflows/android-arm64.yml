@@ -73,7 +73,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -z "$(gofmt -l android/sdk)"
+          UNFORMATTED="$(gofmt -l android/sdk)"
+          if [[ -n "$UNFORMATTED" ]]; then
+            printf 'Go files requiring gofmt:\n%s\n' "$UNFORMATTED" >&2
+            gofmt -d android/sdk
+            exit 1
+          fi
           go test ./android/sdk -count=1
           go vet ./android/sdk
           python3 -m unittest discover -s scripts -p test_check_android_aar.py -v

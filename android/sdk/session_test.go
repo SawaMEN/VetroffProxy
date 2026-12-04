@@ -165,7 +165,7 @@ func TestLifecycleJSONWithRealSession(t *testing.T) {
 type exitedBackend struct{ lifecycleBackend }
 
 func (*exitedBackend) ServeSOCKS(net.Listener) error { return nil }
-func (*exitedBackend) Close() error                 { return nil }
+func (*exitedBackend) Close() error                  { return nil }
 
 func TestUnexpectedListenerExitClosesSocket(t *testing.T) {
 	s := &Session{client: &exitedBackend{}}
