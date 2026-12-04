@@ -327,3 +327,25 @@ native Gecko process, and stop both on network changes. No production
 VPN capability is enabled. The adapter has TCP, UDP and cancellation
 loopback fixtures; Android device routing and leak tests are still
 mandatory.
+
+## Diagnostic build dependency and Android host contract
+
+The TCP/UDP diagnostic workflow now selects native run 47375394628.
+It waits for that exact run for at most 60 minutes and fails closed if
+the source build fails or the generated module digest differs. The
+transport-enabled APK has a distinct artifact name; an older AAR is
+never substituted silently. Manual dispatch still supports the legacy
+diagnostic by explicitly setting transport_probe=false.
+
+For an experimental VpnService host, the intended ownership order is:
+start the dedicated Gecko process and authenticate the listener before
+establishing the VPN; obtain Android VPN authorization and configure the
+TUN descriptor with a matching MTU, DNS policy, and exclusion of the
+VPN application's own UID; call StartExperimentalNecko on a worker
+with the same listener connection limit; stop and join the TUN session,
+close the original descriptor, then stop the listener and Gecko.
+A network change terminates the external TUN session rather than
+replaying traffic. The host must also stop the runtime and reconstruct
+both sides. UID exclusion is not per-socket protection and must be
+validated on device; the host's own traffic is outside the VPN. No
+production VpnService or leak-prevention guarantee is provided.

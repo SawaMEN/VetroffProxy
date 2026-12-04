@@ -78,7 +78,7 @@ func Start(link string, fd int32, mtu int32, dns4, dns6 string, tcpOnly bool) (*
 // started and authenticated Android Gecko listener. The host MUST establish
 // VpnService with a matching MTU and exclude its own UID before calling this.
 // This API does not qualify network routing or manage the Gecko process.
-func StartExperimentalNecko(listenerPort int32, ipcToken string, fd int32, mtu int32, dns4, dns6 string, tcpOnly bool) (*Session, error) {
+func StartExperimentalNecko(listenerPort int32, ipcToken string, fd int32, mtu int32, dns4, dns6 string, tcpOnly bool, maxConnections int32) (*Session, error) {
 	if mtu < 1280 || mtu > 9000 {
 		return nil, errors.New("MTU must be 1280..9000")
 	}
@@ -86,7 +86,7 @@ func StartExperimentalNecko(listenerPort int32, ipcToken string, fd int32, mtu i
 	if err != nil {
 		return nil, err
 	}
-	backend, err := engine.NewNeckoBackend(int(listenerPort), ipcToken, 128)
+	backend, err := engine.NewNeckoBackend(int(listenerPort), ipcToken, int(maxConnections))
 	if err != nil {
 		return nil, err
 	}

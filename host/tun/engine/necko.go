@@ -32,9 +32,11 @@ type NeckoBackend struct {
 // NewNeckoBackend accepts only a numeric loopback port and the private
 // 128-bit token issued by the host. The remote connection remains in Necko.
 func NewNeckoBackend(port int, token string, maxConnections int) (*NeckoBackend, error) {
+	if port < 1 || port > 65535 || len(token) != 32 || maxConnections < 1 || maxConnections > 128 {
+		return nil, errors.New("invalid Necko IPC configuration")
+	}
 	decoded, err := hex.DecodeString(token)
-	if port < 1 || port > 65535 || len(token) != 32 || err != nil ||
-		hex.EncodeToString(decoded) != token || maxConnections < 1 || maxConnections > 128 {
+	if err != nil || hex.EncodeToString(decoded) != token {
 		return nil, errors.New("invalid Necko IPC configuration")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
