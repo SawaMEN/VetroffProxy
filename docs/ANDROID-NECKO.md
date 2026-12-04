@@ -84,3 +84,23 @@ restarting it after shutdown. Do not initialize this experimental host
 under an active VPN until the socket ownership and routing gates are
 implemented. A native tunnel JNI adapter, integration and device checks
 remain outstanding.
+
+## Native HTTP/JNI loopback diagnostic
+
+The host API compile gate passed in run
+[47299650737](https://github.com/SawaMEN/VetroffProxy/actions/runs/47299650737).
+A subsequent host increment adds `newLoopbackSmoke()`. Once the runtime
+reports runtime-ready, create the diagnostic on the main thread and call
+`run()` once on a non-Looper worker. It opens a temporary loopback HTTP
+fixture, requests a unique path through GeckoWebExecutor's native JNI
+fetch, checks the HTTP 204 response and observed request, and closes
+the socket and response. No user link, credentials or external endpoint
+is used. A fixed failure label is returned on errors.
+
+This diagnostic requires a test host with Android INTERNET permission and
+a test-only cleartext loopback policy where necessary. Do not broaden
+production network security settings to run it. Do not run under an
+active VPN. The Java compile gate produces an experimental host JAR,
+not an APK or a complete dependency distribution. A real device must
+still execute the diagnostic; a compile result is not native execution.
+Raw CONNECT streams and UDP remain unimplemented on Android.

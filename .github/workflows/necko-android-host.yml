@@ -42,4 +42,11 @@ jobs:
           mkdir -p build/necko-host
           unzip -p gecko-artifact/geckoview-android-arm64.aar classes.jar > build/necko-host/classes.jar
           javac -proc:none -cp "build/necko-host/classes.jar:$PLATFORM" \
-            -d build/necko-host android/necko-host/src/main/java/com/vetroff/necko/NeckoRuntimeHost.java
+            -d build/necko-host android/necko-host/src/main/java/com/vetroff/necko/*.java
+          jar --create --file build/necko-host/necko-host.jar -C build/necko-host com
+      - uses: actions/upload-artifact@v4
+        with:
+          name: necko-host-java-experimental
+          path: build/necko-host/necko-host.jar
+          if-no-files-found: error
+          retention-days: 7

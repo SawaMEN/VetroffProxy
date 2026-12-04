@@ -96,6 +96,18 @@ public final class NeckoRuntimeHost {
         }
     }
 
+    /**
+     * Create a loopback-only device diagnostic once Gecko is ready.
+     * The diagnostic runs on a worker, outside an active VPN.
+     */
+    public NeckoLoopbackSmoke newLoopbackSmoke() {
+        requireMainThread();
+        if (!state().equals("runtime-ready") || runtime == null) {
+            throw new IllegalStateException("Gecko runtime not ready");
+        }
+        return new NeckoLoopbackSmoke(runtime);
+    }
+
     /** Explicitly unavailable until the native transport and VPN gates pass. */
     public boolean vpnTransportAvailable() {
         return false;

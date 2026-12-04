@@ -119,3 +119,11 @@ The experimental Java host owns Gecko startup/shutdown and reports pinned
 native runtime readiness without claiming VPN readiness. A separate CI
 compile gate consumes the exact native experiment artifact. The native
 tunnel entry points, device tests and socket routing remain outstanding.
+
+## Tenth increment: native HTTP/JNI diagnostic
+
+The Android Java host compile gate passed. A one-shot loopback diagnostic
+uses GeckoWebExecutor's real JNI-backed fetch API, a bounded local fixture,
+and fixed result codes. The host workflow packages the compiled Java
+classes separately. This establishes a device-test entry point, not a
+raw TCP/UDP carrier, and does not qualify Android Necko VPN functionality.
