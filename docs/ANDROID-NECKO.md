@@ -104,3 +104,16 @@ active VPN. The Java compile gate produces an experimental host JAR,
 not an APK or a complete dependency distribution. A real device must
 still execute the diagnostic; a compile result is not native execution.
 Raw CONNECT streams and UDP remain unimplemented on Android.
+
+## Binary echo and cancellation fixture
+
+The loopback diagnostic now sends a fixed-size 4096-byte random binary
+POST using a direct ByteBuffer and checks every echoed byte, including
+response EOF. The fixture accepts only the unique path and exact length,
+rejects transfer encoding, duplicate lengths and mismatched payloads,
+bounds request headers and read deadlines, and closes accepted sockets
+on shutdown. The host workflow separately runs three plain JVM fixture
+tests (echo, rejected request, interrupted request cleanup). GeckoResult
+cancellation is best effort; native fetch cancellation and response read
+deadlines still require device verification. This is finite HTTP exchange,
+not simultaneous streaming CONNECT or a VPN data plane.

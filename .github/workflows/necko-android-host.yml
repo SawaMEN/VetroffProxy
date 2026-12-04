@@ -44,6 +44,14 @@ jobs:
           javac -proc:none -cp "build/necko-host/classes.jar:$PLATFORM" \
             -d build/necko-host android/necko-host/src/main/java/com/vetroff/necko/*.java
           jar --create --file build/necko-host/necko-host.jar -C build/necko-host com
+      - name: Test bounded local fixture on JVM
+        run: |
+          set -euo pipefail
+          mkdir -p build/fixture-test
+          javac -d build/fixture-test \
+            android/necko-host/src/main/java/com/vetroff/necko/LoopbackEchoFixture.java \
+            android/necko-host/src/test/java/com/vetroff/necko/LoopbackEchoFixtureTest.java
+          java -cp build/fixture-test com.vetroff.necko.LoopbackEchoFixtureTest
       - uses: actions/upload-artifact@v4
         with:
           name: necko-host-java-experimental

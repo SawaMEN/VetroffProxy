@@ -127,3 +127,10 @@ uses GeckoWebExecutor's real JNI-backed fetch API, a bounded local fixture,
 and fixed result codes. The host workflow packages the compiled Java
 classes separately. This establishes a device-test entry point, not a
 raw TCP/UDP carrier, and does not qualify Android Necko VPN functionality.
+
+## Eleventh increment: bounded binary JNI diagnostic
+
+The host JAR compile gate passed at 5443c00. Extend the native HTTP smoke
+to a bounded binary POST and verified echo, with separate JVM fixture
+tests, socket cleanup and fixed diagnostics. Native execution and real
+duplex TCP/UDP are still outstanding.
