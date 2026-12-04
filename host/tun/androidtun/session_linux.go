@@ -74,6 +74,41 @@ func Start(link string, fd int32, mtu int32, dns4, dns6 string, tcpOnly bool) (*
 	})
 }
 
+// StartExperimentalNecko connects the native packet engine to an already
+// started and authenticated Android Gecko listener. The host MUST establish
+// VpnService with a matching MTU and exclude its own UID before calling this.
+// This API does not qualify network routing or manage the Gecko process.
+func StartExperimentalNecko(listenerPort int32, ipcToken string, fd int32, mtu int32, dns4, dns6 string, tcpOnly bool) (*Session, error) {
+	if mtu < 1280 || mtu > 9000 {
+		return nil, errors.New("MTU must be 1280..9000")
+	}
+	dns, err := engine.ParseDNS(dns4, dns6)
+	if err != nil {
+		return nil, err
+	}
+	backend, err := engine.NewNeckoBackend(int(listenerPort), ipcToken, 128)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	err = backend.Check(ctx)
+	cancel()
+	if err != nil {
+		backend.Close()
+		return nil, errors.New("Necko listener authentication failed")
+	}
+	dup, err := duplicateFD(fd)
+	if err != nil {
+		backend.Close()
+		return nil, err
+	}
+	return launch(nil, func(ctx context.Context, ready func(context.Context) (func() error, error)) error {
+		defer unix.Close(dup)
+		defer backend.Close()
+		return engine.ServeBackend(ctx, dup, uint32(mtu), backend, !tcpOnly, dns, ready)
+	})
+}
+
 func launch(client *vetroff.Client, run func(context.Context, func(context.Context) (func() error, error)) error) (*Session, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Session{client: client, cancel: cancel, done: make(chan struct{})}
@@ -144,7 +179,7 @@ func (s *Session) LastError() string {
 
 func (s *Session) StatusJSON() string {
 	if s.client == nil {
-		return "{}"
+		return `{"engine":"necko-external","qualified":false}`
 	}
 	data, err := json.Marshal(s.client.Snapshot())
 	if err != nil {
@@ -154,8 +189,12 @@ func (s *Session) StatusJSON() string {
 }
 
 func (s *Session) NotifyNetworkChange() error {
-	if s.client == nil || !s.Running() {
+	if !s.Running() {
 		return errors.New("TUN session is not running")
+	}
+	if s.client == nil {
+		s.cancel()
+		return errors.New("Necko network changed; stop the native runtime and reinitialize")
 	}
 	if err := s.client.NotifyNetworkChange(); err != nil {
 		return errors.New("network change notification failed")

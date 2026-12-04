@@ -312,3 +312,18 @@ datagram stream interface. Existing Go client entry points keep their
 signatures and behavior through an adapter. This is only the integration
 boundary; an Android Necko backend, socket ownership, VpnService lifecycle
 and real routing tests remain required.
+
+## Experimental Android TUN backend
+
+The transport-neutral TUN engine now has a Necko backend using the
+private authenticated loopback listener. It accepts numeric IPv4/IPv6
+destinations, preserves TCP half-close, and uses the existing bounded
+UDP v2 frame codec. It owns a bounded number of local sockets, closes
+them on shutdown, and fails closed on frame errors or cancellation.
+The new gomobile entry `StartExperimentalNecko` authenticates the
+listener and owns a duplicate TUN descriptor; the Android host must
+establish VpnService with its own UID excluded, manage the separate
+native Gecko process, and stop both on network changes. No production
+VPN capability is enabled. The adapter has TCP, UDP and cancellation
+loopback fixtures; Android device routing and leak tests are still
+mandatory.

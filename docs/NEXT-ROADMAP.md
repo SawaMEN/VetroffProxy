@@ -222,3 +222,11 @@ Add optional UDP v1 echo testing and local failure fixtures. Separate
 the TUN engine from its concrete Go client without changing existing
 entry points. Remote device qualification, an actual Necko TUN adapter,
 VPN socket ownership and Android routing remain outstanding.
+
+## Twenty-third increment: experimental native TUN adapter
+
+Connect the transport-neutral packet engine to authenticated Necko IPC,
+preserving TCP half-close and UDP v2 framing. Add a bounded external
+backend and a separate gomobile TUN entry point; retain the existing Go
+backend and do not activate Necko by default. Local tests are not proof
+of device routing, native interop, or leak prevention.
