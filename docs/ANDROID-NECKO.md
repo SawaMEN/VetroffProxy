@@ -67,3 +67,20 @@ there is not yet a GeckoView or JNI implementation of that interface.
 
 Never enable the Android backend in production metadata until the runtime
 and on-device integration are implemented and qualified.
+
+## Experimental Android runtime owner
+
+The source under `android/necko-host` binds to the pinned GeckoView Java
+runtime API. It claims the process once, initializes Gecko on the Android
+main thread, distinguishes startup from the pinned GeckoThread RUNNING
+state, and observes shutdown. It explicitly reports VPN transport
+unavailable. The separate host API workflow compiles against the AAR from
+the successful run, while it remains available. It does not run the
+adapter on Android. GeckoThread is an internal API pinned to the locked
+revision; this is not a stable upstream ABI.
+
+Use a dedicated host process rather than tying Gecko to an Activity or
+restarting it after shutdown. Do not initialize this experimental host
+under an active VPN until the socket ownership and routing gates are
+implemented. A native tunnel JNI adapter, integration and device checks
+remain outstanding.

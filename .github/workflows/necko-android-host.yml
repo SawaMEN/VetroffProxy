@@ -1,0 +1,45 @@
+name: Android Necko host API
+
+on:
+  pull_request:
+    paths:
+      - 'android/necko-host/**'
+      - '.github/workflows/necko-android-host.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  compile-host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      # Compile against the exact successful native experiment, not an
+      # unrelated upstream release or an unverified replacement artifact.
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-necko-geckoview-unqualified
+          run-id: 47220843771
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: gecko-artifact
+      - name: Compile host adapter against native experiment Java API
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          PLATFORM="$(find "$SDK/platforms" -name android.jar -type f | sort -V | tail -n 1)"
+          test -f "$PLATFORM"
+          mkdir -p build/necko-host
+          unzip -p gecko-artifact/geckoview-android-arm64.aar classes.jar > build/necko-host/classes.jar
+          javac -proc:none -cp "build/necko-host/classes.jar:$PLATFORM" \
+            -d build/necko-host android/necko-host/src/main/java/com/vetroff/necko/NeckoRuntimeHost.java

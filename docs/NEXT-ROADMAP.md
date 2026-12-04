@@ -111,3 +111,11 @@ protocol, peer or unclassified errors block further factory use. Network
 changes clear only quality history. The caller must report confirmed OS route
 changes to both the factory and active session. This is not a per-stream
 adaptive scheduler and does not support native Mozilla engines yet.
+
+## Ninth increment: Android Gecko runtime ownership
+
+Native source-build CI passed all 18 checks at commit 2a3460d.
+The experimental Java host owns Gecko startup/shutdown and reports pinned
+native runtime readiness without claiming VPN readiness. A separate CI
+compile gate consumes the exact native experiment artifact. The native
+tunnel entry points, device tests and socket routing remain outstanding.
