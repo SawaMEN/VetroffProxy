@@ -103,6 +103,15 @@ public final class NeckoRuntimeHost {
         return new NeckoLoopbackSmoke(runtime);
     }
 
+    /** Create a finite local streaming diagnostic on the main thread. */
+    public NeckoStreamSmoke newStreamSmoke() {
+        requireMainThread();
+        if (!state().equals("runtime-ready") || runtime == null) {
+            throw new IllegalStateException("Gecko runtime not ready");
+        }
+        return new NeckoStreamSmoke(runtime);
+    }
+
     /** Explicitly unavailable until the native transport and VPN gates pass. */
     public boolean vpnTransportAvailable() {
         return false;

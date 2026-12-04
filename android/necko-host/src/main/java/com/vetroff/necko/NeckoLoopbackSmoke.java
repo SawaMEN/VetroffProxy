@@ -46,6 +46,7 @@ public final class NeckoLoopbackSmoke {
             WebRequest request = new WebRequest.Builder(
                     "http://127.0.0.1:" + fixture.port() + path)
                     .method("POST")
+                    .cacheMode(WebRequest.CACHE_MODE_NO_STORE)
                     .header("Content-Type", "application/octet-stream")
                     .body(upload)
                     .build();
@@ -68,7 +69,7 @@ public final class NeckoLoopbackSmoke {
                     }
                     offset += n;
                 }
-                if (!Arrays.equals(payload, echo) || body.read() != -1) {
+                if (!Arrays.equals(payload, echo) || body.read(new byte[1], 0, 1) != -1) {
                     return "echo-mismatch";
                 }
             }

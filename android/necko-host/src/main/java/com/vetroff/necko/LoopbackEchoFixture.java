@@ -120,7 +120,7 @@ final class LoopbackEchoFixture implements AutoCloseable {
         socket.setSoTimeout((int) Math.max(1, TimeUnit.NANOSECONDS.toMillis(left)));
     }
 
-    private static String readHeaders(Socket socket, InputStream input, long deadline)
+    static String readHeaders(Socket socket, InputStream input, long deadline)
             throws IOException {
         ByteArrayOutputStream data = new ByteArrayOutputStream(256);
         int tail = 0;

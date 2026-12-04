@@ -149,3 +149,11 @@ app and APK assembly workflow against the pinned native GeckoView output.
 The UI exposes runtime startup, local binary echo and shutdown, with VPN
 transport explicitly unavailable. Device execution and raw stream integration
 remain outstanding.
+
+## Fourteenth increment: recorded device smoke and finite native stream
+
+The four checks at 2ae6604 passed; the user screenshot confirms
+runtime-ready and loopback-ok on a real Android device. Record the
+limited evidence and add the 16 MiB local streaming receive diagnostic,
+JVM fixture tests and system-bar inset handling. This is not a
+bidirectional tunnel or a mobile-network qualification.

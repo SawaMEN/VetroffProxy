@@ -56,6 +56,10 @@ jobs:
             android/necko-host/src/main/java/com/vetroff/necko/RuntimeLifecycle.java \
             android/necko-host/src/test/java/com/vetroff/necko/RuntimeLifecycleTest.java
           java -cp build/fixture-test com.vetroff.necko.RuntimeLifecycleTest
+          javac -cp build/fixture-test -d build/fixture-test \
+            android/necko-host/src/main/java/com/vetroff/necko/LoopbackStreamFixture.java \
+            android/necko-host/src/test/java/com/vetroff/necko/LoopbackStreamFixtureTest.java
+          java -cp build/fixture-test com.vetroff.necko.LoopbackStreamFixtureTest
       - uses: actions/upload-artifact@v4
         with:
           name: necko-host-java-experimental

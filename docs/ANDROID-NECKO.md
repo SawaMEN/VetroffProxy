@@ -146,3 +146,22 @@ again after shutdown, force-stop and reopen the application. No connection
 link or account is required. The cleartext exception is restricted to
 127.0.0.1 in this test application. No device execution is implied by
 APK assembly; the exact temporary AAR must still be available.
+
+## User-reported ARM64 execution evidence
+
+The user installed the diagnostic APK from CI run
+[47306813076](https://github.com/SawaMEN/VetroffProxy/actions/runs/47306813076),
+commit `2ae660461a1e5f7c80a64631d57e9e35963beb5c`, and supplied a screenshot
+showing `Runtime: runtime-ready`, `Binary echo: loopback-ok` and
+`VPN transport: unavailable`. This is a successful manual runtime and
+4096-byte local echo observation, not an independently automated device
+test. Shutdown, HTTPS trust, raw CONNECT/UDP, network changes and VPN
+routing have not been confirmed by the screenshot.
+
+The next diagnostic reads a 16 MiB finite HTTP response from a local
+fixture through native Gecko with a reusable 16 KiB application buffer,
+checks each byte, and reports elapsed time. The fixture has a separate
+JVM test; native memory bounds and sustained performance are not established
+by the application buffer size. The pinned GeckoInputStream scalar read
+implementation is unsuitable for a one-byte EOF check, so both diagnostics
+use bulk reads. The new APK also accounts for system bar insets.

@@ -2,6 +2,8 @@ package com.vetroff.neckosmoke;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.os.Build;
+import android.view.WindowInsets;
 import android.os.Handler;
 import android.os.Looper;
 import android.widget.Button;
@@ -9,6 +11,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import com.vetroff.necko.NeckoRuntimeHost;
 import com.vetroff.necko.NeckoLoopbackSmoke;
+import com.vetroff.necko.NeckoStreamSmoke;
 
 /** Experimental local diagnostic, not a VPN client. */
 public final class SmokeActivity extends Activity {
@@ -16,10 +19,12 @@ public final class SmokeActivity extends Activity {
     private static final NeckoRuntimeHost HOST = new NeckoRuntimeHost();
     private static boolean busy;
     private static String result = "Not tested";
+    private static String streamResult = "Not tested";
     private TextView status;
     private Button start;
     private Button test;
     private Button stop;
+    private Button stream;
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
             render();
@@ -33,6 +38,20 @@ public final class SmokeActivity extends Activity {
         layout.setOrientation(LinearLayout.VERTICAL);
         int inset = (int) (20 * getResources().getDisplayMetrics().density);
         layout.setPadding(inset, inset, inset, inset);
+        layout.setOnApplyWindowInsetsListener((view, windowInsets) -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars = windowInsets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                view.setPadding(inset + bars.left, inset + bars.top,
+                        inset + bars.right, inset + bars.bottom);
+            } else {
+                view.setPadding(inset + windowInsets.getSystemWindowInsetLeft(),
+                        inset + windowInsets.getSystemWindowInsetTop(),
+                        inset + windowInsets.getSystemWindowInsetRight(),
+                        inset + windowInsets.getSystemWindowInsetBottom());
+            }
+            return windowInsets;
+        });
         TextView heading = new TextView(this);
         heading.setText("Vetroff Necko / ARM64 diagnostic");
         heading.setTextSize(21);
@@ -58,6 +77,10 @@ public final class SmokeActivity extends Activity {
         test.setText("Run local binary echo");
         test.setOnClickListener(v -> runDiagnostic());
         layout.addView(test);
+        stream = new Button(this);
+        stream.setText("Run local 16 MiB stream");
+        stream.setOnClickListener(v -> runStream());
+        layout.addView(stream);
         stop = new Button(this);
         stop.setText("Stop Gecko");
         stop.setOnClickListener(v -> {
@@ -70,6 +93,7 @@ public final class SmokeActivity extends Activity {
         });
         layout.addView(stop);
         setContentView(layout);
+        layout.requestApplyInsets();
         render();
     }
 
@@ -111,6 +135,34 @@ public final class SmokeActivity extends Activity {
         render();
     }
 
+    private void runStream() {
+        if (busy) {
+            return;
+        }
+        try {
+            NeckoStreamSmoke smoke = HOST.newStreamSmoke();
+            busy = true;
+            streamResult = "Running";
+            new Thread(() -> {
+                String outcome;
+                try {
+                    outcome = smoke.run();
+                } catch (RuntimeException | LinkageError failure) {
+                    outcome = "Diagnostic failed";
+                }
+                final String completed = outcome;
+                MAIN.post(() -> {
+                    busy = false;
+                    streamResult = completed;
+                });
+            }, "necko-stream-worker").start();
+        } catch (RuntimeException | LinkageError failure) {
+            busy = false;
+            streamResult = "Diagnostic unavailable";
+        }
+        render();
+    }
+
     private void render() {
         String state;
         try {
@@ -119,9 +171,10 @@ public final class SmokeActivity extends Activity {
             state = "failed";
         }
         status.setText("Runtime: " + state + "\nBinary echo: " + result
-                + "\nVPN transport: unavailable");
+                + "\nStream: " + streamResult + "\nVPN transport: unavailable");
         start.setEnabled(state.equals("idle") && !busy);
         test.setEnabled(state.equals("runtime-ready") && !busy);
+        stream.setEnabled(state.equals("runtime-ready") && !busy);
         stop.setEnabled(!busy && (state.equals("starting")
                 || state.equals("runtime-ready") || state.equals("failed")));
     }
