@@ -207,3 +207,11 @@ Add a diagnostic UI and authenticated SOCKS CONNECT / target TLS
 handshake with a total timeout and no direct fallback. Require a
 matching transport-control native module when enabling the probe.
 No production VPN integration or UDP device success is claimed.
+
+## Twenty-first increment: TCP diagnostic cleanup and failure tests
+
+Add five local SOCKS failure fixtures to the JVM CI gate and explicit
+listener stop acknowledgement in the device UI. Preserve diagnostic
+results without exposing credentials. Native source build 47375394628
+was still running when this increment was prepared; the previous
+diagnostic compiled, but the new transport has not been tested remotely.

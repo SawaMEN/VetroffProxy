@@ -50,7 +50,6 @@ public final class SmokeActivity extends Activity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         int inset = (int) (20 * getResources().getDisplayMetrics().density);
@@ -234,6 +233,7 @@ public final class SmokeActivity extends Activity {
         edit.setInputType(inputType);
         edit.setSingleLine(true);
         edit.setSaveEnabled(false);
+        edit.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
         form.addView(edit);
         return edit;
     }
@@ -273,10 +273,14 @@ public final class SmokeActivity extends Activity {
                         render();
                     }
                 }).create();
-        dialog.show();
+        dialog.setOnDismissListener(d -> {
+            pass.getText().clear();
+            user.getText().clear();
+        });
         if (dialog.getWindow() != null) {
             dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         }
+        dialog.show();
     }
 
     private void runTcp(NeckoTransportConfig config, String destination) {
@@ -307,18 +311,50 @@ public final class SmokeActivity extends Activity {
                 outcome = "transport-start-failed";
             }
             String completed = outcome;
-            MAIN.post(() -> {
-                tcpResult = completed;
-                try {
-                    // Stop the whole dedicated runtime after the one-shot test.
-                    // Ambiguous listener startup must not permit another attempt.
-                    HOST.stop();
-                } catch (RuntimeException | LinkageError failure) {
-                    tcpResult += " / shutdown-failed";
-                }
-                busy = false;
-            });
+            MAIN.post(() -> finishTcp(completed));
         }, "necko-tcp-probe").start();
+    }
+
+    private void finishTcp(String completed) {
+        tcpResult = completed + " / closing listener";
+        try {
+            GeckoResult<GeckoBundle> pending = HOST.stopTransport();
+            new Thread(() -> {
+                boolean stopped = false;
+                try {
+                    GeckoBundle reply = pending.poll(5000);
+                    stopped = reply != null && reply.getInt("schema", -1) == 1
+                            && "stopped".equals(reply.getString("state"));
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                } catch (VirtualMachineError | ThreadDeath fatal) {
+                    throw fatal;
+                } catch (Throwable ignored) {
+                    // Ambiguous shutdown is terminal for this dedicated runtime.
+                }
+                boolean confirmed = stopped;
+                MAIN.post(() -> {
+                    if (confirmed) {
+                        tcpResult = completed + " / listener-stopped";
+                        busy = false;
+                    } else {
+                        stopAfterAmbiguousTransport(completed);
+                    }
+                });
+            }, "necko-listener-stop").start();
+        } catch (RuntimeException | LinkageError failure) {
+            stopAfterAmbiguousTransport(completed);
+        }
+    }
+
+    private void stopAfterAmbiguousTransport(String completed) {
+        tcpResult = completed + " / listener-stop-unconfirmed";
+        try {
+            HOST.stop();
+        } catch (RuntimeException | LinkageError failure) {
+            tcpResult += " / shutdown-failed";
+        }
+        busy = false;
     }
 
     private void render() {
@@ -332,9 +368,9 @@ public final class SmokeActivity extends Activity {
                 + "\nStream: " + streamResult + "\nModule: " + moduleResult
                 + "\nTCP / TLS: " + tcpResult + "\nVPN transport: unavailable");
         start.setEnabled(state.equals("idle") && !busy);
-        test.setEnabled(state.equals("runtime-ready") && !busy);
-        stream.setEnabled(state.equals("runtime-ready") && !busy);
-        module.setEnabled(BuildConfig.MODULE_EXPECTED && state.equals("runtime-ready") && !busy);
+        test.setEnabled(state.equals("runtime-ready") && !busy && !transportUsed);
+        stream.setEnabled(state.equals("runtime-ready") && !busy && !transportUsed);
+        module.setEnabled(BuildConfig.MODULE_EXPECTED && state.equals("runtime-ready") && !busy && !transportUsed);
         tcp.setEnabled(BuildConfig.TRANSPORT_EXPECTED && state.equals("runtime-ready") && !busy && !transportUsed);
         stop.setEnabled(!busy && (state.equals("starting")
                 || state.equals("runtime-ready") || state.equals("failed")));

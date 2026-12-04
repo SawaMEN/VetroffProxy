@@ -283,3 +283,16 @@ enabling the action. Older diagnostic artifacts leave it disabled.
 
 No remote test has been performed yet; UDP and VPN routing remain
 unqualified. The earlier module-enabled 0.3 device result is unchanged.
+
+## TCP diagnostic failure and cleanup coverage
+
+Add deterministic local JVM cases for rejected SOCKS method, rejected
+credentials, remote CONNECT failure, malformed reply and a socket that
+closes before the inner TLS handshake. These cases are not native Necko
+interoperability evidence. The UI now explicitly requests listener stop,
+checks its bounded reply, and allows the user to capture the fixed
+result before manually stopping Gecko. On ambiguous cleanup it stops
+the runtime instead. Other network diagnostics remain disabled after
+a transport claim because Gecko preferences were changed for the helper.
+Only the credential dialog is screenshot-protected; credential fields
+are cleared on dismiss and excluded from autofill.
