@@ -134,3 +134,10 @@ The host JAR compile gate passed at 5443c00. Extend the native HTTP smoke
 to a bounded binary POST and verified echo, with separate JVM fixture
 tests, socket cleanup and fixed diagnostics. Native execution and real
 duplex TCP/UDP are still outstanding.
+
+## Twelfth increment: bounded runtime lifecycle
+
+All three checks at 23c84e8 passed. Extract the Android runtime lifecycle
+policy for independent JVM tests and report startup/shutdown timeout
+failures. The timeouts are observed on polling and do not imply native
+termination. No transport availability is declared.

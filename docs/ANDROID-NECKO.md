@@ -117,3 +117,15 @@ tests (echo, rejected request, interrupted request cleanup). GeckoResult
 cancellation is best effort; native fetch cancellation and response read
 deadlines still require device verification. This is finite HTTP exchange,
 not simultaneous streaming CONNECT or a VPN data plane.
+
+## Runtime lifecycle deadlines
+
+The main-thread lifecycle policy is independent of Gecko for JVM tests.
+Polling the runtime state detects startup timeout after 30 seconds and
+shutdown timeout after 10 seconds, as well as native terminal states.
+Timeout is a diagnostic failure, not proof that the native thread has
+stopped. The process remains claimed; no restart or replacement runtime
+is allowed. Shutdown is requested at most once by the host. Five JVM
+cases cover normal startup/shutdown, timeouts, unexpected shutdown and
+terminal startup. The earlier binary fixture and host compilation passed
+in [run 47302910569](https://github.com/SawaMEN/VetroffProxy/actions/runs/47302910569).
