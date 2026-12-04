@@ -218,3 +218,15 @@ does not establish the underlying Gradle cause. The other seven checks
 passed, including the recovered diagnostic APK build. The next source
 build preserves stack traces and daemon logs. This handshake is not yet
 verified by execution on an Android device.
+
+## Diagnostic APK 0.3: module handshake
+
+The smoke application has a read-only Check embedded module action.
+It checks the response schema, exact module name and explicit false
+VPN availability on a worker with a five-second result timeout.
+The legacy build disables the action; a module-enabled build is selected
+by the diagnostic workflow's optional successful native build run ID.
+Before assembly, it verifies the source lock, AAR SHA-256, module digest
+inside omni.ja and provenance flags. The module APK is a separate CI
+artifact and is not qualified for VPN traffic. A manual successful
+`module-ok / schema 1` is required on a device.
