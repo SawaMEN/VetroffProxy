@@ -4,6 +4,9 @@ import android.content.Context;
 import android.os.Looper;
 import android.os.SystemClock;
 import org.mozilla.gecko.GeckoThread;
+import org.mozilla.gecko.EventDispatcher;
+import org.mozilla.gecko.util.GeckoBundle;
+import org.mozilla.geckoview.GeckoResult;
 import org.mozilla.geckoview.GeckoRuntime;
 import org.mozilla.geckoview.GeckoRuntimeSettings;
 
@@ -110,6 +113,19 @@ public final class NeckoRuntimeHost {
             throw new IllegalStateException("Gecko runtime not ready");
         }
         return new NeckoStreamSmoke(runtime);
+    }
+
+    /**
+     * Read-only query of the experimental module in the native Gecko process.
+     * Requires the new module-enabled AAR; the legacy diagnostic AAR does not
+     * implement this event. Await the result with a bounded worker timeout.
+     */
+    public GeckoResult<GeckoBundle> queryModuleInfo() {
+        requireMainThread();
+        if (!state().equals("runtime-ready") || runtime == null) {
+            throw new IllegalStateException("Gecko runtime not ready");
+        }
+        return EventDispatcher.getInstance().queryBundle("Vetroff:ModuleInfo");
     }
 
     /** Explicitly unavailable until the native transport and VPN gates pass. */

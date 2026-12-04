@@ -19,7 +19,26 @@ def export_module(source: str) -> str:
         raise ValueError("shared runtime boundary changed")
     if "spinEventLoopUntil(" not in entry:
         raise ValueError("standalone entry missing")
-    return shared.rstrip() + "\n\nexport { startNativeRuntime };\n"
+    return shared.rstrip() + """
+
+export { startNativeRuntime };
+
+// Read-only embedding handshake. No connection configuration, native socket
+// operation or script input is accepted through this event.
+export const VetroffModuleInfo = Object.freeze({
+  onEvent(event, data, callback) {
+    if (event !== "Vetroff:ModuleInfo") {
+      callback.onError("unsupported module event");
+      return;
+    }
+    callback.onSuccess({
+      schema: 1,
+      module: "VetroffRuntime",
+      vpnTransportAvailable: false,
+    });
+  },
+});
+"""
 
 
 def main():

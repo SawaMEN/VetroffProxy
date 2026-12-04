@@ -176,3 +176,11 @@ artifact is isolated from the earlier device-tested AAR. Add JVM build
 cache and bounded retries for the observed Maven HTTP 429 failure.
 Android module dispatch, TCP/UDP device transport and VPN integration
 remain outstanding.
+
+## Seventeenth increment: native module read-only handshake
+
+Stage a fixed GeckoView parent-process query handler with the shared
+module and expose a Java query API. Test response schema and reject
+unknown commands. Verify the module inside the packaged omni.ja,
+and retain native build failure diagnostics. No transport start or
+production VPN capability is enabled.

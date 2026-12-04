@@ -200,3 +200,21 @@ At 96c4498 six of seven checks passed; the diagnostic APK build failed
 during Maven Central dependency resolution (HTTP 429). The APK workflow
 now caches Gradle dependencies and retries only selected temporary HTTP
 errors, keeping compile failures terminal.
+
+## Read-only Android module handshake
+
+The module-enabled native build registers a parent-process-only lazy
+GeckoView event handler for `Vetroff:ModuleInfo`. On request it imports
+the packaged module and returns schema 1, module name VetroffRuntime,
+and VPN availability false. No profile, script, network command or
+transport start is accepted. The Java host exposes `queryModuleInfo()`
+on the main thread; a caller must apply a bounded worker timeout.
+The previous diagnostic AAR has no such event.
+
+The builder verifies the exact module digest inside assets/omni.ja in
+addition to the source and build-output checks. The module-enabled build
+at 1347ac5 failed during Mozilla's Gradle JNI export; the available log
+does not establish the underlying Gradle cause. The other seven checks
+passed, including the recovered diagnostic APK build. The next source
+build preserves stack traces and daemon logs. This handshake is not yet
+verified by execution on an Android device.

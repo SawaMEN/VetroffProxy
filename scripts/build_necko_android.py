@@ -73,7 +73,7 @@ def build(source, out, jobs, prepare_only, include_runtime_module=False):
             raise ValueError("Gecko checkout revision differs from source lock")
         # Validate permitted Android changes before accepting them in prepare.
         runtime_module.planned_files(source)
-        build_necko.prepare(source, lock, additional_allowed=(runtime_module.BUILD_FILE,))
+        build_necko.prepare(source, lock, additional_allowed=(runtime_module.BUILD_FILE, runtime_module.STARTUP_FILE))
         module_record = runtime_module.stage(source)
     else:
         build_necko.prepare(source, lock)
@@ -123,6 +123,10 @@ def build(source, out, jobs, prepare_only, include_runtime_module=False):
         raise ValueError("expected one GeckoView AAR; use a clean object directory")
     archive = candidates[0]
     provenance["libraries"] = inspect_aar(archive)
+    if module_record is not None:
+        runtime_module.verify_packaged_module(archive, module_record["sha256"])
+        module_record["archive_verified"] = True
+        record()
     # Keep one predictable artifact path independent of Gradle variant naming.
     import shutil
     packaged = out / "geckoview-android-arm64.aar"

@@ -27,6 +27,7 @@ jobs:
     env:
       MOZBUILD_STATE_PATH: ${{ github.workspace }}/mozbuild-android
       MACH_BUILD_PYTHON_NATIVE_PACKAGE_SOURCE: pip
+      GRADLE_FLAGS: '--stacktrace --console=plain'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -73,7 +74,20 @@ jobs:
         run: python3 mach --no-interactive bootstrap --application-choice=mobile_android --no-agentic-tools
       - name: Compile and inspect experimental Android ARM64 GeckoView
         working-directory: vetroff
-        run: python3 scripts/build_necko_android.py --source ../gecko --out ../android-necko --jobs 3 --include-runtime-module
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/build_necko_android.py --source ../gecko --out ../android-necko --jobs 3 --include-runtime-module 2>&1 | tee ../android-necko/native-build.log
+      - name: Preserve Gradle failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-necko-native-build-diagnostics
+          path: |
+            android-necko/native-build.log
+            ~/.gradle/daemon/*/daemon-*.out.log
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Preserve experimental AAR (not an Android Vetroff runtime)
         uses: actions/upload-artifact@v4
         with:

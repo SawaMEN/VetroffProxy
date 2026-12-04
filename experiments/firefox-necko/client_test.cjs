@@ -366,6 +366,16 @@ test('exported shared module imports without launching the standalone helper', a
     try {
       const loaded = await import(pathToFileURL(out).href);
       assert.equal(typeof loaded.startNativeRuntime, 'function');
+      let answer;
+      loaded.VetroffModuleInfo.onEvent('Vetroff:ModuleInfo', null, {
+        onSuccess(value) { answer = value; },
+        onError() { assert.fail('module query failed'); }
+      });
+      assert.deepEqual(answer, {schema: 1, module: 'VetroffRuntime', vpnTransportAvailable: false});
+      loaded.VetroffModuleInfo.onEvent('Vetroff:Unknown', null, {
+        onSuccess() { assert.fail('unknown event accepted'); },
+        onError(value) { assert.equal(value, 'unsupported module event'); }
+      });
       assert.throws(() => loaded.startNativeRuntime({}, null, 'test'), /invalid native runtime owner/);
     } finally {
       if (old === undefined) delete globalThis.Components;
