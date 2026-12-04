@@ -1,0 +1,9 @@
+undefined
+## Eighth increment: opt-in adaptive Android session selection
+
+The standalone SDK includes a two-carrier selector for explicitly approved
+matching H2/H3 modes using strict peer negotiation and fixed Go TLS. New
+sessions only; no live migration, background probes or request replay.
+Completed session observations are bounded and expire, and terminal errors
+block the factory. The current implementation is session-level, not a
+per-stream scheduler. Device/network validation and host integration remain.

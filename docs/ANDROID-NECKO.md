@@ -1,6 +1,6 @@
 # Android Necko source-build experiment
 
-Status: build preparation only. The Android SDK currently uses Go, and the
+Status: experimental Android ARM64 GeckoView source compilation and archive validation passed. The Android SDK currently uses Go, and the
 Linux xpcshell runtime cannot be treated as an Android library. GeckoView is
 Mozilla's Android embedding library, not an existing raw Vetroff transport.
 
@@ -21,7 +21,7 @@ The separate builder prepares pinned patches, configures the Android ARM64
 project, and attempts a source build and GeckoView AAR packaging. Its manifest
 distinguishes preparation, compilation, packaging and archive checks.
 AArch64 ELF checks alone cannot prove Android/Bionic compatibility or device
-functionality. The experimental Android build is not yet validated.
+functionality. The archive has passed the structural checks, not Android device validation.
 
 ## Continuous integration
 
@@ -32,6 +32,18 @@ attempts compilation and packaging. Preparation evidence is uploaded before
 compilation. Any produced AAR is experimental and not a VetroffProxy runtime.
 No release is published by this workflow. The first run may expose toolchain,
 runner disk, patch portability or Gradle packaging issues.
+
+## Recorded native build result
+
+The [Android source experiment, run 47220843771](https://github.com/SawaMEN/VetroffProxy/actions/runs/47220843771)
+completed successfully for commit
+`2a3460d8e581a4e137eb1451d5d8bf47eb6da403`. The source preparation, native
+bootstrap, compilation, archive inspection and artifact upload steps passed.
+The workflow produced
+[android-necko-geckoview-unqualified](https://github.com/SawaMEN/VetroffProxy/actions/runs/47220843771/artifacts/15788921150)
+(97,651,344 bytes as a GitHub artifact ZIP) and build provenance. The artifacts
+are temporary CI outputs, not released SDKs. No device or VPN runtime test
+was performed by that workflow.
 
 ## SDK lifecycle boundary
 
@@ -55,3 +67,154 @@ there is not yet a GeckoView or JNI implementation of that interface.
 
 Never enable the Android backend in production metadata until the runtime
 and on-device integration are implemented and qualified.
+
+## Experimental Android runtime owner
+
+The source under `android/necko-host` binds to the pinned GeckoView Java
+runtime API. It claims the process once, initializes Gecko on the Android
+main thread, distinguishes startup from the pinned GeckoThread RUNNING
+state, and observes shutdown. It explicitly reports VPN transport
+unavailable. The separate host API workflow compiles against the AAR from
+the successful run, while it remains available. It does not run the
+adapter on Android. GeckoThread is an internal API pinned to the locked
+revision; this is not a stable upstream ABI.
+
+Use a dedicated host process rather than tying Gecko to an Activity or
+restarting it after shutdown. Do not initialize this experimental host
+under an active VPN until the socket ownership and routing gates are
+implemented. A native tunnel JNI adapter, integration and device checks
+remain outstanding.
+
+## Native HTTP/JNI loopback diagnostic
+
+The host API compile gate passed in run
+[47299650737](https://github.com/SawaMEN/VetroffProxy/actions/runs/47299650737).
+A subsequent host increment adds `newLoopbackSmoke()`. Once the runtime
+reports runtime-ready, create the diagnostic on the main thread and call
+`run()` once on a non-Looper worker. It opens a temporary loopback HTTP
+fixture, requests a unique path through GeckoWebExecutor's native JNI
+fetch, checks the HTTP 204 response and observed request, and closes
+the socket and response. No user link, credentials or external endpoint
+is used. A fixed failure label is returned on errors.
+
+This diagnostic requires a test host with Android INTERNET permission and
+a test-only cleartext loopback policy where necessary. Do not broaden
+production network security settings to run it. Do not run under an
+active VPN. The Java compile gate produces an experimental host JAR,
+not an APK or a complete dependency distribution. A real device must
+still execute the diagnostic; a compile result is not native execution.
+Raw CONNECT streams and UDP remain unimplemented on Android.
+
+## Binary echo and cancellation fixture
+
+The loopback diagnostic now sends a fixed-size 4096-byte random binary
+POST using a direct ByteBuffer and checks every echoed byte, including
+response EOF. The fixture accepts only the unique path and exact length,
+rejects transfer encoding, duplicate lengths and mismatched payloads,
+bounds request headers and read deadlines, and closes accepted sockets
+on shutdown. The host workflow separately runs three plain JVM fixture
+tests (echo, rejected request, interrupted request cleanup). GeckoResult
+cancellation is best effort; native fetch cancellation and response read
+deadlines still require device verification. This is finite HTTP exchange,
+not simultaneous streaming CONNECT or a VPN data plane.
+
+## Runtime lifecycle deadlines
+
+The main-thread lifecycle policy is independent of Gecko for JVM tests.
+Polling the runtime state detects startup timeout after 30 seconds and
+shutdown timeout after 10 seconds, as well as native terminal states.
+Timeout is a diagnostic failure, not proof that the native thread has
+stopped. The process remains claimed; no restart or replacement runtime
+is allowed. Shutdown is requested at most once by the host. Five JVM
+cases cover normal startup/shutdown, timeouts, unexpected shutdown and
+terminal startup. The earlier binary fixture and host compilation passed
+in [run 47302910569](https://github.com/SawaMEN/VetroffProxy/actions/runs/47302910569).
+
+## Standalone ARM64 device smoke application
+
+`android/necko-smoke-app` is an isolated debug-only Android application
+using the pinned GeckoView AAR and the Java host sources. The build uses
+the locked Mozilla source catalog versions, Gradle 9.8.1 with the source
+lock's distribution hash, Android 37.2 compile SDK and minimum API 26.
+A CI job assembles the APK and checks native library architecture.
+The package is separate from the VPN application; no VpnService is declared.
+
+Install the resulting debug APK on an ARM64 Android device. Disable any
+active VPN. Tap Start Gecko, wait for runtime-ready, tap Run local binary
+echo, and record the displayed result. Stop Gecko afterwards. To test
+again after shutdown, force-stop and reopen the application. No connection
+link or account is required. The cleartext exception is restricted to
+127.0.0.1 in this test application. No device execution is implied by
+APK assembly; the exact temporary AAR must still be available.
+
+## User-reported ARM64 execution evidence
+
+The user installed the diagnostic APK from CI run
+[47306813076](https://github.com/SawaMEN/VetroffProxy/actions/runs/47306813076),
+commit `2ae660461a1e5f7c80a64631d57e9e35963beb5c`, and supplied a screenshot
+showing `Runtime: runtime-ready`, `Binary echo: loopback-ok` and
+`VPN transport: unavailable`. This is a successful manual runtime and
+4096-byte local echo observation, not an independently automated device
+test. Shutdown, HTTPS trust, raw CONNECT/UDP, network changes and VPN
+routing have not been confirmed by the screenshot.
+
+The next diagnostic reads a 16 MiB finite HTTP response from a local
+fixture through native Gecko with a reusable 16 KiB application buffer,
+checks each byte, and reports elapsed time. The fixture has a separate
+JVM test; native memory bounds and sustained performance are not established
+by the application buffer size. The pinned GeckoInputStream scalar read
+implementation is unsuitable for a one-byte EOF check, so both diagnostics
+use bulk reads. The new APK also accounts for system bar insets.
+
+## Shared native runtime boundary
+
+The existing Linux Necko transport is now split into a process-scoped
+`startNativeRuntime(cfg, report, processTag)` function and its original
+xpcshell bootstrap. The standalone entry continues to load its private
+profile/configuration and owns the xpcshell event loop. The shared function
+returns explicit stop/isStopped operations and closes its listener, timers,
+sessions and proxy filter on shutdown. It remains a single-owner process
+runtime with global Gecko preferences; it must not be loaded into a browser
+process. The existing TCP/UDP implementation and wire format are retained.
+
+`scripts/export_necko_module.py` generates an ES module that does not
+execute the standalone entry on import. The Android host CI compiles and
+checks the module and exercises its non-autostart behavior. This is a
+portable build input, not an installed GeckoView module: the privileged
+Android dispatch/packaging, validated configuration transfer, socket
+ownership, and device transport tests are still required.
+
+## Android source module packaging experiment
+
+The Android native builder accepts `--include-runtime-module`. This
+validates the original locked Gecko build manifest, generates the shared
+module from the repository's client source, adds it to EXTRA_JS_MODULES
+and records both hashes. It supports repeating the prepare phase with
+identical content and rejects unexpected local changes. Native compilation
+must expose an exact matching module in dist/bin/modules. The experimental
+source workflow now builds this variant into a separately named artifact.
+There is no autostart, public dispatch API, or VPN transport qualification;
+the older diagnostic AAR is intentionally still used by the APK workflow.
+
+At 96c4498 six of seven checks passed; the diagnostic APK build failed
+during Maven Central dependency resolution (HTTP 429). The APK workflow
+now caches Gradle dependencies and retries only selected temporary HTTP
+errors, keeping compile failures terminal.
+
+## Read-only Android module handshake
+
+The module-enabled native build registers a parent-process-only lazy
+GeckoView event handler for `Vetroff:ModuleInfo`. On request it imports
+the packaged module and returns schema 1, module name VetroffRuntime,
+and VPN availability false. No profile, script, network command or
+transport start is accepted. The Java host exposes `queryModuleInfo()`
+on the main thread; a caller must apply a bounded worker timeout.
+The previous diagnostic AAR has no such event.
+
+The builder verifies the exact module digest inside assets/omni.ja in
+addition to the source and build-output checks. The module-enabled build
+at 1347ac5 failed during Mozilla's Gradle JNI export; the available log
+does not establish the underlying Gradle cause. The other seven checks
+passed, including the recovered diagnostic APK build. The next source
+build preserves stack traces and daemon logs. This handshake is not yet
+verified by execution on an Android device.

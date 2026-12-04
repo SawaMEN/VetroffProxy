@@ -1,4 +1,6 @@
 import struct
+import hashlib
+import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,6 +8,7 @@ from unittest.mock import patch
 import zipfile
 
 import build_necko_android as android
+import stage_necko_android_module as module
 
 
 def elf(machine=183, kind=3):
@@ -51,6 +54,64 @@ class AndroidNeckoBuildTests(unittest.TestCase):
             (out / "obj").mkdir(parents=True)
             with self.assertRaisesRegex(ValueError, "fresh Android object"):
                 android.build(source, out, 2, False)
+
+    def test_stage_shared_module_is_idempotent_and_rejects_changes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder)
+            manifest = source / module.BUILD_FILE
+            manifest.parent.mkdir(parents=True)
+            original = 'EXTRA_JS_MODULES += ["AndroidLog.sys.mjs"]\n'
+            manifest.write_text(original)
+            startup = source / module.STARTUP_FILE
+            startup.parent.mkdir(parents=True)
+            startup_original = module.STARTUP_ANCHOR + "\n"
+            startup.write_text(startup_original)
+            client = source / "client.js"
+            client.write_text(
+                "function startNativeRuntime() {}\n"
+                "// VETROFF_STANDALONE_ENTRY\n"
+                "spinEventLoopUntil();\n"
+            )
+            def original_file(_source, *args):
+                return (startup_original if args[-1].endswith(module.STARTUP_FILE)
+                        else original).rstrip()
+
+            with patch.object(module.build_necko, "git", side_effect=original_file):
+                first = module.stage(source, client)
+                self.assertEqual(first, module.stage(source, client))
+                self.assertFalse(first["autostart"])
+                self.assertIn(module.MODULE_NAME, manifest.read_text())
+                self.assertIn("Vetroff:ModuleInfo", startup.read_text())
+                generated = source / module.MODULE_FILE
+                self.assertNotIn("spinEventLoopUntil", generated.read_text())
+                generated.write_text("changed")
+                with self.assertRaisesRegex(ValueError, "generated Android runtime"):
+                    module.stage(source, client)
+                generated.unlink()
+                manifest.write_text("unexpected")
+                with self.assertRaisesRegex(ValueError, "manifest modification"):
+                    module.stage(source, client)
+
+    def test_verify_packaged_module_digest(self):
+        payload = b"export const fixture = 1;"
+        digest = hashlib.sha256(payload).hexdigest()
+        with tempfile.TemporaryDirectory() as folder:
+            aar_path = Path(folder) / "gecko.aar"
+            for name, content, error in [
+                ("modules/" + module.MODULE_NAME, payload, None),
+                ("modules/" + module.MODULE_NAME, b"wrong", "digest mismatch"),
+                ("modules/Other.sys.mjs", payload, "missing or oversized"),
+            ]:
+                inner = io.BytesIO()
+                with zipfile.ZipFile(inner, "w") as archive:
+                    archive.writestr(name, content)
+                with zipfile.ZipFile(aar_path, "w") as archive:
+                    archive.writestr("assets/omni.ja", inner.getvalue())
+                if error:
+                    with self.assertRaisesRegex(ValueError, error):
+                        module.verify_packaged_module(aar_path, digest)
+                else:
+                    module.verify_packaged_module(aar_path, digest)
 
     def test_package_validation(self):
         with tempfile.TemporaryDirectory() as folder:

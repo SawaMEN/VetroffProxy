@@ -94,3 +94,93 @@ exercise actual H3 and certificate/lifecycle behavior; no security or network
 assertions are skipped. This is a test infrastructure change, not a production
 transport performance improvement. The Android Necko build is a separate CI
 job and its native qualification remains outstanding.
+
+## Opt-in adaptive session creation
+
+`Androidsdk.newAdaptiveSessions(link, "h3-connect")` creates a bounded
+host-side selector for a strict Go TLS H2 CONNECT profile. The alternate must
+be the corresponding H2/H3 CONNECT or POST carrier. Call
+`factory.newSession(link)` and stop it before requesting the next session.
+The exact original link must be provided on each call; the selector retains
+only its digest. It does not open probes, migrate live streams or replay data.
+
+Completed sessions contribute TCP setup observations (at least three samples).
+The selector expires quality after two minutes, uses a 20% preference margin,
+and can sample the approved alternate on a subsequent session. Terminal TLS,
+protocol, peer or unclassified errors block further factory use. Network
+changes clear only quality history. The caller must report confirmed OS route
+changes to both the factory and active session. This is not a per-stream
+adaptive scheduler and does not support native Mozilla engines yet.
+
+## Ninth increment: Android Gecko runtime ownership
+
+Native source-build CI passed all 18 checks at commit 2a3460d.
+The experimental Java host owns Gecko startup/shutdown and reports pinned
+native runtime readiness without claiming VPN readiness. A separate CI
+compile gate consumes the exact native experiment artifact. The native
+tunnel entry points, device tests and socket routing remain outstanding.
+
+## Tenth increment: native HTTP/JNI diagnostic
+
+The Android Java host compile gate passed. A one-shot loopback diagnostic
+uses GeckoWebExecutor's real JNI-backed fetch API, a bounded local fixture,
+and fixed result codes. The host workflow packages the compiled Java
+classes separately. This establishes a device-test entry point, not a
+raw TCP/UDP carrier, and does not qualify Android Necko VPN functionality.
+
+## Eleventh increment: bounded binary JNI diagnostic
+
+The host JAR compile gate passed at 5443c00. Extend the native HTTP smoke
+to a bounded binary POST and verified echo, with separate JVM fixture
+tests, socket cleanup and fixed diagnostics. Native execution and real
+duplex TCP/UDP are still outstanding.
+
+## Twelfth increment: bounded runtime lifecycle
+
+All three checks at 23c84e8 passed. Extract the Android runtime lifecycle
+policy for independent JVM tests and report startup/shutdown timeout
+failures. The timeouts are observed on polling and do not imply native
+termination. No transport availability is declared.
+
+## Thirteenth increment: device smoke APK
+
+The three checks at b98c0d6 passed. Add a standalone Android ARM64 diagnostic
+app and APK assembly workflow against the pinned native GeckoView output.
+The UI exposes runtime startup, local binary echo and shutdown, with VPN
+transport explicitly unavailable. Device execution and raw stream integration
+remain outstanding.
+
+## Fourteenth increment: recorded device smoke and finite native stream
+
+The four checks at 2ae6604 passed; the user screenshot confirms
+runtime-ready and loopback-ok on a real Android device. Record the
+limited evidence and add the 16 MiB local streaming receive diagnostic,
+JVM fixture tests and system-bar inset handling. This is not a
+bidirectional tunnel or a mobile-network qualification.
+
+## Fifteenth increment: extract shared native runtime entry
+
+All four checks at b7e7db7 passed. Refactor the existing native Necko
+transport to expose a process-scoped start/stop boundary separately from
+the xpcshell profile/bootstrap/event loop. Generate a non-autostarting
+privileged ES module from the same implementation; test imports and
+retain existing wire code. Do not select the module as an Android
+transport until the Android privileged integration and device gates pass.
+
+## Sixteenth increment: staged Android native module
+
+The shared module is now staged into the locked GeckoView source build
+under an explicit build flag, with idempotent source preparation and
+digest verification of native build output. The new source workflow
+artifact is isolated from the earlier device-tested AAR. Add JVM build
+cache and bounded retries for the observed Maven HTTP 429 failure.
+Android module dispatch, TCP/UDP device transport and VPN integration
+remain outstanding.
+
+## Seventeenth increment: native module read-only handshake
+
+Stage a fixed GeckoView parent-process query handler with the shared
+module and expose a Java query API. Test response schema and reject
+unknown commands. Verify the module inside the packaged omni.ja,
+and retain native build failure diagnostics. No transport start or
+production VPN capability is enabled.

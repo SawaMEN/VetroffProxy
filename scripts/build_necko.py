@@ -63,10 +63,10 @@ def load_lock(lock_path=LOCK, root=ROOT):
     return lock
 
 
-def prepare(source, lock, root=ROOT):
+def prepare(source, lock, root=ROOT, additional_allowed=()):
     if git(source, "rev-parse", "HEAD") != lock["revision"]:
         raise ValueError("Gecko checkout revision differs from source lock")
-    allowed = {p["source_path"] for p in lock["patches"]}
+    allowed = {p["source_path"] for p in lock["patches"]} | set(additional_allowed)
     dirty = set(git(source, "diff", "HEAD", "--name-only").splitlines())
     if not dirty <= allowed:
         raise ValueError("Gecko checkout has unrelated tracked modifications")

@@ -30,6 +30,7 @@ type Session struct {
 	stopDone  chan struct{}
 	stopErr   error
 	lastErr   string
+	onStopped func(vetroff.ClientSnapshot)
 }
 
 // NewSession validates a canonical vetroff:// link, including its credentials.
@@ -58,14 +59,16 @@ func (s *Session) StartSOCKS() (int, error) {
 		return 0, err
 	}
 	s.listener = ln
+	s.lastErr = ""
 	done := make(chan struct{})
 	s.serveDone = done
 	client := s.client
 	go func() {
 		defer close(done)
-		err := client.ServeSOCKS(ln)
+		_ = client.ServeSOCKS(ln)
+		_ = ln.Close()
 		s.mu.Lock()
-		if err != nil && !s.closed {
+		if !s.closed {
 			// Do not expose transport errors, link secrets or remote addresses.
 			s.lastErr = "SOCKS listener stopped unexpectedly"
 		}
@@ -75,6 +78,43 @@ func (s *Session) StartSOCKS() (int, error) {
 		s.mu.Unlock()
 	}()
 	return ln.Addr().(*net.TCPAddr).Port, nil
+}
+
+// LifecycleJSON is a local, atomic lifecycle snapshot for Android hosts.
+// Running means that the local SOCKS listener exists, not that a remote
+// server is reachable. No credentials, remote addresses or raw errors appear.
+func (s *Session) LifecycleJSON() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state := "idle"
+	port := 0
+	switch {
+	case s.closed:
+		state = "stopping"
+		if s.stopDone == nil {
+			state = "stopped"
+		} else {
+			select {
+			case <-s.stopDone:
+				state = "stopped"
+			default:
+			}
+		}
+	case s.listener != nil:
+		state = "running"
+		port = s.listener.Addr().(*net.TCPAddr).Port
+	case s.lastErr != "":
+		state = "failed"
+	}
+	data, err := json.Marshal(struct {
+		State     string `json:"state"`
+		SOCKSPort int    `json:"socks_port"`
+		LastError string `json:"last_error"`
+	}{state, port, s.lastErr})
+	if err != nil {
+		return "{}"
+	}
+	return string(data)
 }
 
 // LastError is a fixed diagnostic label without remote addresses or secrets.
@@ -139,6 +179,9 @@ func (s *Session) Stop() error {
 	}
 	if serveDone != nil {
 		<-serveDone
+	}
+	if s.onStopped != nil && client != nil {
+		s.onStopped(client.Snapshot())
 	}
 	s.mu.Lock()
 	s.stopErr = err

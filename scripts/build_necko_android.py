@@ -10,6 +10,7 @@ import sys
 import zipfile
 
 import build_necko
+import stage_necko_android_module as runtime_module
 
 
 TARGET = "android-arm64"
@@ -57,7 +58,7 @@ def inspect_aar(path):
         return sorted(libraries)
 
 
-def build(source, out, jobs, prepare_only):
+def build(source, out, jobs, prepare_only, include_runtime_module=False):
     source, out = source.resolve(), out.resolve()
     if out == source or out.is_relative_to(source):
         raise ValueError("keep build configuration outside the source checkout")
@@ -67,7 +68,16 @@ def build(source, out, jobs, prepare_only):
     lock = build_necko.load_lock()
     # Reuse the pinned source/patch integrity contract, not the Linux
     # executable or its platform qualification. Android remains experimental.
-    build_necko.prepare(source, lock)
+    if include_runtime_module:
+        if build_necko.git(source, "rev-parse", "HEAD") != lock["revision"]:
+            raise ValueError("Gecko checkout revision differs from source lock")
+        # Validate permitted Android changes before accepting them in prepare.
+        runtime_module.planned_files(source)
+        build_necko.prepare(source, lock, additional_allowed=(runtime_module.BUILD_FILE, runtime_module.STARTUP_FILE))
+        module_record = runtime_module.stage(source)
+    else:
+        build_necko.prepare(source, lock)
+        module_record = None
     out.mkdir(parents=True, exist_ok=True)
     config = out / "mozconfig"
     config.write_text(config_text)
@@ -80,6 +90,8 @@ def build(source, out, jobs, prepare_only):
         "status": "source-prepared",
         "proxy_runtime_qualified": False,
     }
+    if module_record is not None:
+        provenance["embedded_module"] = module_record
     manifest = out / "provenance.json"
 
     def record():
@@ -96,6 +108,12 @@ def build(source, out, jobs, prepare_only):
     build_necko.run(mach + ["build"], source, env=env)
     provenance["status"] = "compiled-not-packaged"
     record()
+    if module_record is not None:
+        installed = out / "obj/dist/bin/modules" / runtime_module.MODULE_NAME
+        if not installed.is_file() or build_necko.sha256(installed) != module_record["sha256"]:
+            raise ValueError("generated runtime module missing from native build output")
+        module_record["build_output_verified"] = True
+        record()
     build_necko.run(mach + ["package"], source, env=env)
     build_necko.run(mach + ["android", "archive-geckoview"], source, env=env)
     provenance["status"] = "packaged-not-verified"
@@ -105,6 +123,10 @@ def build(source, out, jobs, prepare_only):
         raise ValueError("expected one GeckoView AAR; use a clean object directory")
     archive = candidates[0]
     provenance["libraries"] = inspect_aar(archive)
+    if module_record is not None:
+        runtime_module.verify_packaged_module(archive, module_record["sha256"])
+        module_record["archive_verified"] = True
+        record()
     # Keep one predictable artifact path independent of Gradle variant naming.
     import shutil
     packaged = out / "geckoview-android-arm64.aar"
@@ -123,8 +145,10 @@ def main():
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--prepare-only", action="store_true")
+    parser.add_argument("--include-runtime-module", action="store_true",
+                        help="stage the experimental internal Gecko module without autostart")
     args = parser.parse_args()
-    build(args.source, args.out, args.jobs, args.prepare_only)
+    build(args.source, args.out, args.jobs, args.prepare_only, args.include_runtime_module)
 
 
 if __name__ == "__main__":

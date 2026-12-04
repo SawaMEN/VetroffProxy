@@ -341,3 +341,45 @@ test('explicit node pins require an exact registered origin, including the port'
  assert.throws(()=>nativeRoutePolicy(cfg,'b.example',443));
  assert.throws(()=>nativeRoutePolicy(cfg,'unknown.example',443));
 });
+
+test('native runtime requires an explicit owner and Gecko', () => {
+  const { startNativeRuntime } = require('./client.js');
+  assert.throws(() => startNativeRuntime(null, () => {}, 'test'), /invalid native runtime owner/);
+  assert.throws(() => startNativeRuntime({}, null, 'test'), /invalid native runtime owner/);
+  assert.throws(() => startNativeRuntime({}, () => {}, 'test'), /native Gecko runtime required/);
+});
+
+test('exported shared module imports without launching the standalone helper', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { pathToFileURL } = require('node:url');
+  const { execFileSync } = require('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vetroff-module-'));
+  try {
+    const out = path.join(dir, 'VetroffRuntime.sys.mjs');
+    execFileSync('python3', [path.resolve(__dirname, '../../scripts/export_necko_module.py'), '--out', out]);
+    const old = globalThis.Components;
+    // A fake Components object would trigger the standalone entry if it were
+    // accidentally carried into the embedded module.
+    globalThis.Components = new Proxy({}, { get() { throw new Error('unexpected native access'); } });
+    try {
+      const loaded = await import(pathToFileURL(out).href);
+      assert.equal(typeof loaded.startNativeRuntime, 'function');
+      let answer;
+      loaded.VetroffModuleInfo.onEvent('Vetroff:ModuleInfo', null, {
+        onSuccess(value) { answer = value; },
+        onError() { assert.fail('module query failed'); }
+      });
+      assert.deepEqual(answer, {schema: 1, module: 'VetroffRuntime', vpnTransportAvailable: false});
+      loaded.VetroffModuleInfo.onEvent('Vetroff:Unknown', null, {
+        onSuccess() { assert.fail('unknown event accepted'); },
+        onError(value) { assert.equal(value, 'unsupported module event'); }
+      });
+      assert.throws(() => loaded.startNativeRuntime({}, null, 'test'), /invalid native runtime owner/);
+    } finally {
+      if (old === undefined) delete globalThis.Components;
+      else globalThis.Components = old;
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

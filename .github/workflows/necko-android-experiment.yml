@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'scripts/build_necko_android.py'
+      - 'scripts/stage_necko_android_module.py'
+      - 'scripts/export_necko_module.py'
       - 'scripts/test_build_necko_android.py'
       - 'scripts/build_necko.py'
       - 'experiments/firefox-necko/gecko.lock.json'
@@ -25,6 +27,7 @@ jobs:
     env:
       MOZBUILD_STATE_PATH: ${{ github.workspace }}/mozbuild-android
       MACH_BUILD_PYTHON_NATIVE_PACKAGE_SOURCE: pip
+      GRADLE_FLAGS: '--stacktrace --console=plain'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -57,7 +60,7 @@ jobs:
           persist-credentials: false
       - name: Verify and apply pinned patches
         working-directory: vetroff
-        run: python3 scripts/build_necko_android.py --source ../gecko --out ../android-necko --prepare-only
+        run: python3 scripts/build_necko_android.py --source ../gecko --out ../android-necko --prepare-only --include-runtime-module
       - name: Preserve source preparation evidence
         uses: actions/upload-artifact@v4
         with:
@@ -71,11 +74,24 @@ jobs:
         run: python3 mach --no-interactive bootstrap --application-choice=mobile_android --no-agentic-tools
       - name: Compile and inspect experimental Android ARM64 GeckoView
         working-directory: vetroff
-        run: python3 scripts/build_necko_android.py --source ../gecko --out ../android-necko --jobs 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/build_necko_android.py --source ../gecko --out ../android-necko --jobs 3 --include-runtime-module 2>&1 | tee ../android-necko/native-build.log
+      - name: Preserve Gradle failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-necko-native-build-diagnostics
+          path: |
+            android-necko/native-build.log
+            ~/.gradle/daemon/*/daemon-*.out.log
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Preserve experimental AAR (not an Android Vetroff runtime)
         uses: actions/upload-artifact@v4
         with:
-          name: android-necko-geckoview-unqualified
+          name: android-necko-geckoview-module-unqualified
           path: android-necko/geckoview-android-arm64.aar
           if-no-files-found: error
           retention-days: 7

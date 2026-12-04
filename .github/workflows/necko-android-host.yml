@@ -1,0 +1,79 @@
+name: Android Necko host API
+
+on:
+  pull_request:
+    paths:
+      - 'android/necko-host/**'
+      - 'experiments/firefox-necko/client.js'
+      - 'experiments/firefox-necko/client_test.cjs'
+      - 'scripts/export_necko_module.py'
+      - '.github/workflows/necko-android-host.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  compile-host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      # Compile against the exact successful native experiment, not an
+      # unrelated upstream release or an unverified replacement artifact.
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-necko-geckoview-unqualified
+          run-id: 47220843771
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: gecko-artifact
+      - name: Compile host adapter against native experiment Java API
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          PLATFORM="$(find "$SDK/platforms" -name android.jar -type f | sort -V | tail -n 1)"
+          test -f "$PLATFORM"
+          mkdir -p build/necko-host
+          unzip -p gecko-artifact/geckoview-android-arm64.aar classes.jar > build/necko-host/classes.jar
+          javac -proc:none -cp "build/necko-host/classes.jar:$PLATFORM" \
+            -d build/necko-host android/necko-host/src/main/java/com/vetroff/necko/*.java
+          jar --create --file build/necko-host/necko-host.jar -C build/necko-host com
+      - name: Test and generate non-autostarting shared Gecko module
+        run: |
+          set -euo pipefail
+          node --test experiments/firefox-necko/client_test.cjs
+          python3 scripts/export_necko_module.py --out build/necko-host/VetroffRuntime.sys.mjs
+          node --check build/necko-host/VetroffRuntime.sys.mjs
+      - name: Test bounded local fixture on JVM
+        run: |
+          set -euo pipefail
+          mkdir -p build/fixture-test
+          javac -d build/fixture-test \
+            android/necko-host/src/main/java/com/vetroff/necko/LoopbackEchoFixture.java \
+            android/necko-host/src/test/java/com/vetroff/necko/LoopbackEchoFixtureTest.java
+          java -cp build/fixture-test com.vetroff.necko.LoopbackEchoFixtureTest
+          javac -d build/fixture-test \
+            android/necko-host/src/main/java/com/vetroff/necko/RuntimeLifecycle.java \
+            android/necko-host/src/test/java/com/vetroff/necko/RuntimeLifecycleTest.java
+          java -cp build/fixture-test com.vetroff.necko.RuntimeLifecycleTest
+          javac -cp build/fixture-test -d build/fixture-test \
+            android/necko-host/src/main/java/com/vetroff/necko/LoopbackStreamFixture.java \
+            android/necko-host/src/test/java/com/vetroff/necko/LoopbackStreamFixtureTest.java
+          java -cp build/fixture-test com.vetroff.necko.LoopbackStreamFixtureTest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: necko-host-java-experimental
+          path: |
+            build/necko-host/necko-host.jar
+            build/necko-host/VetroffRuntime.sys.mjs
+          if-no-files-found: error
+          retention-days: 7

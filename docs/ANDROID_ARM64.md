@@ -65,3 +65,27 @@ For VetrOFF Client, publish a rebuilt *hiddify-core.aar* with the SDK integrated
 CI pins Go from `go.mod`, Android NDK and gomobile revision. It checks the
 ARM64 ELF architecture, Java API, computes SHA-256 and attests the release AAR.
 Real Android VPN connection tests still require a device/emulator.
+
+## External Java API compilation gate
+
+The Android AAR workflow also compiles
+`android/consumer-smoke/ModuleApiSmoke.java` against the generated
+`classes.jar` and the Android platform API. The fixture exercises the legacy
+constructor, versioned constructor, bounded constructor, status and lifecycle
+method signatures. Missing or incompatible bindings fail compilation before
+the AAR can be published. This is a compile-only check, not an Android device
+test or validation of VPN connectivity.
+
+## Lifecycle snapshot
+
+`session.lifecycleJSON()` returns an atomic local state, SOCKS port (zero
+when unavailable), and a fixed diagnostic label. States are idle, running,
+stopping, stopped and failed. Running describes the local listener only,
+not remote reachability. An unexpected listener exit closes its socket and
+sets a diagnostic even if the backend returned nil. A successful restart
+clears the previous diagnostic. Existing status and stop methods remain.
+
+The adaptive factory also provides `statusJSON()`, a local diagnostic
+snapshot of the last selected carrier, both candidate scores and sample
+counts, freshness and the network generation. It contains no profile data.
+An idle factory has not necessarily established any connection.

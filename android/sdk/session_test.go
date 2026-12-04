@@ -1,14 +1,17 @@
 package androidsdk
 
 import (
+	"encoding/json"
 	"errors"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	vetroff "github.com/SawaMEN/VetroffProxy"
+	"github.com/SawaMEN/VetroffProxy/internal/profile"
 )
 
 func TestInvalidProfileIsRejected(t *testing.T) {
@@ -87,6 +90,7 @@ func TestConcurrentStopJoinsBackendAndListener(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("backend close did not start")
 	}
+	assertLifecycle(t, s, "stopping", 0)
 	go func() { second <- s.Stop() }()
 	select {
 	case <-second:
@@ -112,4 +116,79 @@ func TestConcurrentStopJoinsBackendAndListener(t *testing.T) {
 	default:
 		t.Fatal("stop returned before SOCKS worker exited")
 	}
+}
+
+func assertLifecycle(t *testing.T, s *Session, want string, port int) {
+	t.Helper()
+	var got struct {
+		State     string `json:"state"`
+		SOCKSPort int    `json:"socks_port"`
+	}
+	if err := json.Unmarshal([]byte(s.LifecycleJSON()), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.State != want || got.SOCKSPort != port {
+		t.Fatalf("lifecycle=%+v, want %s/%d", got, want, port)
+	}
+}
+
+func TestLifecycleJSONWithRealSession(t *testing.T) {
+	link, err := profile.Encode(profile.Config{
+		Version: 1, Servers: []string{"https://example.com"},
+		Username: "test", Password: "private-test-password",
+		Transport: "h2-connect", TLSBackend: "go",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewSession(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Stop() })
+	assertLifecycle(t, s, "idle", 0)
+	port, err := s.StartSOCKS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertLifecycle(t, s, "running", port)
+	if strings.Contains(s.LifecycleJSON(), "private-test-password") ||
+		strings.Contains(s.LifecycleJSON(), "example.com") {
+		t.Fatal("lifecycle leaked profile data")
+	}
+	if err := s.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	assertLifecycle(t, s, "stopped", 0)
+}
+
+type exitedBackend struct{ lifecycleBackend }
+
+func (*exitedBackend) ServeSOCKS(net.Listener) error { return nil }
+func (*exitedBackend) Close() error                  { return nil }
+
+func TestUnexpectedListenerExitClosesSocket(t *testing.T) {
+	s := &Session{client: &exitedBackend{}}
+	port, err := s.StartSOCKS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Stop() })
+	s.mu.Lock()
+	done := s.serveDone
+	s.mu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("listener did not exit")
+	}
+	assertLifecycle(t, s, "failed", 0)
+	if s.LastError() == "" {
+		t.Fatal("unexpected clean exit was not reported")
+	}
+	ln, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		t.Fatal("listener socket not released:", err)
+	}
+	_ = ln.Close()
 }
