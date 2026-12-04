@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - 'android/necko-host/**'
+      - 'experiments/firefox-necko/client.js'
+      - 'experiments/firefox-necko/client_test.cjs'
+      - 'scripts/export_necko_module.py'
       - '.github/workflows/necko-android-host.yml'
   workflow_dispatch:
 
@@ -44,6 +47,12 @@ jobs:
           javac -proc:none -cp "build/necko-host/classes.jar:$PLATFORM" \
             -d build/necko-host android/necko-host/src/main/java/com/vetroff/necko/*.java
           jar --create --file build/necko-host/necko-host.jar -C build/necko-host com
+      - name: Test and generate non-autostarting shared Gecko module
+        run: |
+          set -euo pipefail
+          node --test experiments/firefox-necko/client_test.cjs
+          python3 scripts/export_necko_module.py --out build/necko-host/VetroffRuntime.sys.mjs
+          node --check build/necko-host/VetroffRuntime.sys.mjs
       - name: Test bounded local fixture on JVM
         run: |
           set -euo pipefail
@@ -63,6 +72,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: necko-host-java-experimental
-          path: build/necko-host/necko-host.jar
+          path: |
+            build/necko-host/necko-host.jar
+            build/necko-host/VetroffRuntime.sys.mjs
           if-no-files-found: error
           retention-days: 7

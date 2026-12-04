@@ -165,3 +165,21 @@ JVM test; native memory bounds and sustained performance are not established
 by the application buffer size. The pinned GeckoInputStream scalar read
 implementation is unsuitable for a one-byte EOF check, so both diagnostics
 use bulk reads. The new APK also accounts for system bar insets.
+
+## Shared native runtime boundary
+
+The existing Linux Necko transport is now split into a process-scoped
+`startNativeRuntime(cfg, report, processTag)` function and its original
+xpcshell bootstrap. The standalone entry continues to load its private
+profile/configuration and owns the xpcshell event loop. The shared function
+returns explicit stop/isStopped operations and closes its listener, timers,
+sessions and proxy filter on shutdown. It remains a single-owner process
+runtime with global Gecko preferences; it must not be loaded into a browser
+process. The existing TCP/UDP implementation and wire format are retained.
+
+`scripts/export_necko_module.py` generates an ES module that does not
+execute the standalone entry on import. The Android host CI compiles and
+checks the module and exercises its non-autostart behavior. This is a
+portable build input, not an installed GeckoView module: the privileged
+Android dispatch/packaging, validated configuration transfer, socket
+ownership, and device transport tests are still required.

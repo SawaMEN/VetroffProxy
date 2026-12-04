@@ -157,3 +157,12 @@ runtime-ready and loopback-ok on a real Android device. Record the
 limited evidence and add the 16 MiB local streaming receive diagnostic,
 JVM fixture tests and system-bar inset handling. This is not a
 bidirectional tunnel or a mobile-network qualification.
+
+## Fifteenth increment: extract shared native runtime entry
+
+All four checks at b7e7db7 passed. Refactor the existing native Necko
+transport to expose a process-scoped start/stop boundary separately from
+the xpcshell profile/bootstrap/event loop. Generate a non-autostarting
+privileged ES module from the same implementation; test imports and
+retain existing wire code. Do not select the module as an Android
+transport until the Android privileged integration and device gates pass.

@@ -367,32 +367,27 @@ if (typeof module !== "undefined") module.exports = {
   validateHTTPMetadata, httpChunkHeader, pumpHTTPUpload, pumpHTTPDownload, collectHTTPUpload,
   writeAllWithBackpressure, sessionStatus, udpIPCReply,
   validateNativeUDPDatagram, encodeNativeUDPStreamFrame, NativeUDPFrameDecoder, pumpNativeUDPFrames,
+  startNativeRuntime,
 };
 
-if (typeof Components !== "undefined") {
+// The native runtime is deliberately process-scoped: its preferences and
+// proxy channel filter are global Gecko state. Never start it in a browsing
+// process or restart it after shutdown. The host must provide a private
+// profile, validated configuration, and a trusted lifecycle owner.
+let nativeRuntimeClaimed = false;
+function startNativeRuntime(cfg, report, processTag) {
+  if (!cfg || typeof cfg !== "object" || typeof report !== "function" ||
+      typeof processTag !== "string" || !processTag) {
+    throw new Error("invalid native runtime owner");
+  }
+  if (nativeRuntimeClaimed) throw new Error("native runtime already claimed");
+  if (typeof Components === "undefined") throw new Error("native Gecko runtime required");
+  nativeRuntimeClaimed = true;
   const { classes: Cc, interfaces: Ci, results: Cr } = Components;
   const { NetUtil } = ChromeUtils.importESModule("resource://gre/modules/NetUtil.sys.mjs");
   const { setTimeout, clearTimeout, setInterval, clearInterval } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
   Components.utils.importGlobalProperties(["TextEncoder", "TextDecoder"]);
   const thread = Services.tm.mainThread;
-  const localFile = path => {
-    const f = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
-    f.initWithPath(path); return f;
-  };
-  const root = Services.env.get("VETROFF_FIREVETROFF_ROOT");
-  if (!root) throw new Error("private Firefox runtime directory required");
-  const profile = localFile(root + "/profile");
-  Services.dirsvc.registerProvider({
-    getFile(key, persistent) {
-      if (["ProfD", "ProfLD", "ProfDS", "ProfLDS", "TmpD"].includes(key)) { persistent.value = true; return profile.clone(); }
-      return null;
-    }, QueryInterface: ChromeUtils.generateQI(["nsIDirectoryServiceProvider"]),
-  });
-  Services.obs.notifyObservers(null, "profile-do-change", "vetroff");
-  const input = Cc["@mozilla.org/network/file-input-stream;1"].createInstance(Ci.nsIFileInputStream);
-  input.init(localFile(root + "/config.json"), -1, 0, 0);
-  const cfg = JSON.parse(NetUtil.readInputStreamToString(input, input.available(), { charset: "UTF-8" }));
-  input.close();
 
   // Connect-only socket handoff is not implemented by Gecko's socket process.
   // Keep native HTTP/TLS in the dedicated helper, not in the main Go process.
@@ -584,8 +579,8 @@ if (typeof Components !== "undefined") {
     }
   }, Math.max(50, Math.min(1000, cfg.idle_timeout_ms / 2, cfg.drain_timeout_ms / 2)));
   const stats = cfg.stats_interval_ms ? setInterval(() => {
-    print(JSON.stringify({ type: "stats", ...sessionStatus(sessions, Math.floor(ChromeUtils.now())),
-      idle_limit: cfg.idle_timeout_ms, active: sessions.size, draining: draining.size, ...counters }));
+    report({ type: "stats", ...sessionStatus(sessions, Math.floor(ChromeUtils.now())),
+      idle_limit: cfg.idle_timeout_ms, active: sessions.size, draining: draining.size, ...counters });
   }, cfg.stats_interval_ms) : null;
   // Standalone proxy handoff cannot reliably initialize several cold CONNECT
   // channels at once (both H2 and H3). Queue setup only; established streams retain
@@ -1117,21 +1112,69 @@ if (typeof Components !== "undefined") {
     } finally { clearTimeout(timer); session.close(completed); sessions.delete(session); }
   }
 
-  const server = Cc["@mozilla.org/network/server-socket;1"].createInstance(Ci.nsIServerSocket);
-  server.init(cfg.listen_port === 0 ? -1 : cfg.listen_port, true, 128);
+  let server = null;
   let stopped = false;
-  server.asyncListen({
-    onSocketAccepted(socket, transport) { void serve(transport); },
-    onStopListening() { stopped = true; },
-    QueryInterface: ChromeUtils.generateQI(["nsIServerSocketListener"]),
+  function cleanup() {
+    if (stopped) return;
+    stopped = true;
+    clearInterval(sweep);
+    if (stats !== null) clearInterval(stats);
+    for (const session of sessions) session.close();
+    for (const session of draining) session.close();
+    pps.unregisterChannelFilter(filter);
+  }
+  function stop() {
+    if (stopped) return;
+    try {
+      if (server) server.close();
+    } finally { cleanup(); }
+  }
+  try {
+    server = Cc["@mozilla.org/network/server-socket;1"].createInstance(Ci.nsIServerSocket);
+    server.init(cfg.listen_port === 0 ? -1 : cfg.listen_port, true, 128);
+    server.asyncListen({
+      onSocketAccepted(socket, transport) {
+        if (stopped) transport.close(Cr.NS_BINDING_ABORTED);
+        else void serve(transport);
+      },
+      onStopListening() { cleanup(); },
+      QueryInterface: ChromeUtils.generateQI(["nsIServerSocketListener"]),
+    });
+    report({ type: "ready", engine: "firefox-necko", transport: cfg.transport,
+      listen: `127.0.0.1:${server.port}`, pid: Services.appinfo.processID, process_tag: processTag,
+      version: Services.appinfo.platformVersion });
+  } catch (error) {
+    stop();
+    throw error;
+  }
+  return Object.freeze({ stop, isStopped: () => stopped });
+}
+
+// VETROFF_STANDALONE_ENTRY
+if (typeof Components !== "undefined") {
+  const { classes: Cc, interfaces: Ci } = Components;
+  const { NetUtil } = ChromeUtils.importESModule("resource://gre/modules/NetUtil.sys.mjs");
+  const localFile = path => {
+    const f = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
+    f.initWithPath(path); return f;
+  };
+  const root = Services.env.get("VETROFF_FIREVETROFF_ROOT");
+  if (!root) throw new Error("private Firefox runtime directory required");
+  const profile = localFile(root + "/profile");
+  Services.dirsvc.registerProvider({
+    getFile(key, persistent) {
+      if (["ProfD", "ProfLD", "ProfDS", "ProfLDS", "TmpD"].includes(key)) { persistent.value = true; return profile.clone(); }
+      return null;
+    }, QueryInterface: ChromeUtils.generateQI(["nsIDirectoryServiceProvider"]),
   });
-  print(JSON.stringify({ type: "ready", engine: "firefox-necko", transport: cfg.transport,
-    listen: `127.0.0.1:${server.port}`, pid: Services.appinfo.processID, process_tag: root.split("/").pop(), version: Services.appinfo.platformVersion }));
-  // Standalone xpcshell has no browser event loop. All callbacks above run on
-  // this thread; native socket work remains on Gecko's networking threads.
-  Services.tm.spinEventLoopUntil("Vetroff Firefox networking", () => stopped);
-  for (const session of sessions) session.close();
-  for (const session of draining) session.close();
-  clearInterval(sweep); if (stats !== null) clearInterval(stats);
-  pps.unregisterChannelFilter(filter);
+  Services.obs.notifyObservers(null, "profile-do-change", "vetroff");
+  const input = Cc["@mozilla.org/network/file-input-stream;1"].createInstance(Ci.nsIFileInputStream);
+  input.init(localFile(root + "/config.json"), -1, 0, 0);
+  const cfg = JSON.parse(NetUtil.readInputStreamToString(input, input.available(), { charset: "UTF-8" }));
+  input.close();
+  const runtime = startNativeRuntime(cfg, event => print(JSON.stringify(event)), root.split("/").pop());
+  // Only the standalone shell needs to own an event loop. An embedding
+  // runtime must call stop explicitly instead of spinning its main thread.
+  Services.tm.spinEventLoopUntil("Vetroff Firefox networking", runtime.isStopped);
+  runtime.stop();
 }
