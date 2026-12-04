@@ -12,6 +12,8 @@ import android.widget.TextView;
 import com.vetroff.necko.NeckoRuntimeHost;
 import com.vetroff.necko.NeckoLoopbackSmoke;
 import com.vetroff.necko.NeckoStreamSmoke;
+import org.mozilla.gecko.util.GeckoBundle;
+import org.mozilla.geckoview.GeckoResult;
 
 /** Experimental local diagnostic, not a VPN client. */
 public final class SmokeActivity extends Activity {
@@ -20,11 +22,13 @@ public final class SmokeActivity extends Activity {
     private static boolean busy;
     private static String result = "Not tested";
     private static String streamResult = "Not tested";
+    private static String moduleResult = BuildConfig.MODULE_EXPECTED ? "Not tested" : "Legacy AAR";
     private TextView status;
     private Button start;
     private Button test;
     private Button stop;
     private Button stream;
+    private Button module;
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
             render();
@@ -57,7 +61,7 @@ public final class SmokeActivity extends Activity {
         heading.setTextSize(21);
         layout.addView(heading);
         TextView note = new TextView(this);
-        note.setText("Disable active VPNs before testing. Local binary echo only. "
+        note.setText("Disable active VPNs before testing. Local diagnostic tests only. "
                 + "No VPN transport is available.");
         layout.addView(note);
         status = new TextView(this);
@@ -81,6 +85,10 @@ public final class SmokeActivity extends Activity {
         stream.setText("Run local 16 MiB stream");
         stream.setOnClickListener(v -> runStream());
         layout.addView(stream);
+        module = new Button(this);
+        module.setText("Check embedded module");
+        module.setOnClickListener(v -> runModuleCheck());
+        layout.addView(module);
         stop = new Button(this);
         stop.setText("Stop Gecko");
         stop.setOnClickListener(v -> {
@@ -163,6 +171,44 @@ public final class SmokeActivity extends Activity {
         render();
     }
 
+    private void runModuleCheck() {
+        if (busy || !BuildConfig.MODULE_EXPECTED) {
+            return;
+        }
+        try {
+            GeckoResult<GeckoBundle> pending = HOST.queryModuleInfo();
+            busy = true;
+            moduleResult = "Checking";
+            new Thread(() -> {
+                String outcome;
+                try {
+                    GeckoBundle response = pending.poll(5000);
+                    outcome = response != null
+                            && response.getInt("schema", -1) == 1
+                            && "VetroffRuntime".equals(response.getString("module"))
+                            && !response.getBoolean("vpnTransportAvailable", true)
+                            ? "module-ok / schema 1" : "module-incompatible";
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    outcome = "module-interrupted";
+                } catch (VirtualMachineError | ThreadDeath fatal) {
+                    throw fatal;
+                } catch (Throwable failure) {
+                    outcome = "module-query-failed";
+                }
+                final String completed = outcome;
+                MAIN.post(() -> {
+                    busy = false;
+                    moduleResult = completed;
+                });
+            }, "necko-module-check").start();
+        } catch (RuntimeException | LinkageError failure) {
+            busy = false;
+            moduleResult = "module-query-unavailable";
+        }
+        render();
+    }
+
     private void render() {
         String state;
         try {
@@ -171,10 +217,12 @@ public final class SmokeActivity extends Activity {
             state = "failed";
         }
         status.setText("Runtime: " + state + "\nBinary echo: " + result
-                + "\nStream: " + streamResult + "\nVPN transport: unavailable");
+                + "\nStream: " + streamResult + "\nModule: " + moduleResult
+                + "\nVPN transport: unavailable");
         start.setEnabled(state.equals("idle") && !busy);
         test.setEnabled(state.equals("runtime-ready") && !busy);
         stream.setEnabled(state.equals("runtime-ready") && !busy);
+        module.setEnabled(BuildConfig.MODULE_EXPECTED && state.equals("runtime-ready") && !busy);
         stop.setEnabled(!busy && (state.equals("starting")
                 || state.equals("runtime-ready") || state.equals("failed")));
     }

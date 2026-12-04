@@ -184,3 +184,10 @@ module and expose a Java query API. Test response schema and reject
 unknown commands. Verify the module inside the packaged omni.ja,
 and retain native build failure diagnostics. No transport start or
 production VPN capability is enabled.
+
+## Eighteenth increment: device module handshake test
+
+Add the diagnostic APK action and explicit legacy/module build selection.
+Validate native build provenance and exact artifact digests before
+assembling the module APK. Keep the read-only result separate from
+transport availability and retain the existing echo and stream tests.
