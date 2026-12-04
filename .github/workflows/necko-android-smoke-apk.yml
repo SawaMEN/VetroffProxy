@@ -15,6 +15,10 @@ on:
         type: string
         required: false
         default: '47344971361'
+      transport_probe:
+        description: 'Enable one-shot TCP probe with a transport-control native build'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,6 +30,7 @@ jobs:
     timeout-minutes: 30
     env:
       MODULE_RUN_ID: ${{ inputs.module_run_id || '47344971361' }}
+      TRANSPORT_EXPECTED: ${{ inputs.transport_probe || false }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -75,6 +80,11 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/check_necko_smoke_module.py android/necko-smoke-app/libs/geckoview-android-arm64.aar native-provenance/provenance.json
+          if [[ "$TRANSPORT_EXPECTED" == true ]]; then
+            python3 scripts/export_necko_module.py --out "$RUNNER_TEMP/expected-module.mjs"
+            expected=$(sha256sum "$RUNNER_TEMP/expected-module.mjs" | cut -d' ' -f1)
+            jq -e --arg digest "$expected" '.embedded_module.sha256 == $digest' native-provenance/provenance.json
+          fi
       - uses: actions/cache@v4
         with:
           path: |
@@ -109,7 +119,7 @@ jobs:
           test -f libs/geckoview-android-arm64.aar
           # Retry only temporary Maven HTTP failures, not compiler errors.
           for attempt in 1 2 3; do
-            if gradle --no-daemon "-PmoduleExpected=$MODULE_EXPECTED" assembleDebug > "$RUNNER_TEMP/necko-gradle.log" 2>&1; then
+            if gradle --no-daemon "-PmoduleExpected=$MODULE_EXPECTED" "-PtransportExpected=$TRANSPORT_EXPECTED" assembleDebug > "$RUNNER_TEMP/necko-gradle.log" 2>&1; then
               cat "$RUNNER_TEMP/necko-gradle.log"
               break
             fi

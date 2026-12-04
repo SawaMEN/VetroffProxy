@@ -265,3 +265,21 @@ The control requires a fresh native module build and remains disabled
 in the VPN capability flag. The existing diagnostic app does not yet
 call the transport start API. Node tests use a fake native owner; actual
 TCP/UDP and Android VPN routing still need device tests.
+
+## Diagnostic TCP probe (0.4)
+
+The diagnostic activity is hosted in the private :vetroff_necko process
+and declares ACCESS_NETWORK_STATE. A manually enabled transport build
+accepts one server configuration and HTTPS test DNS name, starts the
+authenticated loopback listener, then performs one SOCKS CONNECT and a
+hostname-verified TLS handshake with the target through that socket.
+The Java TLS handshake validates the inner destination, not the outer
+Necko connection's fingerprint. The socket has bounded read and overall
+timeouts, fixed error categories, and no direct fallback. The app
+does not store the configuration, blocks screenshots of credential
+entry and shuts down the dedicated runtime after the one-shot test.
+The build option checks the exact generated module digest before
+enabling the action. Older diagnostic artifacts leave it disabled.
+
+No remote test has been performed yet; UDP and VPN routing remain
+unqualified. The earlier module-enabled 0.3 device result is unchanged.

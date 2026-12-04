@@ -1,6 +1,15 @@
 package com.vetroff.neckosmoke;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.widget.EditText;
+import android.widget.Spinner;
+import android.widget.ArrayAdapter;
+import android.widget.ScrollView;
+import android.text.InputType;
+import android.view.WindowManager;
+import com.vetroff.necko.NeckoTransportConfig;
+import com.vetroff.necko.NeckoTcpProbe;
 import android.os.Bundle;
 import android.os.Build;
 import android.view.WindowInsets;
@@ -23,12 +32,15 @@ public final class SmokeActivity extends Activity {
     private static String result = "Not tested";
     private static String streamResult = "Not tested";
     private static String moduleResult = BuildConfig.MODULE_EXPECTED ? "Not tested" : "Legacy AAR";
+    private static String tcpResult = "Not tested";
+    private static boolean transportUsed;
     private TextView status;
     private Button start;
     private Button test;
     private Button stop;
     private Button stream;
     private Button module;
+    private Button tcp;
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
             render();
@@ -38,6 +50,7 @@ public final class SmokeActivity extends Activity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         int inset = (int) (20 * getResources().getDisplayMetrics().density);
@@ -61,7 +74,7 @@ public final class SmokeActivity extends Activity {
         heading.setTextSize(21);
         layout.addView(heading);
         TextView note = new TextView(this);
-        note.setText("Disable active VPNs before testing. Local diagnostic tests only. "
+        note.setText("Disable active VPNs before testing. Local tests and an optional server TCP diagnostic. "
                 + "No VPN transport is available.");
         layout.addView(note);
         status = new TextView(this);
@@ -89,6 +102,10 @@ public final class SmokeActivity extends Activity {
         module.setText("Check embedded module");
         module.setOnClickListener(v -> runModuleCheck());
         layout.addView(module);
+        tcp = new Button(this);
+        tcp.setText("Test server TCP / TLS");
+        tcp.setOnClickListener(v -> showServerDialog());
+        layout.addView(tcp);
         stop = new Button(this);
         stop.setText("Stop Gecko");
         stop.setOnClickListener(v -> {
@@ -100,7 +117,9 @@ public final class SmokeActivity extends Activity {
             render();
         });
         layout.addView(stop);
-        setContentView(layout);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(layout);
+        setContentView(scroll);
         layout.requestApplyInsets();
         render();
     }
@@ -209,6 +228,99 @@ public final class SmokeActivity extends Activity {
         render();
     }
 
+    private EditText field(LinearLayout form, String hint, int inputType) {
+        EditText edit = new EditText(this);
+        edit.setHint(hint);
+        edit.setInputType(inputType);
+        edit.setSingleLine(true);
+        edit.setSaveEnabled(false);
+        form.addView(edit);
+        return edit;
+    }
+
+    private void showServerDialog() {
+        if (busy || transportUsed || !BuildConfig.TRANSPORT_EXPECTED) return;
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        EditText host = field(form, "Vetroff server hostname", InputType.TYPE_CLASS_TEXT);
+        EditText port = field(form, "Server port", InputType.TYPE_CLASS_NUMBER);
+        port.setText("443");
+        EditText user = field(form, "Proxy username", InputType.TYPE_CLASS_TEXT);
+        EditText pass = field(form, "Proxy password",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        EditText target = field(form, "HTTPS test hostname", InputType.TYPE_CLASS_TEXT);
+        Spinner mode = new Spinner(this);
+        mode.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
+                new String[]{"h2-connect", "h3-connect"}));
+        form.addView(mode);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Server diagnostic")
+                .setMessage("Use your own server. Disable VPN. No settings are saved.")
+                .setView(form).setNegativeButton("Cancel", null)
+                .setPositiveButton("Test", (d, which) -> {
+                    try {
+                        String destination = target.getText().toString().trim();
+                        if (!NeckoTcpProbe.validTarget(destination)) {
+                            throw new IllegalArgumentException("Invalid target");
+                        }
+                        NeckoTransportConfig config = new NeckoTransportConfig(
+                                host.getText().toString().trim(), Integer.parseInt(port.getText().toString()),
+                                user.getText().toString(), pass.getText().toString(),
+                                mode.getSelectedItem().toString(), 16);
+                        pass.getText().clear();
+                        runTcp(config, destination);
+                    } catch (RuntimeException | LinkageError failure) {
+                        tcpResult = "Invalid configuration or active VPN";
+                        render();
+                    }
+                }).create();
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        }
+    }
+
+    private void runTcp(NeckoTransportConfig config, String destination) {
+        GeckoResult<GeckoBundle> pending = HOST.startTransport(config);
+        transportUsed = true;
+        busy = true;
+        tcpResult = "Checking listener";
+        render();
+        new Thread(() -> {
+            String outcome;
+            try {
+                GeckoBundle reply = pending.poll(15000);
+                int port = reply == null ? 0 : reply.getInt("port", 0);
+                if (reply == null || reply.getInt("schema", -1) != 1
+                        || !"listener-ready".equals(reply.getString("state"))
+                        || reply.getBoolean("vpnTransportAvailable", true)
+                        || port < 1 || port > 65535) {
+                    outcome = "listener-unavailable";
+                } else {
+                    outcome = NeckoTcpProbe.run(port, config.ipcToken(), destination);
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                outcome = "transport-interrupted";
+            } catch (VirtualMachineError | ThreadDeath fatal) {
+                throw fatal;
+            } catch (Throwable failure) {
+                outcome = "transport-start-failed";
+            }
+            String completed = outcome;
+            MAIN.post(() -> {
+                tcpResult = completed;
+                try {
+                    // Stop the whole dedicated runtime after the one-shot test.
+                    // Ambiguous listener startup must not permit another attempt.
+                    HOST.stop();
+                } catch (RuntimeException | LinkageError failure) {
+                    tcpResult += " / shutdown-failed";
+                }
+                busy = false;
+            });
+        }, "necko-tcp-probe").start();
+    }
+
     private void render() {
         String state;
         try {
@@ -218,11 +330,12 @@ public final class SmokeActivity extends Activity {
         }
         status.setText("Runtime: " + state + "\nBinary echo: " + result
                 + "\nStream: " + streamResult + "\nModule: " + moduleResult
-                + "\nVPN transport: unavailable");
+                + "\nTCP / TLS: " + tcpResult + "\nVPN transport: unavailable");
         start.setEnabled(state.equals("idle") && !busy);
         test.setEnabled(state.equals("runtime-ready") && !busy);
         stream.setEnabled(state.equals("runtime-ready") && !busy);
         module.setEnabled(BuildConfig.MODULE_EXPECTED && state.equals("runtime-ready") && !busy);
+        tcp.setEnabled(BuildConfig.TRANSPORT_EXPECTED && state.equals("runtime-ready") && !busy && !transportUsed);
         stop.setEnabled(!busy && (state.equals("starting")
                 || state.equals("runtime-ready") || state.equals("failed")));
     }

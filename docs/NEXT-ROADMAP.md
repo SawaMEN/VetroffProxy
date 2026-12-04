@@ -200,3 +200,10 @@ control with bounded configuration, authenticated local listener,
 dedicated-process and non-VPN-network guards, and Node policy tests.
 Require a new native module build and actual remote TCP/UDP device
 validation. VPN capability remains false.
+
+## Twentieth increment: one-shot remote TCP validation
+
+Add a diagnostic UI and authenticated SOCKS CONNECT / target TLS
+handshake with a total timeout and no direct fallback. Require a
+matching transport-control native module when enabling the probe.
+No production VPN integration or UDP device success is claimed.

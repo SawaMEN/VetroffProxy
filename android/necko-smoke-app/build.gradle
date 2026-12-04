@@ -7,6 +7,11 @@ if (!(moduleExpected in ['true', 'false'])) {
     throw new GradleException('moduleExpected must be true or false')
 }
 
+def transportExpected = providers.gradleProperty('transportExpected').orElse('false').get()
+if (!(transportExpected in ['true', 'false']) || (transportExpected == 'true' && moduleExpected != 'true')) {
+    throw new GradleException('Invalid transport diagnostic build configuration')
+}
+
 android {
     namespace 'com.vetroff.neckosmoke'
     compileSdk {
@@ -16,9 +21,10 @@ android {
         applicationId 'com.vetroff.neckosmoke'
         minSdk 26
         targetSdk 37
-        versionCode 3
-        versionName moduleExpected == 'true' ? '0.3-module-experimental' : '0.3-legacy-experimental'
+        versionCode 4
+        versionName transportExpected == 'true' ? '0.4-transport-experimental' : '0.4-local-experimental'
         buildConfigField 'boolean', 'MODULE_EXPECTED', moduleExpected
+        buildConfigField 'boolean', 'TRANSPORT_EXPECTED', transportExpected
         ndk { abiFilters 'arm64-v8a' }
     }
     buildFeatures { buildConfig true }
