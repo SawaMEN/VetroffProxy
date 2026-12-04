@@ -191,3 +191,13 @@ Add the diagnostic APK action and explicit legacy/module build selection.
 Validate native build provenance and exact artifact digests before
 assembling the module APK. Keep the read-only result separate from
 transport availability and retain the existing echo and stream tests.
+
+## Nineteenth increment: reduce adaptive node scheduler allocations
+
+Replace per-selection temporary candidate slices and measurement map with
+one traversal, bounded stack scratch space for the typical eight-node pool,
+and a scan of the existing bounded monitor snapshot. Preserve cooldown,
+tie ordering, sampling, hysteresis and authorization policy. Test zero
+selector allocations for eight nodes, duplicate measurements and larger
+candidate pools; add a benchmark. End-to-end CPU/RSS gains require paired
+measurement, including the caller's snapshot allocation.

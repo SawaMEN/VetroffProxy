@@ -132,3 +132,57 @@ func TestAdaptiveResetQualityPreservesActiveAndBytes(t *testing.T) {
 	}
 	m.End("https://a")
 }
+
+func TestAdaptiveSelectAllocations(t *testing.T) {
+	now := time.Now()
+	candidates := []Candidate{
+		{Origin: "https://a"}, {Origin: "https://b"}, {Origin: "https://c"},
+		{Origin: "https://d"}, {Origin: "https://e"}, {Origin: "https://f"},
+		{Origin: "https://g"}, {Origin: "https://h"},
+	}
+	measurements := []Snapshot{quality("https://a", 30, 8, now), quality("https://b", 50, 8, now)}
+	state := SelectionState{Preferred: "https://a", Since: now.Add(-time.Minute)}
+	for _, samples := range [][]Snapshot{nil, measurements} {
+		if got := testing.AllocsPerRun(100, func() {
+			_, state = Select(candidates, samples, state, now)
+		}); got != 0 {
+			t.Fatalf("selector allocated %.1f objects for eight candidates", got)
+		}
+	}
+}
+
+func TestAdaptiveDuplicateMeasurementsAndLargePool(t *testing.T) {
+	now := time.Now()
+	candidates := []Candidate{{Origin: "https://a"}, {Origin: "https://b"}}
+	measurements := []Snapshot{
+		quality("https://a", 1, 5, now),
+		quality("https://b", 40, 5, now),
+		quality("https://a", 100, 5, now),
+	}
+	if got, _ := Select(candidates, measurements, SelectionState{}, now); got != 1 {
+		t.Fatalf("last measurement did not win: %d", got)
+	}
+	pool := make([]Candidate, 40)
+	for i := range pool {
+		pool[i].Origin = "https://unknown"
+	}
+	if got, _ := Select(pool, nil, SelectionState{Decisions: 39}, now); got != 39 {
+		t.Fatalf("large pool rotation: %d", got)
+	}
+}
+
+func BenchmarkAdaptiveSelectEight(b *testing.B) {
+	now := time.Now()
+	candidates := []Candidate{
+		{Origin: "https://a"}, {Origin: "https://b"}, {Origin: "https://c"},
+		{Origin: "https://d"}, {Origin: "https://e"}, {Origin: "https://f"},
+		{Origin: "https://g"}, {Origin: "https://h"},
+	}
+	measurements := []Snapshot{quality("https://a", 30, 8, now), quality("https://b", 50, 8, now)}
+	state := SelectionState{Preferred: "https://a", Since: now.Add(-time.Minute)}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_, state = Select(candidates, measurements, state, now)
+	}
+}
