@@ -18,6 +18,10 @@ STARTUP_ADDITION = """          GeckoViewUtils.addLazyGetter(this, "VetroffModul
             module: "resource://gre/modules/VetroffRuntime.sys.mjs",
             ged: ["Vetroff:ModuleInfo"],
           });
+          GeckoViewUtils.addLazyGetter(this, "VetroffTransportControl", {
+            module: "resource://gre/modules/VetroffRuntime.sys.mjs",
+            ged: ["Vetroff:TransportStart", "Vetroff:TransportStop"],
+          });
 
 """
 

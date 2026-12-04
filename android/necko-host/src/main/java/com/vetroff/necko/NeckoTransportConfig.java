@@ -1,0 +1,68 @@
+package com.vetroff.necko;
+
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.util.Base64;
+import org.mozilla.gecko.util.GeckoBundle;
+
+/** Initial experimental transport configuration. Never log or persist it. */
+public final class NeckoTransportConfig {
+    private final String host;
+    private final int port;
+    private final String authorization;
+    private final String transport;
+    private final int maxConnections;
+    private final String token;
+
+    public NeckoTransportConfig(String host, int port, String username, String password,
+            String transport, int maxConnections) {
+        if (host == null || host.length() > 253 || host.isEmpty()
+                || port < 1 || port > 65535 || !validCredential(username)
+                || username.contains(":") || !validCredential(password)
+                || (!"h2-connect".equals(transport) && !"h3-connect".equals(transport))
+                || maxConnections < 1 || maxConnections > 128) {
+            throw new IllegalArgumentException("Invalid transport configuration");
+        }
+        for (String label : host.split("\\.", -1)) {
+            if (!label.matches("[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")) {
+                throw new IllegalArgumentException("Invalid proxy hostname");
+            }
+        }
+        this.host = host;
+        this.port = port;
+        this.authorization = "Basic " + Base64.getEncoder().encodeToString(
+                (username + ":" + password).getBytes(StandardCharsets.US_ASCII));
+        this.transport = transport;
+        this.maxConnections = maxConnections;
+        byte[] random = new byte[16];
+        new SecureRandom().nextBytes(random);
+        StringBuilder encoded = new StringBuilder(32);
+        for (byte value : random) {
+            encoded.append(Character.forDigit((value >>> 4) & 15, 16));
+            encoded.append(Character.forDigit(value & 15, 16));
+        }
+        token = encoded.toString();
+    }
+
+    private static boolean validCredential(String value) {
+        return value != null && !value.isEmpty() && value.length() <= 255
+                && value.chars().allMatch(c -> c >= 33 && c <= 126);
+    }
+
+    /** Local SOCKS5 username is vetroff. Token is secret; never log it. */
+    public String ipcToken() {
+        return token;
+    }
+
+    GeckoBundle toBundle() {
+        GeckoBundle data = new GeckoBundle(7);
+        data.putInt("schema", 1);
+        data.putString("proxyHost", host);
+        data.putInt("proxyPort", port);
+        data.putString("authorization", authorization);
+        data.putString("transport", transport);
+        data.putInt("maxConnections", maxConnections);
+        data.putString("ipcToken", token);
+        return data;
+    }
+}

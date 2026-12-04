@@ -366,6 +366,46 @@ test('exported shared module imports without launching the standalone helper', a
     try {
       const loaded = await import(pathToFileURL(out).href);
       assert.equal(typeof loaded.startNativeRuntime, 'function');
+      const replies = [];
+      const callback = {
+        onSuccess(value) { replies.push(value); },
+        onError(value) { replies.push(value); },
+      };
+      const config = {schema: 1, proxyHost: 'proxy.example', proxyPort: 443,
+        authorization: 'Basic dTpw', ipcToken: 'ab'.repeat(16),
+        transport: 'h2-connect', maxConnections: 16};
+      let starts = 0, stops = 0;
+      const control = loaded.makeAndroidTransportControl((cfg, report) => {
+        starts++;
+        assert.equal(cfg.listen_port, 0);
+        assert.equal(cfg.socks_token, config.ipcToken);
+        assert.equal(cfg.ca_pem, '');
+        report({type: 'ready', listen: '127.0.0.1:12345'});
+        return {isStopped: () => false, stop: () => stops++};
+      });
+      for (const bad of [{...config, proxyHost: 'evil/path'},
+        {...config, ipcToken: ''}, {...config, insecure: true},
+        {...config, transport: 'h2-post'}, {...config, maxConnections: 129}]) {
+        control.onEvent('Vetroff:TransportStart', bad, callback);
+        assert.equal(replies.at(-1), 'invalid-transport-configuration');
+      }
+      assert.equal(starts, 0);
+      control.onEvent('Vetroff:TransportStart', config, callback);
+      assert.deepEqual(replies.at(-1), {schema: 1, state: 'listener-ready',
+        port: 12345, vpnTransportAvailable: false});
+      assert.ok(!JSON.stringify(replies).includes(config.ipcToken));
+      control.onEvent('Vetroff:TransportStart', config, callback);
+      assert.equal(replies.at(-1), 'transport-already-claimed');
+      control.onEvent('Vetroff:TransportStop', null, callback);
+      control.onEvent('Vetroff:TransportStop', null, callback);
+      assert.equal(starts, 1);
+      assert.equal(stops, 1);
+      assert.deepEqual(replies.at(-1), {schema: 1, state: 'stopped'});
+      const failed = loaded.makeAndroidTransportControl(() => { throw Error('private data'); });
+      failed.onEvent('Vetroff:TransportStart', config, callback);
+      assert.equal(replies.at(-1), 'transport-start-failed');
+      failed.onEvent('Vetroff:TransportStart', config, callback);
+      assert.equal(replies.at(-1), 'transport-already-claimed');
       let answer;
       loaded.VetroffModuleInfo.onEvent('Vetroff:ModuleInfo', null, {
         onSuccess(value) { answer = value; },
