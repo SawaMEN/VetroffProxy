@@ -86,7 +86,12 @@ func pumpPackets(parent context.Context, ep *channel.Endpoint, device PacketDevi
 // ServePackets is the portable alternative to the Linux fd-based endpoint.
 // A bounded channel keeps queued outbound packets from growing unboundedly.
 func ServePackets(ctx context.Context, device PacketDevice, mtu uint32, client *vetroff.Client, enableUDP bool, dns DNSPolicy, activate func(context.Context) (func() error, error)) error {
-	if device == nil || mtu < 1280 || mtu > 9000 {
+	return ServePacketsBackend(ctx, device, mtu, clientBackend{client}, enableUDP, dns, activate)
+}
+
+// ServePacketsBackend is the portable entry for a separately owned transport.
+func ServePacketsBackend(ctx context.Context, device PacketDevice, mtu uint32, client Backend, enableUDP bool, dns DNSPolicy, activate func(context.Context) (func() error, error)) error {
+	if device == nil || client == nil || mtu < 1280 || mtu > 9000 {
 		return errors.New("invalid packet device or MTU")
 	}
 	ep := channel.New(256, mtu, "")

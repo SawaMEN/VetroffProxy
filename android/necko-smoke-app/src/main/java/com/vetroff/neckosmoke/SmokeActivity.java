@@ -10,6 +10,7 @@ import android.text.InputType;
 import android.view.WindowManager;
 import com.vetroff.necko.NeckoTransportConfig;
 import com.vetroff.necko.NeckoTcpProbe;
+import com.vetroff.necko.NeckoUdpProbe;
 import android.os.Bundle;
 import android.os.Build;
 import android.view.WindowInsets;
@@ -73,7 +74,7 @@ public final class SmokeActivity extends Activity {
         heading.setTextSize(21);
         layout.addView(heading);
         TextView note = new TextView(this);
-        note.setText("Disable active VPNs before testing. Local tests and an optional server TCP diagnostic. "
+        note.setText("Disable active VPNs before testing. Local tests and optional server TCP/UDP diagnostics. "
                 + "No VPN transport is available.");
         layout.addView(note);
         status = new TextView(this);
@@ -102,7 +103,7 @@ public final class SmokeActivity extends Activity {
         module.setOnClickListener(v -> runModuleCheck());
         layout.addView(module);
         tcp = new Button(this);
-        tcp.setText("Test server TCP / TLS");
+        tcp.setText("Test server TCP / UDP");
         tcp.setOnClickListener(v -> showServerDialog());
         layout.addView(tcp);
         stop = new Button(this);
@@ -249,6 +250,8 @@ public final class SmokeActivity extends Activity {
         EditText pass = field(form, "Proxy password",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         EditText target = field(form, "HTTPS test hostname", InputType.TYPE_CLASS_TEXT);
+        EditText udpHost = field(form, "UDP echo IPv4 (optional)", InputType.TYPE_CLASS_TEXT);
+        EditText udpPort = field(form, "UDP echo port (optional)", InputType.TYPE_CLASS_NUMBER);
         Spinner mode = new Spinner(this);
         mode.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
                 new String[]{"h2-connect", "h3-connect"}));
@@ -266,8 +269,15 @@ public final class SmokeActivity extends Activity {
                                 host.getText().toString().trim(), Integer.parseInt(port.getText().toString()),
                                 user.getText().toString(), pass.getText().toString(),
                                 mode.getSelectedItem().toString(), 16);
+                        String echoAddress = udpHost.getText().toString().trim();
+                        String echoPort = udpPort.getText().toString().trim();
+                        int echo = echoPort.isEmpty() ? 0 : Integer.parseInt(echoPort);
+                        if ((!echoAddress.isEmpty() || !echoPort.isEmpty())
+                                && !NeckoUdpProbe.validTarget(echoAddress, echo)) {
+                            throw new IllegalArgumentException("Invalid UDP echo endpoint");
+                        }
                         pass.getText().clear();
-                        runTcp(config, destination);
+                        runTcp(config, destination, echoAddress, echo);
                     } catch (RuntimeException | LinkageError failure) {
                         tcpResult = "Invalid configuration or active VPN";
                         render();
@@ -283,7 +293,7 @@ public final class SmokeActivity extends Activity {
         dialog.show();
     }
 
-    private void runTcp(NeckoTransportConfig config, String destination) {
+    private void runTcp(NeckoTransportConfig config, String destination, String echoAddress, int echoPort) {
         GeckoResult<GeckoBundle> pending = HOST.startTransport(config);
         transportUsed = true;
         busy = true;
@@ -301,6 +311,9 @@ public final class SmokeActivity extends Activity {
                     outcome = "listener-unavailable";
                 } else {
                     outcome = NeckoTcpProbe.run(port, config.ipcToken(), destination);
+                    if (echoPort != 0) {
+                        outcome += " / " + NeckoUdpProbe.run(port, config.ipcToken(), echoAddress, echoPort);
+                    }
                 }
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();

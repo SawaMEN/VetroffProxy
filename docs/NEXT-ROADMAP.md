@@ -215,3 +215,10 @@ listener stop acknowledgement in the device UI. Preserve diagnostic
 results without exposing credentials. Native source build 47375394628
 was still running when this increment was prepared; the previous
 diagnostic compiled, but the new transport has not been tested remotely.
+
+## Twenty-second increment: UDP probe and transport-neutral TUN engine
+
+Add optional UDP v1 echo testing and local failure fixtures. Separate
+the TUN engine from its concrete Go client without changing existing
+entry points. Remote device qualification, an actual Necko TUN adapter,
+VPN socket ownership and Android routing remain outstanding.

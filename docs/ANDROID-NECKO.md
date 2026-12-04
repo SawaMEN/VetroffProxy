@@ -296,3 +296,19 @@ the runtime instead. Other network diagnostics remain disabled after
 a transport claim because Gecko preferences were changed for the helper.
 Only the credential dialog is screenshot-protected; credential fields
 are cleared on dismiss and excluded from autofill.
+
+## UDP diagnostic and TUN backend boundary
+
+The server diagnostic optionally exchanges one 32-byte random payload
+with an operator-owned UDP echo fixture (IPv4 address and port). It uses
+the existing authenticated UDP v1 IPC, validates the response packet and
+payload exactly, and never opens a direct UDP socket. No default external
+destination is supplied. Local JVM tests cover success, no response,
+remote rejection, altered payload and oversized response. These are
+fixture tests, not Android Necko remote UDP results.
+
+The TUN packet engine now accepts an explicit transport backend and
+datagram stream interface. Existing Go client entry points keep their
+signatures and behavior through an adapter. This is only the integration
+boundary; an Android Necko backend, socket ownership, VpnService lifecycle
+and real routing tests remain required.
