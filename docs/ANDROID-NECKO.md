@@ -129,3 +129,20 @@ is allowed. Shutdown is requested at most once by the host. Five JVM
 cases cover normal startup/shutdown, timeouts, unexpected shutdown and
 terminal startup. The earlier binary fixture and host compilation passed
 in [run 47302910569](https://github.com/SawaMEN/VetroffProxy/actions/runs/47302910569).
+
+## Standalone ARM64 device smoke application
+
+`android/necko-smoke-app` is an isolated debug-only Android application
+using the pinned GeckoView AAR and the Java host sources. The build uses
+the locked Mozilla source catalog versions, Gradle 9.8.1 with the source
+lock's distribution hash, Android 37.2 compile SDK and minimum API 26.
+A CI job assembles the APK and checks native library architecture.
+The package is separate from the VPN application; no VpnService is declared.
+
+Install the resulting debug APK on an ARM64 Android device. Disable any
+active VPN. Tap Start Gecko, wait for runtime-ready, tap Run local binary
+echo, and record the displayed result. Stop Gecko afterwards. To test
+again after shutdown, force-stop and reopen the application. No connection
+link or account is required. The cleartext exception is restricted to
+127.0.0.1 in this test application. No device execution is implied by
+APK assembly; the exact temporary AAR must still be available.

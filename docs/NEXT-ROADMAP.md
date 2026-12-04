@@ -141,3 +141,11 @@ All three checks at 23c84e8 passed. Extract the Android runtime lifecycle
 policy for independent JVM tests and report startup/shutdown timeout
 failures. The timeouts are observed on polling and do not imply native
 termination. No transport availability is declared.
+
+## Thirteenth increment: device smoke APK
+
+The three checks at b98c0d6 passed. Add a standalone Android ARM64 diagnostic
+app and APK assembly workflow against the pinned native GeckoView output.
+The UI exposes runtime startup, local binary echo and shutdown, with VPN
+transport explicitly unavailable. Device execution and raw stream integration
+remain outstanding.
