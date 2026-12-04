@@ -368,3 +368,11 @@ cleanup before returning; a stuck cleanup reports a process-disposal
 requirement. Tests cover normal and stuck startup cleanup, unsolicited
 termination and shutdown visibility. The API remains experimental and
 does not establish Android routing correctness or device VPN readiness.
+
+## TUN connection error contract
+
+Linux and Windows CI exposed a typed-nil net.Conn returned by the
+experimental IPC backend on canceled setup. Normalize every failed
+connection to a genuinely nil interface. Regression tests cover capacity,
+closed backend and peer CONNECT rejection; the existing cancellation tests
+continue to exercise actual socket cleanup. No test is skipped.

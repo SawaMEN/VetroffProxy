@@ -275,7 +275,12 @@ func (b *NeckoBackend) DialContext(ctx context.Context, network, address string)
 		return nil, err
 	}
 	request[0], request[1] = 5, 1
-	return b.connect(ctx, request, readConnectReply)
+	conn, err := b.connect(ctx, request, readConnectReply)
+	if err != nil {
+		// A typed nil *neckoConn is not a nil net.Conn interface.
+		return nil, err
+	}
+	return conn, nil
 }
 
 type neckoDatagrams struct {

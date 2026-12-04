@@ -107,8 +107,8 @@ func TestNeckoBackendTCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	if _, err = b.DialContext(ctx, "tcp", "192.0.2.2:443"); !errors.Is(err, vetroff.ErrCapacity) {
-		t.Fatalf("capacity: %v", err)
+	if rejected, err := b.DialContext(ctx, "tcp", "192.0.2.2:443"); rejected != nil || !errors.Is(err, vetroff.ErrCapacity) {
+		t.Fatalf("capacity rejection must return nil connection: %v", err)
 	}
 	_ = c.SetDeadline(time.Now().Add(3 * time.Second))
 	if err = writeIPC(c, []byte("test")); err != nil {
@@ -122,8 +122,8 @@ func TestNeckoBackendTCP(t *testing.T) {
 	}
 	awaitFixture(t, done)
 	_ = b.Close()
-	if _, err = b.DialContext(ctx, "tcp", "192.0.2.1:443"); !errors.Is(err, net.ErrClosed) {
-		t.Fatalf("closed backend: %v", err)
+	if rejected, err := b.DialContext(ctx, "tcp", "192.0.2.1:443"); rejected != nil || !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("closed backend must return nil connection: %v", err)
 	}
 }
 
@@ -281,6 +281,25 @@ func TestNeckoSetupReportsCallerCancellation(t *testing.T) {
 	}
 	if len(b.slots) != 0 {
 		t.Fatal("canceled setup retained capacity")
+	}
+	awaitFixture(t, done)
+}
+
+func TestNeckoRejectedConnectReturnsNilInterface(t *testing.T) {
+	b, done := newNeckoFixture(t, func(c net.Conn) error {
+		if err := expectIPC(c, []byte{5, 1, 0, 1, 192, 0, 2, 1, 1, 187}); err != nil {
+			return err
+		}
+		return writeIPC(c, []byte{5, 5, 0, 1, 0, 0, 0, 0, 0, 0})
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, err := b.DialContext(ctx, "tcp", "192.0.2.1:443")
+	if conn != nil || err == nil {
+		t.Fatalf("rejected CONNECT must return nil interface and error: %v", err)
+	}
+	if len(b.slots) != 0 {
+		t.Fatal("rejected connection retained capacity")
 	}
 	awaitFixture(t, done)
 }
