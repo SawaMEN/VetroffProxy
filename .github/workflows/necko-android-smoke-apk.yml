@@ -11,10 +11,10 @@ on:
   workflow_dispatch:
     inputs:
       module_run_id:
-        description: 'Successful module-enabled native build run ID; empty uses legacy AAR'
+        description: 'Successful native build run ID; legacy selects the older diagnostic AAR'
         type: string
         required: false
-        default: ''
+        default: '47344971361'
 
 permissions:
   contents: read
@@ -24,6 +24,8 @@ jobs:
   assemble:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      MODULE_RUN_ID: ${{ inputs.module_run_id || '47344971361' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,16 +39,15 @@ jobs:
       - name: Validate selected source run
         env:
           GH_TOKEN: ${{ github.token }}
-          MODULE_RUN_ID: ${{ inputs.module_run_id }}
         run: |
           set -euo pipefail
-          if [[ -n "$MODULE_RUN_ID" ]]; then
+          if [[ "$MODULE_RUN_ID" != legacy ]]; then
             [[ "$MODULE_RUN_ID" =~ ^[0-9]+$ ]]
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$MODULE_RUN_ID" > "$RUNNER_TEMP/native-run.json"
             jq -e '.conclusion == "success" and .path == ".github/workflows/necko-android-experiment.yml"' "$RUNNER_TEMP/native-run.json"
           fi
       - uses: actions/download-artifact@v4
-        if: ${{ inputs.module_run_id == '' }}
+        if: ${{ env.MODULE_RUN_ID == 'legacy' }}
         with:
           name: android-necko-geckoview-unqualified
           run-id: 47220843771
@@ -54,23 +55,23 @@ jobs:
           github-token: ${{ github.token }}
           path: android/necko-smoke-app/libs
       - uses: actions/download-artifact@v4
-        if: ${{ inputs.module_run_id != '' }}
+        if: ${{ env.MODULE_RUN_ID != 'legacy' }}
         with:
           name: android-necko-geckoview-module-unqualified
-          run-id: ${{ inputs.module_run_id }}
+          run-id: ${{ env.MODULE_RUN_ID }}
           repository: ${{ github.repository }}
           github-token: ${{ github.token }}
           path: android/necko-smoke-app/libs
       - uses: actions/download-artifact@v4
-        if: ${{ inputs.module_run_id != '' }}
+        if: ${{ env.MODULE_RUN_ID != 'legacy' }}
         with:
           name: android-necko-build-provenance
-          run-id: ${{ inputs.module_run_id }}
+          run-id: ${{ env.MODULE_RUN_ID }}
           repository: ${{ github.repository }}
           github-token: ${{ github.token }}
           path: native-provenance
       - name: Verify selected module artifact
-        if: ${{ inputs.module_run_id != '' }}
+        if: ${{ env.MODULE_RUN_ID != 'legacy' }}
         run: |
           set -euo pipefail
           python3 scripts/check_necko_smoke_module.py android/necko-smoke-app/libs/geckoview-android-arm64.aar native-provenance/provenance.json
@@ -102,7 +103,7 @@ jobs:
       - name: Assemble debug ARM64 APK
         working-directory: android/necko-smoke-app
         env:
-          MODULE_EXPECTED: ${{ inputs.module_run_id != '' }}
+          MODULE_EXPECTED: ${{ env.MODULE_RUN_ID != 'legacy' }}
         run: |
           set -euo pipefail
           test -f libs/geckoview-android-arm64.aar
@@ -133,7 +134,7 @@ jobs:
           (cd dist && sha256sum *.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.module_run_id != '' && 'vetroff-necko-module-smoke-arm64-debug' || 'vetroff-necko-smoke-arm64-debug' }}
+          name: ${{ env.MODULE_RUN_ID != 'legacy' && 'vetroff-necko-module-smoke-arm64-debug' || 'vetroff-necko-smoke-arm64-debug' }}
           path: android/necko-smoke-app/dist/
           if-no-files-found: error
           retention-days: 7
