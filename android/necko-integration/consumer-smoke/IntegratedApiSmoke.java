@@ -20,6 +20,13 @@ public final class IntegratedApiSmoke {
         }
     }
 
+    public static AndroidSessionController.DescriptorFactory descriptor(
+            android.net.VpnService service, java.net.InetAddress dns4,
+            java.net.InetAddress dns6, java.util.function.BooleanSupplier revoked) {
+        return new com.vetroff.necko.integration.ExperimentalVpnDescriptorFactory(
+                service, 1500, dns4, dns6, revoked);
+    }
+
     public static void cancel(ExperimentalNeckoSession session) {
         session.requestStop();
     }

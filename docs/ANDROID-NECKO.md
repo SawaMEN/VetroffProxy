@@ -536,3 +536,26 @@ process name, timestamp, complete stage sequence and normal exit status
 before displaying local-start-and-clean-exit-ok. It explicitly distinguishes
 this from a delegate-confirmed shutdown. No VPN routing or retry behavior
 is added. Device verification of the new supervisor remains required.
+
+## Recorded device integration result and initial VpnService boundary
+
+The user confirmed integration 0.7 on their Android device: all four
+startup stages and TUN/descriptor/listener cleanup completed, followed by
+REASON_EXIT_SELF status 0. The independent supervisor displayed
+local-start-and-clean-exit-ok. Runtime delegate was not observed.
+All seven CI checks at 6aebb69 passed. This is local lifecycle evidence,
+not remote TCP/UDP or VPN qualification.
+
+Add ExperimentalVpnDescriptorFactory for an already authorized foreground
+VpnService. The factory uses a one-shot worker acquisition, validates both
+address families and MTU, sets IPv4/IPv6 default routes and explicit DNS,
+and rejects unavailable consent, cancellation and detectable always-on or
+lockdown mode (API 29+). The application UID is excluded as required by the
+current experimental process arrangement; this is broader than per-socket
+protection. The host must handle onRevoke, network changes and cleanup,
+including any revocation race after the descriptor is transferred.
+No manifest service or live VPN activation is added. Ten pure JVM route
+plan cases and a compile-only external API consumer are included. Before
+activating this adapter, support the original profile TLS trust settings
+(including independent SNI and certificate pin), verify remote readiness,
+then test DNS, IPv4/IPv6 routing and leakage on a device.

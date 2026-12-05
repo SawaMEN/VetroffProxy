@@ -73,6 +73,14 @@ jobs:
           repository: ${{ github.repository }}
           github-token: ${{ github.token }}
           path: build/integration/tun
+      - name: Test experimental dual-stack route plan
+        run: |
+          set -euo pipefail
+          mkdir -p build/route-plan-test
+          javac --release 8 -d build/route-plan-test \
+            android/necko-integration/src/main/java/com/vetroff/necko/integration/VpnRoutePlan.java \
+            android/necko-integration/src/test/java/com/vetroff/necko/integration/VpnRoutePlanTest.java
+          java -cp build/route-plan-test com.vetroff.necko.integration.VpnRoutePlanTest
       - name: Verify native inputs and compile same-revision integration
         run: |
           set -euo pipefail

@@ -259,3 +259,11 @@ module and add a compile-only packaged API check against verified native
 artifacts. Keep device routing and consent host-owned. Native transport
 qualification, network-change handling at the app layer and device tests
 remain outstanding; the integration module is experimental.
+
+## Twenty-seventh increment: Android device lifecycle evidence and VPN descriptor
+
+Integration 0.7 returned local-start-and-clean-exit-ok on the user's
+smartphone. Add an explicitly experimental authorized VpnService descriptor
+adapter with dual-stack route plan and one-shot acquisition. No live VPN
+service is installed yet; profile trust, remote traffic, device routing and
+network change handling remain outstanding.
