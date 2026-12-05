@@ -11,6 +11,36 @@ import (
 // DNS is a port-53 subset, not a DNS correctness or leak measurement.
 type TrafficStats struct {
 	tcp4, tcp6, udp4, udp6, dns trafficPair
+	udp443                                      udpFlowStats
+}
+
+// UDP/443 observations are diagnostic only; the destination may not be QUIC.
+type udpFlowStats struct {
+	attempts, rejected, openFailed, sendFailed, receiveEnded atomic.Uint64
+	payload                                                 trafficPair
+}
+
+type udpFlowTotals struct {
+	Attempts     uint64 `json:"attempts"`
+	Rejected     uint64 `json:"rejected"`
+	OpenFailed   uint64 `json:"open_failed"`
+	SendFailed   uint64 `json:"send_failed"`
+	ReceiveEnded uint64 `json:"receive_ended"`
+	TX           uint64 `json:"tx"`
+	RX           uint64 `json:"rx"`
+}
+
+func (s *udpFlowStats) snapshot() udpFlowTotals {
+	p := s.payload.snapshot()
+	return udpFlowTotals{s.attempts.Load(), s.rejected.Load(), s.openFailed.Load(), s.sendFailed.Load(), s.receiveEnded.Load(), p.TX, p.RX}
+}
+
+func (s *TrafficStats) observeUDP(dst netip.AddrPort) *udpFlowStats {
+	if s == nil || dst.Port() != 443 {
+		return nil
+	}
+	s.udp443.attempts.Add(1)
+	return &s.udp443
 }
 
 type trafficPair struct {
@@ -37,12 +67,14 @@ func (s *TrafficStats) JSON() string {
 		UDP4 trafficTotals `json:"udp4"`
 		UDP6 trafficTotals `json:"udp6"`
 		DNS  trafficTotals `json:"dns53"`
-	}{s.tcp4.snapshot(), s.tcp6.snapshot(), s.udp4.snapshot(), s.udp6.snapshot(), s.dns.snapshot()})
+		UDP443 udpFlowTotals `json:"udp443"`
+	}{s.tcp4.snapshot(), s.tcp6.snapshot(), s.udp4.snapshot(), s.udp6.snapshot(), s.dns.snapshot(), s.udp443.snapshot()})
 	return string(b)
 }
 
 type flowTraffic struct {
-	pair, dns *trafficPair
+	pair, dns, udp443 *trafficPair
+	udpEvents *udpFlowStats
 }
 
 func (s *TrafficStats) flow(dst netip.AddrPort, udp bool) flowTraffic {
@@ -60,6 +92,10 @@ func (s *TrafficStats) flow(dst netip.AddrPort, udp bool) flowTraffic {
 		}
 	}
 	f := flowTraffic{pair: p}
+	if udp && dst.Port() == 443 {
+		f.udp443 = &s.udp443.payload
+		f.udpEvents = &s.udp443
+	}
 	if dst.Port() == 53 {
 		f.dns = &s.dns
 	}
@@ -72,11 +108,17 @@ func (f flowTraffic) add(n int, tx bool) {
 	}
 	if tx {
 		f.pair.tx.Add(uint64(n))
+		if f.udp443 != nil {
+			f.udp443.tx.Add(uint64(n))
+		}
 		if f.dns != nil {
 			f.dns.tx.Add(uint64(n))
 		}
 	} else {
 		f.pair.rx.Add(uint64(n))
+		if f.udp443 != nil {
+			f.udp443.rx.Add(uint64(n))
+		}
 		if f.dns != nil {
 			f.dns.rx.Add(uint64(n))
 		}

@@ -352,3 +352,11 @@ The regression fixture now uses actual line delimiters and checks that
 complete and zero snapshots preserve local lifecycle classification. Publish
 all five final counter lines in a single atomic report write rather than
 five separate fsync/rename operations. Device routing remains unqualified.
+
+## Thirty-eighth increment: UDP/443 diagnostic observations
+
+Record the IPv4-only 0.13 device evidence: intermittent browser traffic,
+QUIC error, all measured UDP matching the port-53 subset. Add aggregate
+UDP/443 attempts, failures and relayed payload to the native diagnostic
+snapshot and Android report; retain older report compatibility. No change
+to the transport, routing or TLS policy. Device confirmation outstanding.

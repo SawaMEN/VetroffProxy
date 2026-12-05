@@ -93,6 +93,9 @@ func relayUDPWithTraffic(ctx context.Context, local *gonet.UDPConn, client Backe
 	defer cancel()
 	remote, err := client.OpenDatagrams(ctx)
 	if err != nil {
+		if traffic.udpEvents != nil && ctx.Err() == nil {
+			traffic.udpEvents.openFailed.Add(1)
+		}
 		return
 	}
 	defer remote.Close()
@@ -108,6 +111,9 @@ func relayUDPWithTraffic(ctx context.Context, local *gonet.UDPConn, client Backe
 		for {
 			d, err := remote.Receive(ctx)
 			if err != nil {
+				if traffic.udpEvents != nil && ctx.Err() == nil {
+					traffic.udpEvents.receiveEnded.Add(1)
+				}
 				return
 			}
 			address, err := netip.ParseAddrPort(d.Address)
@@ -145,6 +151,9 @@ func relayUDPWithTraffic(ctx context.Context, local *gonet.UDPConn, client Backe
 		err = remote.Send(sendCtx, vetroff.Datagram{Address: dst.String(), Payload: buf[:n]})
 		stopSend()
 		if err != nil {
+			if traffic.udpEvents != nil && ctx.Err() == nil {
+				traffic.udpEvents.sendFailed.Add(1)
+			}
 			return
 		}
 		traffic.add(n, true)
@@ -217,13 +226,20 @@ func serveLinkWithTraffic(parent context.Context, ep stack.LinkEndpoint, client 
 	if enableUDP {
 		udpForward := udp.NewForwarder(s, func(r *udp.ForwarderRequest) bool {
 			dst, ok := destination(r.ID())
+			observed := traffic.observeUDP(dst)
 			if !ok || ctx.Err() != nil || !take(slots) {
+				if observed != nil {
+					observed.rejected.Add(1)
+				}
 				return false
 			}
 			var queue waiter.Queue
 			e, err := r.CreateEndpoint(&queue)
 			if err != nil {
 				<-slots
+				if observed != nil {
+					observed.rejected.Add(1)
+				}
 				return false
 			}
 			go func() {

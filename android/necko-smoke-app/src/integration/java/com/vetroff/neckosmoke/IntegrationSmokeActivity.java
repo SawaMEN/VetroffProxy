@@ -231,7 +231,7 @@ public final class IntegrationSmokeActivity extends Activity {
         // The peer remains open until the native stack and its duplicate
         // descriptor have been stopped. No packets are sent to it.
         final Context app = getApplicationContext();
-        report = "Integration 0.13";
+        report = "Integration 0.14";
         began = System.currentTimeMillis();
         checkpoint(app, "transport-schema:" + config.transportSchema());
         checkpoint(app, probeTarget == null ? "probe-mode:local" : "probe-mode:remote-https");

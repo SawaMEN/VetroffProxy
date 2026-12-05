@@ -41,7 +41,7 @@ public final class IntegrationVpnService extends VpnService {
     private final CountDownLatch wake = new CountDownLatch(1);
     private final Object reportLock = new Object();
     private volatile ExperimentalNeckoSession session;
-    private String report = "Integration 0.13";
+    private String report = "Integration 0.14";
     private static volatile String trafficDisplay = "No traffic snapshot";
     private long began;
     private boolean started;
@@ -255,9 +255,24 @@ public final class IntegrationVpnService extends VpnService {
                 output.append(key).append(":tx=").append(tx).append(",rx=").append(rx).append('\n');
             }
             trafficDisplay = output.toString().trim();
+            String udp443 = "udp443:unavailable";
+            try {
+                org.json.JSONObject diag = stats.getJSONObject("udp443");
+                StringBuilder details = new StringBuilder("udp443");
+                for (String key : new String[]{"attempts", "rejected", "open_failed", "send_failed", "receive_ended", "tx", "rx"}) {
+                    long value = diag.getLong(key);
+                    if (value < 0) throw new IllegalStateException("Invalid UDP diagnostic");
+                    details.append(':').append(key).append('=').append(value);
+                }
+                udp443 = details.toString();
+            } catch (Exception ignored) {
+                // Older native API remains readable; never invent zero counts.
+            }
+            String payload = trafficDisplay;
+            trafficDisplay = payload + "\n" + udp443;
             if (persist) {
                 // Publish the full snapshot in one atomic report write.
-                checkpoint("traffic:" + trafficDisplay.replace("\n", "\ntraffic:"));
+                checkpoint("traffic:" + payload.replace("\n", "\ntraffic:") + "\n" + udp443);
             }
         } catch (Exception | LinkageError failure) {
             if (persist) checkpoint("traffic:unavailable");

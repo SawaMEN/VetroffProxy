@@ -28,6 +28,9 @@ public final class VpnReportSummaryTest {
         expectEvidence(complete.replace("tx=123", "tx=9223372036854775808"), "incomplete or invalid relay payload counters");
         expectEvidence(complete.replace("tx=123", "tx=-1"), "incomplete or invalid relay payload counters");
         expectEvidence(null, "not measured");
+        String diag = complete.replace("vpn-stop-reason:user", "udp443:attempts=2:rejected=0:open_failed=1:send_failed=0:receive_ended=0:tx=1200:rx=0\nvpn-stop-reason:user");
+        if (!VpnReportSummary.cleanLocalVpnExit(diag, true)) throw new AssertionError("UDP diagnostic rejected");
+        expectEvidence(diag, "relay payload counters recorded");
         if (!VpnReportSummary.cleanLocalVpnExit(complete, true)
                 || !VpnReportSummary.cleanLocalVpnExit(zero, true)) {
             throw new AssertionError("Complete traffic snapshots must preserve local lifecycle evidence");

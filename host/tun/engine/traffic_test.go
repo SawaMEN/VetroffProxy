@@ -50,3 +50,35 @@ func TestTrafficStats(t *testing.T) {
 		t.Fatal("disabled counters reported traffic")
 	}
 }
+
+func TestUDP443Diagnostic(t *testing.T) {
+	var stats TrafficStats
+	dst := netip.MustParseAddrPort("192.0.2.1:443")
+	if stats.observeUDP(netip.MustParseAddrPort("192.0.2.1:53")) != nil {
+		t.Fatal("DNS counted as UDP/443")
+	}
+	events := stats.observeUDP(dst)
+	events.openFailed.Add(1)
+	stats.observeUDP(dst).rejected.Add(1)
+	stats.observeUDP(dst)
+	f := stats.flow(dst, true)
+	f.add(1200, true)
+	f.add(500, false)
+	stats.flow(dst, false).add(5, true)
+	f.udpEvents.sendFailed.Add(1)
+	f.udpEvents.receiveEnded.Add(1)
+	var got struct {
+		UDP443 udpFlowTotals `json:"udp443"`
+	}
+	if err := json.Unmarshal([]byte(stats.JSON()), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := udpFlowTotals{Attempts: 3, Rejected: 1, OpenFailed: 1, SendFailed: 1, ReceiveEnded: 1, TX: 1200, RX: 500}
+	if got.UDP443 != want {
+		t.Fatalf("got %+v want %+v", got.UDP443, want)
+	}
+	var disabled *TrafficStats
+	if disabled.observeUDP(dst) != nil {
+		t.Fatal("disabled diagnostic observed flow")
+	}
+}

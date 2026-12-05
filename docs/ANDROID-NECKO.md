@@ -730,3 +730,18 @@ can be set to www.youtube.com for a separate preflight test.
 The report distinguishes collected relay counters from DNS correctness
 or leakage qualification. Compare both modes on the device; server-side
 destination reachability remains an independent possible cause.
+
+## Integration 0.13 device report and 0.14 UDP/443 diagnostics
+
+The IPv4-only device report recorded TCP4 TX 524813/RX 4707417, UDP4
+TX 358/RX 715, exactly matching the port-53 subset, and zero IPv6.
+The tester reported intermittent YouTube playback and a browser
+ERR_QUIC_PROTOCOL_ERROR; 2ip.io appeared to work. Local VPN lifecycle and
+remote HTTPS preflight succeeded. This does not identify a root cause:
+existing TX counters increment only after successful local IPC send.
+0.14 adds aggregate UDP/443 forwarder attempts, admission/endpoint
+rejections, stream-open failures, send failures, receive terminations and
+relayed payload. These are not QUIC parsing or proof of remote delivery.
+No destination addresses or payload are recorded, and routing and TLS
+policy remain unchanged. Compare browser behavior with QUIC enabled and
+disabled, if the browser exposes that setting, before drawing conclusions.
