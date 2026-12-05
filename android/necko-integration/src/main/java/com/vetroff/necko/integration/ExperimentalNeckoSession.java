@@ -22,6 +22,14 @@ public final class ExperimentalNeckoSession {
     public ExperimentalNeckoSession(Context context, NeckoTransportConfig config,
             AndroidSessionController.DescriptorFactory descriptorFactory,
             int mtu, String dns4, String dns6, boolean tcpOnly) {
+        this(context, config, descriptorFactory, mtu, dns4, dns6, tcpOnly,
+                (stage, phase) -> {});
+    }
+
+    public ExperimentalNeckoSession(Context context, NeckoTransportConfig config,
+            AndroidSessionController.DescriptorFactory descriptorFactory,
+            int mtu, String dns4, String dns6, boolean tcpOnly,
+            SessionController.StageObserver observer) {
         Objects.requireNonNull(config, "Transport configuration required");
         Objects.requireNonNull(descriptorFactory, "Descriptor factory required");
         if (mtu < 1280 || mtu > 9000) {
@@ -42,7 +50,7 @@ public final class ExperimentalNeckoSession {
         controller = new AndroidSessionController(runtimeStage, listenerStage,
                 descriptorFactory, fd -> Androidtun.startExperimentalNecko(
                         listener.port(), config.ipcToken(), fd, mtu, dns4, dns6,
-                        tcpOnly, config.maxConnections()));
+                        tcpOnly, config.maxConnections()), observer);
     }
 
     /** Worker-only local initialization. Not a remote reachability result. */

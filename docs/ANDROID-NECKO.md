@@ -506,3 +506,15 @@ diagnostic variants for manual dispatch. The device needs Android 28+
 and a non-VPN active network for the listener. One run per process;
 force-stop before another run. Native socketpair compatibility remains
 unconfirmed until this diagnostic actually runs on a device.
+
+## Crash investigation on device
+
+The user reported the 0.5 integration APK closing unexpectedly. No logcat
+or exit reason was provided, so the cause remains unconfirmed. Version 0.6
+records fixed stage checkpoints synchronously before and after each native
+operation, retains the report across process exit, and shows historical
+Android exit reason/status when available on API 30+. A copy action
+exports only these labels; configuration, credentials and native exception
+messages are never persisted. Observer failure must not block cleanup.
+A completed start is not proof of VPN routing. The diagnostic remains
+local and still runs in the dedicated Gecko process.

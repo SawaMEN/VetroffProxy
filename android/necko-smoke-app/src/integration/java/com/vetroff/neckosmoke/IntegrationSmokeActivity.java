@@ -1,6 +1,15 @@
 package com.vetroff.neckosmoke;
 
 import android.app.Activity;
+import android.app.ActivityManager;
+import android.app.ApplicationExitInfo;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Build;
+import android.os.Process;
+import android.util.Log;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -26,6 +35,8 @@ public final class IntegrationSmokeActivity extends Activity {
     private static volatile ExperimentalNeckoSession session;
     private static volatile String outcome = "idle";
     private static boolean used;
+    private static final String PREFS = "integration_diagnostic";
+    private static volatile String report = "No saved test";
     private static boolean busy;
     private TextView status;
     private Button start;
@@ -40,6 +51,9 @@ public final class IntegrationSmokeActivity extends Activity {
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        if (!used) {
+            report = restoreReport();
+        }
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
         form.setPadding(24, 48, 24, 24);
@@ -83,6 +97,15 @@ public final class IntegrationSmokeActivity extends Activity {
             if (active != null) active.requestStop();
         });
         form.addView(cancel);
+        Button copy = new Button(this);
+        copy.setText("Copy safe diagnostic report");
+        copy.setOnClickListener(v -> {
+            ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(ClipData.newPlainText("Integration diagnostic", report));
+            }
+        });
+        form.addView(copy);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(form);
         setContentView(scroll);
@@ -100,13 +123,54 @@ public final class IntegrationSmokeActivity extends Activity {
         return edit;
     }
 
+    private String restoreReport() {
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        String previous = prefs.getString("report", "No saved test");
+        int pid = prefs.getInt("pid", -1);
+        long began = prefs.getLong("began", 0);
+        if (Build.VERSION.SDK_INT >= 30 && pid > 0) {
+            try {
+                ActivityManager manager = getSystemService(ActivityManager.class);
+                if (manager != null) {
+                    for (ApplicationExitInfo info : manager.getHistoricalProcessExitReasons(
+                            getPackageName(), pid, 8)) {
+                        if (info.getTimestamp() >= began && info.getPid() == pid) {
+                            previous += "\nPrevious process exit: reason="
+                                    + info.getReason() + " status=" + info.getStatus();
+                            break;
+                        }
+                    }
+                }
+            } catch (RuntimeException ignored) {
+                // Some devices do not expose historical exit information.
+            }
+        }
+        return previous;
+    }
+
+    /** Only fixed labels are persisted; never input fields or exceptions. */
+    private static synchronized void checkpoint(Context context, String label) {
+        report += "\n" + label;
+        if (report.length() > 4096) report = report.substring(report.length() - 4096);
+        context.getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putString("report", report).commit();
+        Log.i("VetroffIntegration", label);
+    }
+
     private void runTest(NeckoTransportConfig config) {
         // The peer remains open until the native stack and its duplicate
         // descriptor have been stopped. No packets are sent to it.
+        final Context app = getApplicationContext();
+        report = "Integration 0.6";
+        app.getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putString("report", report).putInt("pid", Process.myPid())
+                .putLong("began", System.currentTimeMillis()).commit();
+        checkpoint(app, "creating-controller");
         final PacketFixture fixture = new PacketFixture();
         final ExperimentalNeckoSession active = new ExperimentalNeckoSession(
                 getApplicationContext(), config, fixture::open,
-                1500, "", "", true);
+                1500, "", "", true, (stage, phase) -> checkpoint(app, stage + ":" + phase));
+        checkpoint(app, "controller-created");
         session = active;
         busy = true;
         used = true;
@@ -116,11 +180,14 @@ public final class IntegrationSmokeActivity extends Activity {
             String stopped = "cleanup-failed";
             try {
                 started = active.start();
+                checkpoint(app, "start-result:" + started);
             } catch (RuntimeException | LinkageError failure) {
                 // Fixed diagnostics only.
             } finally {
                 try {
+                    checkpoint(app, "stop-requested");
                     stopped = active.stop();
+                    checkpoint(app, "stop-result:" + stopped);
                 } catch (RuntimeException | LinkageError failure) {
                     // Cleanup remains unconfirmed.
                 } finally {
@@ -129,6 +196,7 @@ public final class IntegrationSmokeActivity extends Activity {
             }
             final String result = "running".equals(started) && "stopped".equals(stopped)
                     ? "local-lifecycle-ok" : "start=" + started + " / stop=" + stopped;
+            checkpoint(app, "result:" + result);
             MAIN.post(() -> {
                 outcome = result;
                 session = null;
@@ -153,7 +221,7 @@ public final class IntegrationSmokeActivity extends Activity {
                 + "Result: " + outcome + "\nState: "
                 + (active == null ? "inactive" : active.state())
                 + "\nVPN capability: unqualified\n"
-                + "One run per process. Force-stop before repeating.");
+                + "One run per process. Force-stop before repeating.\n\n" + report);
         start.setEnabled(!used && !busy);
         cancel.setEnabled(busy);
     }

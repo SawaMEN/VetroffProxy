@@ -27,6 +27,12 @@ public final class AndroidSessionController {
     public AndroidSessionController(SessionController.Stage runtime,
             SessionController.Stage listener, DescriptorFactory descriptor,
             NativeStarter nativeStarter) {
+        this(runtime, listener, descriptor, nativeStarter, (stage, phase) -> {});
+    }
+
+    public AndroidSessionController(SessionController.Stage runtime,
+            SessionController.Stage listener, DescriptorFactory descriptor,
+            NativeStarter nativeStarter, SessionController.StageObserver observer) {
         Objects.requireNonNull(descriptor);
         Objects.requireNonNull(nativeStarter);
         OwnedResourceStage<ParcelFileDescriptor> tunDescriptor = new OwnedResourceStage<>(
@@ -46,7 +52,7 @@ public final class AndroidSessionController {
                 nativeSession.stop();
             }
         };
-        controller = new SessionController(runtime, listener, tunDescriptor, checkedSession);
+        controller = new SessionController(runtime, listener, tunDescriptor, checkedSession, observer);
     }
 
     private static void requireWorker() {
