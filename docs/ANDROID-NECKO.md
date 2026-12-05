@@ -410,3 +410,15 @@ The policy tests cover transition monitoring and failure cleanup.
 This is not a separate-thread watchdog: a blocked Android main looper
 can delay callbacks, and native process termination is not guaranteed.
 Device execution of the revised host and VPN routing remain unqualified.
+
+## Shared session resource cleanup helper
+
+All six checks at d58e528 passed. Package an experimental Java helper
+beside the native TUN AAR. It adopts an already-started native TUN session,
+its original descriptor, and bounded host-provided listener/runtime
+cleanup callbacks. Shutdown joins concurrent callers and retains a fixed
+terminal failure state while attempting every independent cleanup action.
+Pure JVM tests cover order, each of four failure points and concurrent
+stop. The helper is not an implemented VpnService or automatic startup
+coordinator; native shutdown confirmation and device routing still require
+the Android host and on-device testing.

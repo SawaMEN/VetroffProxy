@@ -78,3 +78,18 @@ of gomobile; it does not initialize a tunnel. Such an object now reports
 uninitialized, returns false from running(), and allows safe no-op stop().
 Use the static start methods for real sessions. The compile-only consumer
 does not establish Android routing or native remote connectivity.
+
+## Experimental Java resource owner
+
+The Android TUN artifact now includes a separate vetroff-tun-host.jar.
+After successful startup, transfer the Session and original
+ParcelFileDescriptor to com.vetroff.androidhost.TunSessionOwner, together
+with two bounded callbacks that confirm listener and runtime shutdown.
+Call stop() on a worker; it serializes cleanup and attempts all four
+steps even after failure. The fixed cleanupState() values are owned,
+closing, closed and cleanup-failed. A cleanup failure is terminal for
+the affected host process. Callbacks must implement their own main-thread
+dispatch and confirmation; this library does not own GeckoResult or
+VpnService, nor does it automate startup or enforce Android routing.
+The Java workflow tests resource ordering, each individual failure and
+concurrent stop, and compiles the helper against the generated AAR.
