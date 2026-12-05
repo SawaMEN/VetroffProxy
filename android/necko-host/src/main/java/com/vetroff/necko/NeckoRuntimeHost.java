@@ -17,7 +17,7 @@ import org.mozilla.geckoview.GeckoRuntimeSettings;
 
 /**
  * Experimental process-lifetime owner of the pinned GeckoView runtime.
- * It does not expose a tunnel, SOCKS listener, or VPN socket routing.
+ * It owns the experimental listener control, not Android VPN routing.
  * All methods are called on the Android main thread.
  */
 public final class NeckoRuntimeHost {
@@ -87,6 +87,15 @@ public final class NeckoRuntimeHost {
                         || GeckoThread.isState(GeckoThread.State.EXITING)
                         || GeckoThread.isState(GeckoThread.State.RESTARTING),
                 SystemClock.elapsedRealtime());
+        // A polled startup timeout or terminal native failure must not
+        // leave a live runtime awaiting another manual stop request.
+        if (lifecycle.state().equals("failed") && runtime != null && !shutdownRequested) {
+            try {
+                stop();
+            } catch (IllegalStateException failure) {
+                // stop() records failure. Never retry an ambiguous shutdown.
+            }
+        }
         return lifecycle.state();
     }
 

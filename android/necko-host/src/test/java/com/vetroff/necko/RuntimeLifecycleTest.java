@@ -50,6 +50,37 @@ public final class RuntimeLifecycleTest {
         terminal.start(0);
         terminal.observe(true, true, 1);
         expect(terminal, "failed");
-        System.out.println("Runtime lifecycle tests passed (5 cases)");
+        // A duplicate native delegate callback must not rewrite a successful
+        // shutdown into a failure.
+        normal.shutdown();
+        expect(normal, "stopped");
+
+        // Cleanup of a startup failure must retain the original failure.
+        if (!timeout.requestStop(30102)) {
+            throw new AssertionError("Failed startup cannot request cleanup");
+        }
+        expect(timeout, "stopping");
+        timeout.shutdown();
+        expect(timeout, "failed");
+        if (timeout.requestStop(30103)) {
+            throw new AssertionError("Shutdown already observed");
+        }
+
+        // A timeout cannot permit another native shutdown invocation.
+        if (shutdownTimeout.requestStop(10003)) {
+            throw new AssertionError("Ambiguous shutdown retried");
+        }
+        shutdownTimeout.shutdown();
+        expect(shutdownTimeout, "failed");
+        shutdownTimeout.shutdown();
+        expect(shutdownTimeout, "failed");
+
+        if (unexpected.requestStop(5)) {
+            throw new AssertionError("Unexpected native exit is already terminal");
+        }
+        unexpected.shutdown();
+        expect(unexpected, "failed");
+
+        System.out.println("Runtime lifecycle tests passed (9 cases)");
     }
 }

@@ -385,3 +385,15 @@ compilation against the generated AAR and Linux race testing to the
 packaging gate. The generated public empty Session constructor is
 now safe and explicitly uninitialized; only a successful static start
 can create an active session. Android device routing remains unqualified.
+
+## Preserve native lifecycle failure and join late callbacks
+
+The Java runtime owner retains a failure across subsequent successful
+resource cleanup. Duplicate native shutdown callbacks are idempotent and a
+shutdown timeout cannot authorize a second native shutdown. Polling a
+failed runtime requests cleanup once when a runtime handle is still owned;
+this is not an independent watchdog and does not guarantee native exit.
+The JVM regression suite exercises duplicate and late callbacks, cleanup
+after startup failure, and repeated shutdown rejection. All six checks at
+94c1956 passed before this increment. Android runtime execution and VPN
+routing still require device verification.
