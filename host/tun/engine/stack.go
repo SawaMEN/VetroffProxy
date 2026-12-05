@@ -79,11 +79,11 @@ func relayTCP(ctx context.Context, local, remote net.Conn) {
 
 // A connected UDP endpoint has exactly one numeric destination. Keep the
 // streaming association alive in both directions until idle or canceled.
-func relayUDP(ctx context.Context, local *gonet.UDPConn, client *vetroff.Client, dst netip.AddrPort) {
+func relayUDP(ctx context.Context, local *gonet.UDPConn, client Backend, dst netip.AddrPort) {
 	defer local.Close()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	remote, err := client.OpenUDP(ctx)
+	remote, err := client.OpenDatagrams(ctx)
 	if err != nil {
 		return
 	}
@@ -159,7 +159,7 @@ func configureStack(s *stack.Stack, ep stack.LinkEndpoint) error {
 
 // serveLink owns the stack; the platform adapter owns its packet device.
 // run is invoked only after stack and routes are ready and must honor ctx.
-func serveLink(parent context.Context, ep stack.LinkEndpoint, client *vetroff.Client, enableUDP bool, dns DNSPolicy, activate func(context.Context) (func() error, error), run func(context.Context) error) (result error) {
+func serveLink(parent context.Context, ep stack.LinkEndpoint, client Backend, enableUDP bool, dns DNSPolicy, activate func(context.Context) (func() error, error), run func(context.Context) error) (result error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	s := stack.New(stack.Options{

@@ -14,7 +14,11 @@ on:
         description: 'Successful native build run ID; legacy selects the older diagnostic AAR'
         type: string
         required: false
-        default: '47344971361'
+        default: '47375394628'
+      transport_probe:
+        description: 'Enable one-shot TCP/UDP probe with a matching transport-control native build'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -23,9 +27,10 @@ permissions:
 jobs:
   assemble:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 95
     env:
-      MODULE_RUN_ID: ${{ inputs.module_run_id || '47344971361' }}
+      MODULE_RUN_ID: ${{ inputs.module_run_id || '47375394628' }}
+      TRANSPORT_EXPECTED: ${{ github.event_name == 'pull_request' || inputs.transport_probe }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,16 +41,27 @@ jobs:
           java-version: '17'
       - name: Test module artifact verification
         run: python3 -m unittest discover -s scripts -p 'test_check_necko_smoke_module.py' -v
-      - name: Validate selected source run
+      - name: Wait for and validate selected native build
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [[ "$MODULE_RUN_ID" != legacy ]]; then
-            [[ "$MODULE_RUN_ID" =~ ^[0-9]+$ ]]
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$MODULE_RUN_ID" > "$RUNNER_TEMP/native-run.json"
-            jq -e '.conclusion == "success" and .path == ".github/workflows/necko-android-experiment.yml"' "$RUNNER_TEMP/native-run.json"
+          if [[ "$MODULE_RUN_ID" == legacy ]]; then
+            test "$TRANSPORT_EXPECTED" == false
+            exit 0
           fi
+          [[ "$MODULE_RUN_ID" =~ ^[0-9]+$ ]]
+          for attempt in $(seq 1 120); do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$MODULE_RUN_ID" > "$RUNNER_TEMP/native-run.json"
+            jq -e '.path == ".github/workflows/necko-android-experiment.yml"' "$RUNNER_TEMP/native-run.json"
+            if jq -e '.status == "completed"' "$RUNNER_TEMP/native-run.json" >/dev/null; then
+              jq -e '.conclusion == "success"' "$RUNNER_TEMP/native-run.json"
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "Selected native build did not complete within the bounded wait"
+          exit 1
       - uses: actions/download-artifact@v4
         if: ${{ env.MODULE_RUN_ID == 'legacy' }}
         with:
@@ -75,6 +91,11 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/check_necko_smoke_module.py android/necko-smoke-app/libs/geckoview-android-arm64.aar native-provenance/provenance.json
+          if [[ "$TRANSPORT_EXPECTED" == true ]]; then
+            python3 scripts/export_necko_module.py --out "$RUNNER_TEMP/expected-module.mjs"
+            expected=$(sha256sum "$RUNNER_TEMP/expected-module.mjs" | cut -d' ' -f1)
+            jq -e --arg digest "$expected" '.embedded_module.sha256 == $digest' native-provenance/provenance.json
+          fi
       - uses: actions/cache@v4
         with:
           path: |
@@ -109,7 +130,7 @@ jobs:
           test -f libs/geckoview-android-arm64.aar
           # Retry only temporary Maven HTTP failures, not compiler errors.
           for attempt in 1 2 3; do
-            if gradle --no-daemon "-PmoduleExpected=$MODULE_EXPECTED" assembleDebug > "$RUNNER_TEMP/necko-gradle.log" 2>&1; then
+            if gradle --no-daemon "-PmoduleExpected=$MODULE_EXPECTED" "-PtransportExpected=$TRANSPORT_EXPECTED" assembleDebug > "$RUNNER_TEMP/necko-gradle.log" 2>&1; then
               cat "$RUNNER_TEMP/necko-gradle.log"
               break
             fi
@@ -134,7 +155,7 @@ jobs:
           (cd dist && sha256sum *.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.MODULE_RUN_ID != 'legacy' && 'vetroff-necko-module-smoke-arm64-debug' || 'vetroff-necko-smoke-arm64-debug' }}
+          name: ${{ env.TRANSPORT_EXPECTED == 'true' && 'vetroff-necko-transport-smoke-arm64-debug' || (env.MODULE_RUN_ID != 'legacy' && 'vetroff-necko-module-smoke-arm64-debug' || 'vetroff-necko-smoke-arm64-debug') }}
           path: android/necko-smoke-app/dist/
           if-no-files-found: error
           retention-days: 7

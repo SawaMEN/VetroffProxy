@@ -4,6 +4,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 
 	vetroff "github.com/SawaMEN/VetroffProxy"
 	"gvisor.dev/gvisor/pkg/tcpip/link/fdbased"
@@ -11,6 +12,15 @@ import (
 
 // Serve runs a packet stack until cancellation. The caller owns the TUN fd.
 func Serve(parent context.Context, fd int, mtu uint32, client *vetroff.Client, enableUDP bool, dns DNSPolicy, activate func(context.Context) (func() error, error)) error {
+	return ServeBackend(parent, fd, mtu, clientBackend{client}, enableUDP, dns, activate)
+}
+
+// ServeBackend accepts a separately owned transport. Device routing remains
+// the responsibility of the platform host; this does not protect sockets.
+func ServeBackend(parent context.Context, fd int, mtu uint32, client Backend, enableUDP bool, dns DNSPolicy, activate func(context.Context) (func() error, error)) error {
+	if client == nil {
+		return errors.New("invalid TUN backend")
+	}
 	ep, err := fdbased.New(&fdbased.Options{FDs: []int{fd}, MTU: mtu})
 	if err != nil {
 		return err

@@ -59,3 +59,66 @@ The Android TUN workflow builds a separate ARM64 AAR. Do not load it beside
 another Go networking AAR in the same process, including VetrOFF Client's
 hiddify-core AAR. This is a library, not an APK or a replacement for the
 existing SOCKS-only Android SDK.
+
+The additive Session.state() API reports running, stopping, stopped or
+failed. Running becomes false as soon as cancellation is requested, rather
+than after cleanup finishes. Always call stop and await it before replacing
+the session. An unsolicited worker exit is a failure even if its final
+error is nil. A startup timeout cancels and joins cleanup for up to five
+additional seconds; a cleanup timeout requires discarding the owning host
+process, not starting another stack with ambiguous descriptor ownership.
+
+## External Java API contract
+
+The native TUN AAR workflow now compiles a separate Java consumer against
+the actual generated classes.jar and runs the Linux unit tests with the race
+detector. Both the original constructor and experimental Necko entry point
+are checked. The public no-argument Java Session constructor is an artifact
+of gomobile; it does not initialize a tunnel. Such an object now reports
+uninitialized, returns false from running(), and allows safe no-op stop().
+Use the static start methods for real sessions. The compile-only consumer
+does not establish Android routing or native remote connectivity.
+
+## Experimental Java resource owner
+
+The Android TUN artifact now includes a separate vetroff-tun-host.jar.
+After successful startup, transfer the Session and original
+ParcelFileDescriptor to com.vetroff.androidhost.TunSessionOwner, together
+with two bounded callbacks that confirm listener and runtime shutdown.
+Call stop() on a worker; it serializes cleanup and attempts all four
+steps even after failure. The fixed cleanupState() values are owned,
+closing, closed and cleanup-failed. A cleanup failure is terminal for
+the affected host process. Callbacks must implement their own main-thread
+dispatch and confirmation; this library does not own GeckoResult or
+VpnService, nor does it automate startup or enforce Android routing.
+The Java workflow tests resource ordering, each individual failure and
+concurrent stop, and compiles the helper against the generated AAR.
+
+## Experimental startup coordinator
+
+SessionController in vetroff-tun-host.jar accepts four bounded Stage adapters
+(runtime, listener, original descriptor, TUN session). Its worker start()
+registers each stage before invoking it, and stop() cancels and joins
+startup before releasing attempted stages in reverse order. requestStop()
+is nonblocking; a running session must still be stopped on a worker.
+Stage.stop must safely release partial initialization and confirm completion.
+Failures are terminal, and no stage may reenter the controller. Platform
+adapters remain the application's responsibility. Do not separately adopt
+the same resources in TunSessionOwner. The controller does not establish
+VPN consent, routing or native connectivity by itself.
+
+## Android resource adapters
+
+AndroidSessionController connects the generic stages to an actual
+ParcelFileDescriptor and generated native Session. Pass the application
+runtime/listener stages, a descriptor factory that transfers ownership,
+and a native starter using the borrowed fd. start and stop reject the
+Android main thread before invoking any stages; requestStop is nonblocking.
+A missing or non-running native session never qualifies startup. A native
+start exception without a returned handle is conservatively considered
+unconfirmed cleanup, requiring process disposal. The descriptor factory
+must release partial acquisitions itself when it throws. The controller
+drops its stage references after terminal cleanup. The application still
+owns VPN permission and routing, and supplies its Gecko lifecycle adapters.
+The workflow compiles an external consumer against both packaged libraries;
+pure JVM tests exercise resource release and ambiguous acquisition.
