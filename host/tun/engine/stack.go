@@ -95,9 +95,11 @@ func relayUDPWithTraffic(ctx context.Context, local *gonet.UDPConn, client Backe
 	if err != nil {
 		if traffic.udpEvents != nil && ctx.Err() == nil {
 			traffic.udpEvents.openFailed.Add(1)
+			traffic.udpEvents.recordOpen(err)
 		}
 		return
 	}
+	traffic.udpEvents.recordOpen(nil)
 	defer remote.Close()
 	stop := context.AfterFunc(ctx, func() { local.Close() })
 	defer stop()

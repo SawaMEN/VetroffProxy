@@ -777,3 +777,13 @@ wrapper downloads by locked Gecko revision, and archives daemon logs and
 basic resource diagnostics on failure. The source lock, module digest,
 archive validation and runtime remain unchanged. Successful recompilation
 is still required; this is not a UDP fix.
+
+## Integration 0.15 UDP opening diagnostics
+
+Retain the tested 0.14 transport and add fixed aggregate opening result
+categories: opened, local backend capacity, timeout, explicit Necko IPC
+rejection, IPC EOF/closure and other. Cancellation during session teardown
+is not counted as an opening failure. Live and final snapshots are not
+transactional across concurrent flows. No credentials, addresses, payloads
+or exception strings are collected. These categories narrow the location
+of failure but do not establish its remote cause or UDP delivery.

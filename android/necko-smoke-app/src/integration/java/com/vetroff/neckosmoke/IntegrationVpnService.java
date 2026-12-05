@@ -41,7 +41,7 @@ public final class IntegrationVpnService extends VpnService {
     private final CountDownLatch wake = new CountDownLatch(1);
     private final Object reportLock = new Object();
     private volatile ExperimentalNeckoSession session;
-    private String report = "Integration 0.14";
+    private String report = "Integration 0.15";
     private static volatile String trafficDisplay = "No traffic snapshot";
     private long began;
     private boolean started;
@@ -268,11 +268,24 @@ public final class IntegrationVpnService extends VpnService {
             } catch (Exception ignored) {
                 // Older native API remains readable; never invent zero counts.
             }
+            String udpOpen = "udp443-open:unavailable";
+            try {
+                org.json.JSONObject diag = stats.getJSONObject("udp443_open");
+                StringBuilder details = new StringBuilder("udp443-open");
+                for (String key : new String[]{"opened", "capacity", "timeout", "rejected", "ipc_closed", "other"}) {
+                    long value = diag.getLong(key);
+                    if (value < 0) throw new IllegalStateException("Invalid UDP open diagnostic");
+                    details.append(':').append(key).append('=').append(value);
+                }
+                udpOpen = details.toString();
+            } catch (Exception ignored) {
+                // Older native API remains readable.
+            }
             String payload = trafficDisplay;
-            trafficDisplay = payload + "\n" + udp443;
+            trafficDisplay = payload + "\n" + udp443 + "\n" + udpOpen;
             if (persist) {
                 // Publish the full snapshot in one atomic report write.
-                checkpoint("traffic:" + payload.replace("\n", "\ntraffic:") + "\n" + udp443);
+                checkpoint("traffic:" + payload.replace("\n", "\ntraffic:") + "\n" + udp443 + "\n" + udpOpen);
             }
         } catch (Exception | LinkageError failure) {
             if (persist) checkpoint("traffic:unavailable");

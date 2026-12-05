@@ -31,6 +31,9 @@ public final class VpnReportSummaryTest {
         String diag = complete.replace("vpn-stop-reason:user", "udp443:attempts=2:rejected=0:open_failed=1:send_failed=0:receive_ended=0:tx=1200:rx=0\nvpn-stop-reason:user");
         if (!VpnReportSummary.cleanLocalVpnExit(diag, true)) throw new AssertionError("UDP diagnostic rejected");
         expectEvidence(diag, "relay payload counters recorded");
+        String categorized = diag.replace("vpn-stop-reason:user", "udp443-open:opened=1:capacity=0:timeout=1:rejected=0:ipc_closed=0:other=0\nvpn-stop-reason:user");
+        if (!VpnReportSummary.cleanLocalVpnExit(categorized, true)) throw new AssertionError("UDP open categories rejected");
+        if (VpnReportSummary.cleanLocalVpnExit(categorized.replace("timeout=1", "timeout=-1"), true)) throw new AssertionError("Malformed open categories accepted");
         if (!VpnReportSummary.cleanLocalVpnExit(complete, true)
                 || !VpnReportSummary.cleanLocalVpnExit(zero, true)) {
             throw new AssertionError("Complete traffic snapshots must preserve local lifecycle evidence");

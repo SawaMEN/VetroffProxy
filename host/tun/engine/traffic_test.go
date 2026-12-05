@@ -2,11 +2,14 @@ package engine
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/netip"
 	"sync"
 	"testing"
+
+	vetroff "github.com/SawaMEN/VetroffProxy"
 )
 
 func TestTrafficStats(t *testing.T) {
@@ -81,4 +84,25 @@ func TestUDP443Diagnostic(t *testing.T) {
 	if disabled.observeUDP(dst) != nil {
 		t.Fatal("disabled diagnostic observed flow")
 	}
+}
+
+func TestUDP443OpenCategories(t *testing.T) {
+	var stats TrafficStats
+	f := stats.observeUDP(netip.MustParseAddrPort("192.0.2.1:443"))
+	for _, err := range []error{nil, vetroff.ErrCapacity, context.DeadlineExceeded, errNeckoUDPRejected, io.ErrUnexpectedEOF, io.ErrShortWrite} {
+		f.recordOpen(err)
+	}
+	var got struct {
+		Open map[string]uint64 `json:"udp443_open"`
+	}
+	if err := json.Unmarshal([]byte(stats.JSON()), &got); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"opened", "capacity", "timeout", "rejected", "ipc_closed", "other"} {
+		if got.Open[key] != 1 {
+			t.Fatalf("%s: got %d want 1", key, got.Open[key])
+		}
+	}
+	var disabled *udpFlowStats
+	disabled.recordOpen(io.EOF)
 }

@@ -1,10 +1,15 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"net/netip"
 	"sync/atomic"
+
+	vetroff "github.com/SawaMEN/VetroffProxy"
 )
 
 // TrafficStats counts application payload delivered to the relay or to TUN.
@@ -16,8 +21,53 @@ type TrafficStats struct {
 
 // UDP/443 observations are diagnostic only; the destination may not be QUIC.
 type udpFlowStats struct {
+	openResults [6]atomic.Uint64
+
+
 	attempts, rejected, openFailed, sendFailed, receiveEnded atomic.Uint64
 	payload                                                  trafficPair
+}
+
+// The index order is internal; JSON uses fixed descriptive keys.
+const (
+	udpOpened = iota
+	udpCapacity
+	udpTimeout
+	udpRejected
+	udpIPCClosed
+	udpOther
+)
+
+func (s *udpFlowStats) recordOpen(err error) {
+	if s == nil {
+		return
+	}
+	var timeout net.Error
+	switch {
+	case err == nil:
+		s.openResults[udpOpened].Add(1)
+	case errors.Is(err, vetroff.ErrCapacity):
+		s.openResults[udpCapacity].Add(1)
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &timeout) && timeout.Timeout():
+		s.openResults[udpTimeout].Add(1)
+	case errors.Is(err, errNeckoUDPRejected):
+		s.openResults[udpRejected].Add(1)
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, net.ErrClosed):
+		s.openResults[udpIPCClosed].Add(1)
+	default:
+		s.openResults[udpOther].Add(1)
+	}
+}
+
+func (s *udpFlowStats) openSnapshot() map[string]uint64 {
+	return map[string]uint64{
+		"opened":     s.openResults[udpOpened].Load(),
+		"capacity":   s.openResults[udpCapacity].Load(),
+		"timeout":    s.openResults[udpTimeout].Load(),
+		"rejected":   s.openResults[udpRejected].Load(),
+		"ipc_closed": s.openResults[udpIPCClosed].Load(),
+		"other":      s.openResults[udpOther].Load(),
+	}
 }
 
 type udpFlowTotals struct {
@@ -62,13 +112,14 @@ func (s *TrafficStats) JSON() string {
 		return "{}"
 	}
 	b, _ := json.Marshal(struct {
-		TCP4   trafficTotals `json:"tcp4"`
-		TCP6   trafficTotals `json:"tcp6"`
-		UDP4   trafficTotals `json:"udp4"`
-		UDP6   trafficTotals `json:"udp6"`
-		DNS    trafficTotals `json:"dns53"`
-		UDP443 udpFlowTotals `json:"udp443"`
-	}{s.tcp4.snapshot(), s.tcp6.snapshot(), s.udp4.snapshot(), s.udp6.snapshot(), s.dns.snapshot(), s.udp443.snapshot()})
+		TCP4       trafficTotals     `json:"tcp4"`
+		TCP6       trafficTotals     `json:"tcp6"`
+		UDP4       trafficTotals     `json:"udp4"`
+		UDP6       trafficTotals     `json:"udp6"`
+		DNS        trafficTotals     `json:"dns53"`
+		UDP443     udpFlowTotals     `json:"udp443"`
+		UDP443Open map[string]uint64 `json:"udp443_open"`
+	}{s.tcp4.snapshot(), s.tcp6.snapshot(), s.udp4.snapshot(), s.udp6.snapshot(), s.dns.snapshot(), s.udp443.snapshot(), s.udp443.openSnapshot()})
 	return string(b)
 }
 

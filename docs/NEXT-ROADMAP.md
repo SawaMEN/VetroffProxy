@@ -379,3 +379,9 @@ Gradle home, cache only revision-keyed dependency downloads and wrapper
 distributions, and retain daemon logs and build-environment diagnostics on
 failure. Do not cache native object directories, bypass integrity checks,
 or change the tested 0.14 runtime. A new source build must verify the result.
+
+## Fortieth increment: classify UDP opening results
+
+Expose fixed aggregate UDP/443 opening result categories in 0.15 and add
+local fixture and report parser tests. Preserve 0.14 transport behavior;
+no fallback, retry or admission change. Real-device comparison pending.

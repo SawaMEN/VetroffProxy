@@ -55,6 +55,7 @@ final class VpnReportSummary {
         String cleaned = report.replaceAll("(?m)^(listener-detail|remote-probe):[a-z0-9-]+\\n", "");
         cleaned = cleaned.replaceAll("(?m)^traffic:(?:(?:tcp4|tcp6|udp4|udp6|dns53):tx=[0-9]+,rx=[0-9]+|unavailable)\\n", "");
         cleaned = cleaned.replaceAll("(?m)^udp443:(?:unavailable|attempts=[0-9]+:rejected=[0-9]+:open_failed=[0-9]+:send_failed=[0-9]+:receive_ended=[0-9]+:tx=[0-9]+:rx=[0-9]+)\\n", "");
+        cleaned = cleaned.replaceAll("(?m)^udp443-open:(?:unavailable|opened=[0-9]+:capacity=[0-9]+:timeout=[0-9]+:rejected=[0-9]+:ipc_closed=[0-9]+:other=[0-9]+)\\n", "");
         int start = cleaned.indexOf("\n" + START);
         if (start < 0) return false;
         String tail = cleaned.substring(start + 1 + START.length());

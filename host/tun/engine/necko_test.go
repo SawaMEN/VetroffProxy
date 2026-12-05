@@ -303,3 +303,22 @@ func TestNeckoRejectedConnectReturnsNilInterface(t *testing.T) {
 	}
 	awaitFixture(t, done)
 }
+
+func TestNeckoUDPRejectedCategory(t *testing.T) {
+	b, done := newNeckoFixture(t, func(c net.Conn) error {
+		if err := expectIPC(c, []byte{5, 0xf1, 0, 0}); err != nil {
+			return err
+		}
+		return writeIPC(c, []byte{5, 1, 0, 0})
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	stream, err := b.OpenDatagrams(ctx)
+	if stream != nil || !errors.Is(err, errNeckoUDPRejected) {
+		t.Fatalf("expected categorized rejection: %v", err)
+	}
+	if len(b.slots) != 0 {
+		t.Fatal("rejected UDP retained capacity")
+	}
+	awaitFixture(t, done)
+}
