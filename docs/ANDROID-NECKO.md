@@ -473,3 +473,19 @@ and requires the host to stop the dedicated runtime; no automatic retry
 or fallback is added. Nine pure JVM lifecycle cases cover malformed
 replies, failed start cleanup and idempotent shutdown. These tests do
 not execute Gecko or qualify VPN traffic on a device.
+
+## Experimental composition API and packaged integration check
+
+The three predecessor PRs were merged into main at 55bccd3 after their
+source-revision checks passed. ExperimentalNeckoSession composes the actual
+runtime worker, listener worker and TUN resource controller. Its startup
+and cleanup are the existing one-shot worker operations; the application
+supplies the already authorized descriptor factory and owns routing.
+The connection budget is shared rather than configured twice. No production
+VPN availability is enabled. A separate compile-only workflow checks the
+same-revision Java sources and an external consumer against selected
+successful native AARs, verifies the embedded Gecko module and artifact
+checksums, and packages an experimental integration JAR. Use this JAR
+instead of the two separate Java host JARs to avoid duplicate classes;
+native AARs remain separate. The pinned temporary build artifacts must be
+refreshed before expiry. This is not a real-device integration test.

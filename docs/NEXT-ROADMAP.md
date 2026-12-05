@@ -251,3 +251,11 @@ than allocating an endpoint list. Larger pools retain ordinary slice growth.
 A regression test compares quality fields and verifies storage independence
 and zero allocation with sufficient snapshot capacity. No claim is made
 about total connection allocations or measured device battery usage.
+
+## Twenty-sixth increment: experimental Android composition API
+
+Compose existing one-shot Java ownership adapters in a separate integration
+module and add a compile-only packaged API check against verified native
+artifacts. Keep device routing and consent host-owned. Native transport
+qualification, network-change handling at the app layer and device tests
+remain outstanding; the integration module is experimental.

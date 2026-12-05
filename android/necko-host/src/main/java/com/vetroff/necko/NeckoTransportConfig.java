@@ -54,6 +54,11 @@ public final class NeckoTransportConfig {
         return token;
     }
 
+    /** Connection budget shared with the separately owned TUN adapter. */
+    public int maxConnections() {
+        return maxConnections;
+    }
+
     GeckoBundle toBundle() {
         GeckoBundle data = new GeckoBundle(7);
         data.putInt("schema", 1);
