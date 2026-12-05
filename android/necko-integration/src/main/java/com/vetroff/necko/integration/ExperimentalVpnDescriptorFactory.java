@@ -38,7 +38,7 @@ public final class ExperimentalVpnDescriptorFactory
     }
 
     private void checkAuthorized() {
-        if (Build.VERSION.SDK_INT < 28 || revoked.getAsBoolean()
+        if (Build.VERSION.SDK_INT < 29 || revoked.getAsBoolean()
                 || VpnService.prepare(service) != null) {
             throw new IllegalStateException("VPN permission or lifecycle unavailable");
         }

@@ -107,6 +107,10 @@ public final class ExperimentalNeckoSession {
         return controller.state();
     }
 
+    public boolean nativeRunning() {
+        return controller.nativeRunning();
+    }
+
     public boolean vpnTransportAvailable() {
         return false;
     }

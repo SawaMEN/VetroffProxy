@@ -305,3 +305,12 @@ probe using authenticated loopback SOCKS, verified target TLS and a
 bounded HTTP status line. Keep the local-only test and fail closed before
 descriptor acquisition on a failed remote probe. Reuse unchanged Gecko
 AAR. Real device probe and negative outer identity tests are outstanding.
+
+## Thirty-third increment: explicitly consented system VPN experiment
+
+Record the confirmed 0.10 HTTPS probe on the device. Add a dedicated
+process, foreground VpnService experiment with in-memory handoff,
+remote HTTPS gate, dual-stack routes, explicit DNS, UDP enabled,
+local native liveness and underlying-network monitoring, cancellation
+and a five-minute limit. Keep local-only mode. No production VPN or
+leak protection qualification. Verify actual TCP/UDP/DNS on device.

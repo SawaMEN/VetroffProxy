@@ -4,6 +4,7 @@ import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import com.vetroff.androidtun.Session;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Worker-side Android resource adapter. The caller retains VpnService consent,
@@ -23,6 +24,7 @@ public final class AndroidSessionController {
     }
 
     private final SessionController controller;
+    private final AtomicReference<Session> liveNative = new AtomicReference<>();
 
     public AndroidSessionController(SessionController.Stage runtime,
             SessionController.Stage listener, DescriptorFactory descriptor,
@@ -46,9 +48,11 @@ public final class AndroidSessionController {
                 if (!nativeSession.get().running()) {
                     throw new IllegalStateException("Native session not running");
                 }
+                liveNative.set(nativeSession.get());
             }
 
             @Override public void stop() throws Exception {
+                liveNative.set(null);
                 nativeSession.stop();
             }
         };
@@ -64,6 +68,13 @@ public final class AndroidSessionController {
     /** Local controller state, not a remote connection health check. */
     public String state() {
         return controller.state();
+    }
+
+    /** Worker-side native liveness snapshot, not remote reachability. */
+    public boolean nativeRunning() {
+        requireWorker();
+        Session session = liveNative.get();
+        return session != null && session.running();
     }
 
     public String start() {

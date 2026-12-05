@@ -654,3 +654,27 @@ cleanup before reporting remote-https-and-local-clean-exit-ok.
 A positive probe demonstrates application data through the configured
 Necko connection, not independent proof of outer TLS version or negative
 SPKI/SNI tests. No system VPN routes are installed.
+
+## Integration 0.10 device result and 0.11 experimental VPN
+
+The 0.10 device report confirmed remote-probe:tcp-https-ok and normal
+local cleanup. This is a positive remote HTTPS data test with the
+imported profile, not an independent negative pin test.
+
+Integration 0.11 adds an explicitly selected system-VPN experiment
+(Android 10+, disabled by default). It requests VpnService consent,
+passes the config only in memory to the dedicated same-process
+foreground service, and verifies HTTPS before establishing the
+dual-stack descriptor. MTU 1500, numeric Cloudflare DNS endpoints
+1.1.1.1 and 2606:4700:4700::1111 and UDP are enabled for the experiment.
+The foreground notification provides Disconnect. The worker monitors
+local engine liveness and the initial non-VPN network, stops on change,
+revocation, explicit disconnect or a five-minute limit, and releases
+resources in reverse order. No automatic reconnect or persistent
+credential storage. The existing diagnostic mode remains available.
+
+The VPN excludes the entire host app UID; no kill switch, always-on,
+lockdown or leak-prevention guarantee. UDP and DNS are not yet qualified.
+Android may restore ordinary connectivity on disconnect.
+Device verification is still required. Gecko may exit the worker
+before its shutdown delegate is observed.

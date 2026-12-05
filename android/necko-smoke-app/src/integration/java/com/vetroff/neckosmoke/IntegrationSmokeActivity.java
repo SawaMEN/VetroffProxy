@@ -4,7 +4,10 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
+import android.net.VpnService;
 import android.os.Process;
+import android.os.Build;
 import android.util.Log;
 import android.os.Bundle;
 import android.os.Handler;
@@ -40,6 +43,9 @@ public final class IntegrationSmokeActivity extends Activity {
     private TextView status;
     private Button start;
     private Button cancel;
+    private static final int VPN_CONSENT = 701;
+    private NeckoTransportConfig pendingVpn;
+    private String pendingTarget;
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
             render();
@@ -77,10 +83,14 @@ public final class IntegrationSmokeActivity extends Activity {
         form.addView(remote);
         EditText target = field(form, "HTTPS test hostname", InputType.TYPE_CLASS_TEXT);
         target.setText("example.com");
+        CheckBox vpn = new CheckBox(this);
+        vpn.setText("Experimental system VPN (5 minutes; app UID excluded; no kill switch)");
+        vpn.setChecked(false);
+        form.addView(vpn);
         start = new Button(this);
         start.setText("Run integration test");
         start.setOnClickListener(v -> {
-            if (used || busy) return;
+            if (used || busy || pendingVpn != null) return;
             try {
                 // An entered link always takes precedence. An invalid link
                 // must never fall back to the legacy manual test.
@@ -98,8 +108,22 @@ public final class IntegrationSmokeActivity extends Activity {
                     outcome = "invalid-remote-probe-configuration";
                     return;
                 }
-                runTest(cfg, probeTarget);
+                if (vpn.isChecked()) {
+                    if (Build.VERSION.SDK_INT < 29 || probeTarget == null) {
+                        outcome = "vpn-requires-android-10-and-remote-probe";
+                        return;
+                    }
+                    pendingVpn = cfg;
+                    pendingTarget = probeTarget;
+                    Intent consent = VpnService.prepare(this);
+                    if (consent == null) launchVpn();
+                    else startActivityForResult(consent, VPN_CONSENT);
+                } else {
+                    runTest(cfg, probeTarget);
+                }
             } catch (RuntimeException | LinkageError failure) {
+                pendingVpn = null;
+                pendingTarget = null;
                 outcome = "invalid-config-or-initialization";
             } finally {
                 link.getText().clear();
@@ -114,6 +138,7 @@ public final class IntegrationSmokeActivity extends Activity {
         cancel.setOnClickListener(v -> {
             ExperimentalNeckoSession active = session;
             if (active != null) active.requestStop();
+            IntegrationVpnService.cancelFromActivity();
         });
         form.addView(cancel);
         Button copy = new Button(this);
@@ -121,7 +146,8 @@ public final class IntegrationSmokeActivity extends Activity {
         copy.setOnClickListener(v -> {
             ClipboardManager clipboard = getSystemService(ClipboardManager.class);
             if (clipboard != null) {
-                clipboard.setPrimaryClip(ClipData.newPlainText("Integration diagnostic", report));
+                clipboard.setPrimaryClip(ClipData.newPlainText("Integration diagnostic",
+                        "idle".equals(IntegrationVpnService.currentStatus()) ? report : IntegrationReport.read(this)));
             }
         });
         form.addView(copy);
@@ -129,6 +155,39 @@ public final class IntegrationSmokeActivity extends Activity {
         scroll.addView(form);
         setContentView(scroll);
         render();
+    }
+
+    private void launchVpn() {
+        NeckoTransportConfig config = pendingVpn;
+        String target = pendingTarget;
+        pendingVpn = null;
+        pendingTarget = null;
+        if (config == null || target == null || used) return;
+        try {
+            IntegrationVpnService.launch(this, config, target);
+            used = true;
+            outcome = "vpn-starting";
+        } catch (RuntimeException | LinkageError failure) {
+            outcome = "vpn-launch-failed";
+        }
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != VPN_CONSENT) return;
+        if (resultCode == RESULT_OK) launchVpn();
+        else {
+            pendingVpn = null;
+            pendingTarget = null;
+            outcome = "vpn-consent-denied";
+        }
+        render();
+    }
+
+    @Override protected void onDestroy() {
+        pendingVpn = null;
+        pendingTarget = null;
+        super.onDestroy();
     }
 
     private EditText field(LinearLayout form, String hint, int type) {
@@ -158,7 +217,7 @@ public final class IntegrationSmokeActivity extends Activity {
         // The peer remains open until the native stack and its duplicate
         // descriptor have been stopped. No packets are sent to it.
         final Context app = getApplicationContext();
-        report = "Integration 0.10";
+        report = "Integration 0.11";
         began = System.currentTimeMillis();
         checkpoint(app, "transport-schema:" + config.transportSchema());
         checkpoint(app, probeTarget == null ? "probe-mode:local" : "probe-mode:remote-https");
@@ -217,13 +276,17 @@ public final class IntegrationSmokeActivity extends Activity {
 
     private void render() {
         ExperimentalNeckoSession active = session;
-        status.setText("Local lifecycle and optional HTTPS probe; no Android VPN routing.\n"
+        String vpnState = IntegrationVpnService.currentStatus();
+        boolean vpnActive = "starting".equals(vpnState) || "running".equals(vpnState)
+                || "stopping".equals(vpnState);
+        String visibleReport = !"idle".equals(vpnState) ? IntegrationReport.read(this) : report;
+        status.setText("Experimental integration; system VPN is optional.\nVPN service: " + vpnState + "\n"
                 + "Result: " + outcome + "\nState: "
                 + (active == null ? "inactive" : active.state())
-                + "\nVPN capability: unqualified\n"
-                + "One run per process. Force-stop before repeating.\n\n" + report);
-        start.setEnabled(!used && !busy);
-        cancel.setEnabled(busy);
+                + "\nVPN capability: experimental, not leak-qualified\n"
+                + "One run per process. Stop before repeating.\n\n" + visibleReport);
+        start.setEnabled(!used && !busy && pendingVpn == null && !vpnActive);
+        cancel.setEnabled(busy || vpnActive);
     }
 
     private static final class PacketFixture {
