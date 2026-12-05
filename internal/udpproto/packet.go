@@ -63,7 +63,7 @@ func Parse(b []byte) (Packet, error) {
 	case 3:
 		host = string(b[5:offset])
 	}
-	return Packet{Host: host, Port: binary.BigEndian.Uint16(b[offset:offset+2]), Data: b[offset+2:]}, nil
+	return Packet{Host: host, Port: binary.BigEndian.Uint16(b[offset : offset+2]), Data: b[offset+2:]}, nil
 }
 
 // Encode allocates exactly the capacity required by the complete datagram.
