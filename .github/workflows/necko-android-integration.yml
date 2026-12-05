@@ -17,7 +17,7 @@ on:
         description: 'Successful pinned module-enabled native build'
         required: false
         type: string
-        default: 'auto'
+        default: '47553833180'
       tun_run_id:
         description: 'Successful native TUN AAR build'
         required: false
@@ -34,7 +34,9 @@ jobs:
     timeout-minutes: 210
     env:
       PR_HEAD: ${{ github.event.pull_request.head.sha }}
-      MODULE_RUN_ID: ${{ inputs.module_run_id || 'auto' }}
+      # Verified schema-2 native build. Exact source/module digest checks
+      # remain mandatory; choose auto when rebuilding the module.
+      MODULE_RUN_ID: ${{ inputs.module_run_id || '47553833180' }}
       TUN_RUN_ID: ${{ inputs.tun_run_id || 'auto' }}
     steps:
       - uses: actions/checkout@v4

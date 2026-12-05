@@ -289,3 +289,11 @@ Add strict transient conversion to the identity-aware listener and a
 paste-only profile field in integration 0.8. Require matching successful
 PR native build inputs. No actual TLS connection or VPN routing is
 qualified by a successful local lifecycle test.
+
+## Thirty-first increment: schema-2 device startup correction
+
+Record the device's listener startup failure. Supply the existing native
+dedicated-helper marker only in the authorized experimental process,
+verify the module schema and record sanitized listener phase labels.
+Reuse the verified schema-2 AAR with unchanged integrity checks. Device
+confirmation is required; no real TLS/traffic or VPN success is claimed.

@@ -38,7 +38,8 @@ public final class ExperimentalNeckoSession {
 
         NeckoRuntimeHost host = new NeckoRuntimeHost();
         NeckoRuntimeWorker runtime = new NeckoRuntimeWorker(host, context);
-        NeckoListenerWorker listener = new NeckoListenerWorker(host);
+        NeckoListenerWorker listener = new NeckoListenerWorker(host,
+                label -> observer.checkpoint("listener-detail", label));
         SessionController.Stage runtimeStage = new SessionController.Stage() {
             @Override public void start() throws Exception { runtime.start(); }
             @Override public void stop() throws Exception { runtime.stop(); }

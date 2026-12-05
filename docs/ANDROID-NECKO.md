@@ -608,3 +608,26 @@ within a bounded job timeout, then checks the existing artifact digests.
 Manual dispatch requires explicit run IDs. No mismatched or older native
 module may satisfy the new contract. Native producer workflows now also
 trigger on consumer changes so that exact-head input selection is defined.
+
+## Integration 0.8 device failure and 0.9 host correction
+
+The reported schema-2 run reached runtime:started but failed listener
+startup and stop acknowledgement, then exited normally (reason 1/status 0).
+Import reached the new Java configuration. No descriptor or TUN was
+started. The native CommonSocketControl registration requires the existing
+VETROFF_FIREVETROFF_ROOT process marker in addition to parent/main-thread
+and prior-socket restrictions. The Android host did not set it. Integration
+0.9 sets it only for the explicit schema-2 request after checking the
+dedicated process and non-VPN network. No native registration guard or
+certificate verification is removed. Prior sockets and other native
+failures remain possible; the actual device cause has not been confirmed.
+The new worker verifies the module schema and emits fixed phase labels,
+not exception text, URLs, credentials or identity values. The supervisor
+ignores those labels when checking the original complete-stage sequence.
+
+The diagnostic reuses successful native module build 47553833180 and
+retains source-lock and exact generated-module digest verification. A fresh
+native build is required if those inputs change. The input selector prints
+bounded polling progress instead of remaining silent. The native source
+workflow may still run because the full PR contains native module changes;
+APK packaging does not depend on that redundant build.

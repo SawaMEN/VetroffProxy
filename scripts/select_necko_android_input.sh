@@ -28,11 +28,14 @@ for attempt in $(seq 1 380); do
   fi
   if [[ -n "$run" ]]; then
     jq -e --arg path ".github/workflows/$workflow" '.path == $path' <<<"$run" >/dev/null
+    echo "Native input $workflow: run $(jq -r '.id' <<<"$run"), status $(jq -r '.status' <<<"$run"), poll $attempt"
     if jq -e '.status == "completed"' <<<"$run" >/dev/null; then
       jq -e '.conclusion == "success"' <<<"$run" >/dev/null
       echo "$key=$(jq -r '.id' <<<"$run")" >> "$GITHUB_ENV"
       exit 0
     fi
+  else
+    echo "Native input $workflow: matching run not yet visible, poll $attempt"
   fi
   sleep 30
 done

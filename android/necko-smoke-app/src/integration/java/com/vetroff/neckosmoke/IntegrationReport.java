@@ -65,7 +65,7 @@ final class IntegrationReport {
                     String summary = report + "\nWorker exit: reason=" + info.getReason()
                             + " status=" + info.getStatus();
                     if (info.getReason() == ApplicationExitInfo.REASON_EXIT_SELF
-                            && info.getStatus() == 0 && report.endsWith(COMPLETE_START)) {
+                            && info.getStatus() == 0 && report.replaceAll("(?m)^listener-detail:[a-z0-9-]+\\n", "").endsWith(COMPLETE_START)) {
                         summary += "\nResult: local-start-and-clean-exit-ok"
                                 + "\nRuntime shutdown delegate: not observed";
                     }
