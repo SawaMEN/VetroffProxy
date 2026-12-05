@@ -191,3 +191,12 @@ Add the diagnostic APK action and explicit legacy/module build selection.
 Validate native build provenance and exact artifact digests before
 assembling the module APK. Keep the read-only result separate from
 transport availability and retain the existing echo and stream tests.
+
+## Nineteenth increment: native transport start/stop boundary
+
+Record the successful module-enabled 0.3 device diagnostic (including
+16 MiB in 132 ms). Add an experimental one-shot Java/Gecko transport
+control with bounded configuration, authenticated local listener,
+dedicated-process and non-VPN-network guards, and Node policy tests.
+Require a new native module build and actual remote TCP/UDP device
+validation. VPN capability remains false.

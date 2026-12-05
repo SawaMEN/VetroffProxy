@@ -1,6 +1,11 @@
 package com.vetroff.necko;
 
 import android.content.Context;
+import android.app.Application;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.os.Build;
 import android.os.Looper;
 import android.os.SystemClock;
 import org.mozilla.gecko.GeckoThread;
@@ -18,6 +23,8 @@ import org.mozilla.geckoview.GeckoRuntimeSettings;
 public final class NeckoRuntimeHost {
     private static boolean claimed;
     private GeckoRuntime runtime;
+    private Context applicationContext;
+    private boolean transportClaimed;
     private boolean shutdownRequested;
     private final RuntimeLifecycle lifecycle = new RuntimeLifecycle();
 
@@ -41,6 +48,7 @@ public final class NeckoRuntimeHost {
             throw new IllegalArgumentException("Application context required");
         }
         claimed = true;
+        applicationContext = application;
         lifecycle.start(SystemClock.elapsedRealtime());
         try {
             GeckoRuntimeSettings settings = new GeckoRuntimeSettings.Builder()
@@ -56,6 +64,7 @@ public final class NeckoRuntimeHost {
         } catch (RuntimeException | LinkageError failure) {
             lifecycle.fail();
             if (runtime != null) {
+                shutdownRequested = true;
                 try {
                     runtime.shutdown();
                 } catch (RuntimeException | LinkageError ignored) {
@@ -69,6 +78,9 @@ public final class NeckoRuntimeHost {
     /** Native JNI and frontend readiness, not readiness to relay VPN traffic. */
     public String state() {
         requireMainThread();
+        if (lifecycle.state().equals("idle")) {
+            return "idle";
+        }
         lifecycle.observe(GeckoThread.isState(GeckoThread.State.RUNNING),
                 GeckoThread.isState(GeckoThread.State.CORRUPT_APK)
                         || GeckoThread.isState(GeckoThread.State.EXITED)
@@ -126,6 +138,40 @@ public final class NeckoRuntimeHost {
             throw new IllegalStateException("Gecko runtime not ready");
         }
         return EventDispatcher.getInstance().queryBundle("Vetroff:ModuleInfo");
+    }
+
+    /**
+     * Experimental listener start before VPN integration. Host must declare
+     * ACCESS_NETWORK_STATE and run in its private :vetroff_necko process.
+     * A successful query proves listener creation only. Caller must await
+     * with a bounded timeout and stop the process on ambiguous completion.
+     */
+    public GeckoResult<GeckoBundle> startTransport(NeckoTransportConfig config) {
+        requireMainThread();
+        if (config == null || transportClaimed || !state().equals("runtime-ready")
+                || runtime == null || Build.VERSION.SDK_INT < 28
+                || !Application.getProcessName().equals(
+                        applicationContext.getPackageName() + ":vetroff_necko")) {
+            throw new IllegalStateException("Dedicated experimental runtime required");
+        }
+        ConnectivityManager manager = applicationContext.getSystemService(ConnectivityManager.class);
+        Network active = manager == null ? null : manager.getActiveNetwork();
+        NetworkCapabilities capabilities = active == null ? null
+                : manager.getNetworkCapabilities(active);
+        if (capabilities == null || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+            throw new IllegalStateException("Non-VPN network required");
+        }
+        transportClaimed = true;
+        return EventDispatcher.getInstance().queryBundle("Vetroff:TransportStart", config.toBundle());
+    }
+
+    /** Stop the experimental listener. Runtime restart requires a new process. */
+    public GeckoResult<GeckoBundle> stopTransport() {
+        requireMainThread();
+        if (!transportClaimed || runtime == null || !state().equals("runtime-ready")) {
+            throw new IllegalStateException("Transport not started");
+        }
+        return EventDispatcher.getInstance().queryBundle("Vetroff:TransportStop");
     }
 
     /** Explicitly unavailable until the native transport and VPN gates pass. */

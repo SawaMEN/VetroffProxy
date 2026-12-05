@@ -234,3 +234,34 @@ artifact and is not qualified for VPN traffic. A manual successful
 ## First successful module-enabled native build
 
 Native build [47344971361](https://github.com/SawaMEN/VetroffProxy/actions/runs/47344971361) completed successfully, including packaged module verification. Its temporary AAR is now the default input to the diagnostic APK workflow. The manual input can select another successful module-enabled run, or explicitly select `legacy` for the older AAR. The build remains diagnostic-only, with provenance and digest validation; device execution and VPN transport qualification are still outstanding. Refresh the pinned run before its temporary artifact expires.
+
+## Manual Android 0.3 result
+
+The user installed the module-enabled diagnostic APK from run
+[47365167865](https://github.com/SawaMEN/VetroffProxy/actions/runs/47365167865)
+(commit `bd5cbeb7221477a4ad2307c06c607bac46e0b12e`). The screenshot shows
+`runtime-ready`, `loopback-ok`, `stream-ok / 16 MiB / 132 ms`,
+`module-ok / schema 1` and `VPN transport: unavailable`.
+This confirms the local tests and module handshake on a real device.
+The measured local rate is approximately 121.2 MiB/s (1.02 Gbit/s);
+it is not a WAN or VPN throughput benchmark. Shutdown is not confirmed.
+
+## Experimental native listener control
+
+The next module version adds explicit start/stop events over the
+existing Java/Gecko dispatch bridge. It reuses the native transport and
+authenticated loopback listener. The initial API accepts one DNS or
+IPv4 host, port, bounded ASCII credentials, H2/H3 CONNECT and a limit
+of 1–128 connections; it does not accept trust overrides or arbitrary
+scripts. The Java host requires a private :vetroff_necko process,
+API 28 or newer, ACCESS_NETWORK_STATE and an observed non-VPN active
+network. This network check is a preliminary safeguard, not proof of
+socket ownership. The Java caller owns the secret IPC token and must
+verify the bounded query result; listener-ready does not prove a
+remote connection. If startup fails or times out, discard the dedicated
+process. Stop is explicit and restart requires a new process.
+
+The control requires a fresh native module build and remains disabled
+in the VPN capability flag. The existing diagnostic app does not yet
+call the transport start API. Node tests use a fake native owner; actual
+TCP/UDP and Android VPN routing still need device tests.
