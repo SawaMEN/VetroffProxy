@@ -800,3 +800,20 @@ The diagnostic connection limit was 16, shared across TCP and UDP.
 0.16 increases only the diagnostic budget to 64 and records it in the
 report. This does not prove QUIC, DNS integrity, absence of leaks or
 long-term stability. Compare under similar device workload.
+
+## Integration 0.16 device report
+
+IPv4-only, configured connection limit 64. Remote HTTPS preflight succeeded.
+TCP4 TX 672275/RX 2103566, UDP4 TX 51069/RX 686, DNS53 TX 829/RX 644;
+IPv6 counters zero. UDP/443 attempts 28, opened 28, capacity, timeout,
+rejection, IPC closure and other failures all zero; TX 50240/RX 42.
+No send failures or receive terminations recorded. Normal user-requested
+stop and worker exit (reason 1/status 0); shutdown delegate not observed.
+This supports a bounded 64-connection diagnostic budget for the observed
+workload, compared with 139 capacity failures in the 16-slot 0.15 test.
+Workload sizes differ; this is not a controlled throughput benchmark or
+proof that capacity exhaustion cannot recur. Bidirectional UDP payload
+counters alone do not qualify QUIC, DNS integrity, leaks or dual stack.
+All eight CI workflows for 9d493e07 succeeded. Preserve the tested runtime;
+next collect sustained and repeat-session IPv4 evidence, controlled UDP
+request/reply evidence, then separately test dual-stack and leak behavior.

@@ -408,3 +408,14 @@ limit; leave protocol defaults, wire format, authentication and routes
 unchanged. This is a controlled capacity experiment, not evidence that
 QUIC works or that a slot leak exists. Continue directly on main and
 retain diagnostics until qualification is complete.
+
+## Integration 0.16 device checkpoint
+
+The 64-slot diagnostic configuration recorded 28 successful UDP/443 opens
+out of 28 attempts, no categorized opening failures and a clean local
+worker exit. Keep the current diagnostic budget and do not alter protocol
+behavior based on this single report. Compared workloads differ; the
+small received UDP/443 payload (42 bytes) is not sufficient to qualify
+QUIC. Remaining: controlled bidirectional UDP test and sustained/repeated
+sessions, dual-stack and leak qualification. Retain the diagnostic APK
+until those checks are complete; defer major cleanup.
