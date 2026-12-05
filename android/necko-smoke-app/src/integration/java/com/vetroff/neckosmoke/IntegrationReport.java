@@ -64,8 +64,13 @@ final class IntegrationReport {
                             || !(context.getPackageName() + ":vetroff_necko").equals(info.getProcessName())) continue;
                     String summary = report + "\nWorker exit: reason=" + info.getReason()
                             + " status=" + info.getStatus();
-                    if (info.getReason() == ApplicationExitInfo.REASON_EXIT_SELF
-                            && info.getStatus() == 0 && report.replaceAll("(?m)^(listener-detail|remote-probe):[a-z0-9-]+\\n", "").endsWith(COMPLETE_START)) {
+                    boolean normalExit = info.getReason() == ApplicationExitInfo.REASON_EXIT_SELF
+                            && info.getStatus() == 0;
+                    if (VpnReportSummary.cleanLocalVpnExit(report, normalExit)) {
+                        summary += "\nResult: system-vpn-local-lifecycle-clean-exit-ok"
+                                + "\nSystem TCP/UDP/DNS traffic: not measured"
+                                + "\nRuntime shutdown delegate: not observed";
+                    } else if (normalExit && !report.contains("\nprobe-mode:system-vpn\n") && report.replaceAll("(?m)^(listener-detail|remote-probe):[a-z0-9-]+\\n", "").endsWith(COMPLETE_START)) {
                         boolean remoteRequested = report.contains("\nprobe-mode:remote-https\n");
                         boolean remotePassed = report.contains("\nremote-probe:tcp-https-ok\n");
                         if (!remoteRequested || remotePassed) {

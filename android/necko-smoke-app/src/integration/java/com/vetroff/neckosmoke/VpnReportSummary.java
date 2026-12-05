@@ -1,0 +1,26 @@
+package com.vetroff.neckosmoke;
+
+/** Strict evidence classifier: clean local VPN lifecycle is not traffic proof. */
+final class VpnReportSummary {
+    private static final String START =
+            "runtime:starting\nruntime:started\nlistener:starting\nlistener:started\n"
+            + "descriptor:starting\ndescriptor:started\ntun:starting\ntun:started\n"
+            + "start-result:running\nvpn:running\n";
+    private static final String STOP =
+            "\nstop-requested\ntun:stopping\ntun:stopped\n"
+            + "descriptor:stopping\ndescriptor:stopped\nlistener:stopping\nlistener:stopped\n"
+            + "runtime:stopping";
+
+    static boolean cleanLocalVpnExit(String report, boolean normalExit) {
+        if (!normalExit || report == null
+                || !report.contains("\nprobe-mode:system-vpn\n")
+                || !report.contains("\ntransport-schema:2\n")
+                || !report.contains("\nremote-probe:tcp-https-ok\n")) return false;
+        String cleaned = report.replaceAll("(?m)^(listener-detail|remote-probe):[a-z0-9-]+\\n", "");
+        int start = cleaned.indexOf("\n" + START);
+        if (start < 0) return false;
+        String tail = cleaned.substring(start + 1 + START.length());
+        return tail.matches("vpn-stop-reason:(user|test-time-limit|network-changed|permission-revoked|native-engine-stopped|service-destroyed|notification-failed|interrupted)"
+                + java.util.regex.Pattern.quote(STOP));
+    }
+}

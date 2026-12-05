@@ -678,3 +678,16 @@ lockdown or leak-prevention guarantee. UDP and DNS are not yet qualified.
 Android may restore ordinary connectivity on disconnect.
 Device verification is still required. Gecko may exit the worker
 before its shutdown delegate is observed.
+
+## Follow-up VPN lifecycle hardening
+
+The follow-up branch is based on 0.11 without replacing its pending
+device-test APK. Extract a pure JVM run guard that makes cancellation
+sticky, prevents running publication after cancellation, and keeps the
+first stop reason. Check permission/always-on/lockdown state alongside
+network, engine liveness and deadline during the running interval.
+Keep diagnostic fsync off the cancellation monitor. The separate report
+classifier requires the actual VPN mode, successful preflight, complete
+local resource lifecycle and normal process exit; it never claims
+system TCP/UDP/DNS transfer. JVM tests cover racing cancellation and
+malformed/incomplete reports. Android execution remains unqualified.

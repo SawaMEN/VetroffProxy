@@ -314,3 +314,10 @@ remote HTTPS gate, dual-stack routes, explicit DNS, UDP enabled,
 local native liveness and underlying-network monitoring, cancellation
 and a five-minute limit. Keep local-only mode. No production VPN or
 leak protection qualification. Verify actual TCP/UDP/DNS on device.
+
+## Thirty-fourth increment (follow-up): VPN lifecycle policy tests
+
+Prepare cancellation and revocation hardening on a separate follow-up
+branch while 0.11 builds. Add deterministic pure-JVM checks without
+native compilation. Preserve conservative device qualification and
+distinguish local VPN lifecycle from actual routed traffic.

@@ -23,7 +23,6 @@ import com.vetroff.necko.integration.ExperimentalVpnDescriptorFactory;
 import java.net.InetAddress;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /** One-shot explicitly consented system VPN experiment. No persistent profile. */
 public final class IntegrationVpnService extends VpnService {
@@ -38,10 +37,10 @@ public final class IntegrationVpnService extends VpnService {
     private static boolean claimed;
     private static volatile IntegrationVpnService active;
     private static volatile String status = "idle";
-    private final AtomicBoolean cancelled = new AtomicBoolean();
+    private final VpnRunGuard guard = new VpnRunGuard();
     private final CountDownLatch wake = new CountDownLatch(1);
+    private final Object reportLock = new Object();
     private volatile ExperimentalNeckoSession session;
-    private volatile String stopReason = "none";
     private String report = "Integration 0.11";
     private long began;
     private boolean started;
@@ -81,7 +80,10 @@ public final class IntegrationVpnService extends VpnService {
         }
     }
 
-    static String currentStatus() { return status; }
+    static String currentStatus() {
+        IntegrationVpnService service = active;
+        return service == null ? status : service.guard.state();
+    }
 
     static void cancelFromActivity() {
         pending = null;
@@ -148,6 +150,14 @@ public final class IntegrationVpnService extends VpnService {
                 .build();
     }
 
+    private boolean stillAuthorized() {
+        try {
+            return VpnService.prepare(this) == null && !isAlwaysOn() && !isLockdownEnabled();
+        } catch (RuntimeException failure) {
+            return false;
+        }
+    }
+
     private boolean sameNetwork(ConnectivityManager manager, Network baseline) {
         try {
             if (manager == null || baseline == null || !baseline.equals(manager.getActiveNetwork())) return false;
@@ -164,25 +174,24 @@ public final class IntegrationVpnService extends VpnService {
         try {
             ConnectivityManager manager = getSystemService(ConnectivityManager.class);
             Network baseline = manager == null ? null : manager.getActiveNetwork();
-            if (cancelled.get() || !sameNetwork(manager, baseline)) {
+            if (guard.stopping() || !sameNetwork(manager, baseline)) {
                 checkpoint("vpn:initial-network-unavailable");
                 return;
             }
             ExperimentalVpnDescriptorFactory factory = new ExperimentalVpnDescriptorFactory(
                     this, 1500, InetAddress.getByName(DNS4), InetAddress.getByName(DNS6),
-                    () -> cancelled.get() || !sameNetwork(manager, baseline));
+                    () -> guard.stopping() || !stillAuthorized() || !sameNetwork(manager, baseline));
             owned = new ExperimentalNeckoSession(getApplicationContext(), request.config,
                     factory, 1500, DNS4, DNS6, false,
                     (stage, phase) -> checkpoint(stage + ":" + phase), request.target);
             session = owned;
-            if (cancelled.get()) owned.requestStop();
+            if (guard.stopping()) owned.requestStop();
             String startedState = owned.start();
             checkpoint("start-result:" + startedState);
-            if (!"running".equals(startedState) || cancelled.get()) return;
-            status = "running";
+            if (!"running".equals(startedState) || !guard.markRunning()) return;
             checkpoint("vpn:running");
             MAIN.post(() -> {
-                if (active == this && !cancelled.get()) {
+                if (active == this && !guard.stopping()) {
                     try {
                         NotificationManager notifications = getSystemService(NotificationManager.class);
                         if (notifications != null) notifications.notify(NOTICE,
@@ -193,10 +202,11 @@ public final class IntegrationVpnService extends VpnService {
                 }
             });
             long deadline = SystemClock.elapsedRealtime() + 300000L;
-            while (!cancelled.get()) {
-                if (!sameNetwork(manager, baseline)) requestStop("network-changed");
-                else if (!owned.nativeRunning()) requestStop("native-engine-stopped");
-                else if (SystemClock.elapsedRealtime() >= deadline) requestStop("test-time-limit");
+            while (!guard.stopping()) {
+                String reason = VpnRunGuard.requiredStop(stillAuthorized(),
+                        sameNetwork(manager, baseline), owned.nativeRunning(),
+                        SystemClock.elapsedRealtime(), deadline);
+                if (reason != null) requestStop(reason);
                 else wake.await(1000, TimeUnit.MILLISECONDS);
             }
         } catch (InterruptedException failure) {
@@ -205,7 +215,7 @@ public final class IntegrationVpnService extends VpnService {
         } catch (Exception | LinkageError failure) {
             checkpoint("vpn:worker-failed");
         } finally {
-            checkpoint("vpn-stop-reason:" + stopReason);
+            checkpoint("vpn-stop-reason:" + guard.reason());
             if (owned != null) {
                 try {
                     checkpoint("stop-requested");
@@ -219,26 +229,27 @@ public final class IntegrationVpnService extends VpnService {
         }
     }
 
-    private synchronized void checkpoint(String label) {
-        report += "\n" + label;
-        if (report.length() > 4096) report = report.substring(report.length() - 4096);
-        try {
-            IntegrationReport.write(this, Process.myPid(), began, report);
-        } catch (java.io.IOException ignored) {
-            android.util.Log.w("VetroffVPN", "Checkpoint publication failed");
+    private void checkpoint(String label) {
+        synchronized (reportLock) {
+            report += "\n" + label;
+            if (report.length() > 4096) report = report.substring(report.length() - 4096);
+            try {
+                IntegrationReport.write(this, Process.myPid(), began, report);
+            } catch (java.io.IOException ignored) {
+                android.util.Log.w("VetroffVPN", "Checkpoint publication failed");
+            }
         }
     }
 
-    private synchronized void requestStop(String reason) {
-        if (!cancelled.compareAndSet(false, true)) return;
-        stopReason = reason;
-        status = "stopping";
+    private void requestStop(String reason) {
+        if (!guard.requestStop(reason)) return;
         ExperimentalNeckoSession owned = session;
         if (owned != null) owned.requestStop();
         wake.countDown();
     }
 
     private void finishService() {
+        guard.finish();
         status = "stopped";
         if (active == this) active = null;
         stopForeground(STOP_FOREGROUND_REMOVE);
@@ -250,8 +261,8 @@ public final class IntegrationVpnService extends VpnService {
     }
 
     @Override public void onDestroy() {
-        if (!"stopped".equals(status)) requestStop("service-destroyed");
-        if (active == this) active = null;
+        // A destroyed service still owns its worker until cleanup finishes.
+        requestStop("service-destroyed");
         super.onDestroy();
     }
 }
