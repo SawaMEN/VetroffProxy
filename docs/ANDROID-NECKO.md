@@ -433,3 +433,15 @@ actions. JVM cases cover all four startup failure positions, cleanup failure,
 normal lifecycle, cancellation before and during startup, and interruption.
 The coordinator does not implement the actual platform adapters or qualify
 device VPN routing.
+
+## Android descriptor and native session adapters
+
+All six checks at f84584c passed. Add AndroidSessionController, with
+worker-thread enforcement, ownership of the original ParcelFileDescriptor
+and the generated native Session, and local running-state validation.
+A failed native start without a returned handle is conservatively marked
+as unconfirmed cleanup. Release independently owned resources in reverse
+order; discard stage references after terminal cleanup. Add four JVM
+resource ownership cases and compile an external consumer of the actual
+AAR and host JAR. Gecko runtime/listener stages, permission and routing
+are still supplied by the app. No device VPN readiness is asserted.

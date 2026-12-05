@@ -1,5 +1,6 @@
 package com.vetroff.androidhost;
 
+import java.util.Arrays;
 import java.util.Objects;
 
 /**
@@ -55,6 +56,7 @@ public final class SessionController {
                 return state;
             }
             if (cancelled) {
+                Arrays.fill(stages, null);
                 state = "stopped";
                 return state;
             }
@@ -121,6 +123,7 @@ public final class SessionController {
             actions[i] = stages[attempted - 1 - i]::stop;
         }
         attempted = 0;
+        Arrays.fill(stages, null);
         String result = "cleanup-failed";
         try {
             result = new SessionCleanup(actions).close();

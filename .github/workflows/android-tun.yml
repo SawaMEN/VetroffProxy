@@ -81,6 +81,10 @@ jobs:
             android-host/src/main/java/com/vetroff/androidhost/SessionController.java \
             android-host/src/test/java/com/vetroff/androidhost/SessionControllerTest.java
           java -cp build/owner-test com.vetroff.androidhost.SessionControllerTest
+          javac -cp build/owner-test -d build/owner-test \
+            android-host/src/main/java/com/vetroff/androidhost/OwnedResourceStage.java \
+            android-host/src/test/java/com/vetroff/androidhost/OwnedResourceStageTest.java
+          java -cp build/owner-test com.vetroff.androidhost.OwnedResourceStageTest
       - name: Install pinned gomobile toolchain
         working-directory: host/tun
         shell: bash
@@ -111,6 +115,9 @@ jobs:
           javac --release 8 -proc:none -cp "dist/classes.jar:$ANDROID_HOME/platforms/android-28/android.jar" \
             -d "$API_TEST/owner" android-host/src/main/java/com/vetroff/androidhost/*.java
           jar --create --file dist/vetroff-tun-host.jar -C "$API_TEST/owner" com
+          javac --release 8 -proc:none \
+            -cp "dist/classes.jar:dist/vetroff-tun-host.jar:$ANDROID_HOME/platforms/android-28/android.jar" \
+            -d "$API_TEST" consumer-smoke/AndroidSessionApiSmoke.java
           (cd dist && sha256sum vetroff-tun-android-arm64.aar vetroff-tun-host.jar > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:

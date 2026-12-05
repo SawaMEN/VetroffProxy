@@ -106,3 +106,19 @@ Failures are terminal, and no stage may reenter the controller. Platform
 adapters remain the application's responsibility. Do not separately adopt
 the same resources in TunSessionOwner. The controller does not establish
 VPN consent, routing or native connectivity by itself.
+
+## Android resource adapters
+
+AndroidSessionController connects the generic stages to an actual
+ParcelFileDescriptor and generated native Session. Pass the application
+runtime/listener stages, a descriptor factory that transfers ownership,
+and a native starter using the borrowed fd. start and stop reject the
+Android main thread before invoking any stages; requestStop is nonblocking.
+A missing or non-running native session never qualifies startup. A native
+start exception without a returned handle is conservatively considered
+unconfirmed cleanup, requiring process disposal. The descriptor factory
+must release partial acquisitions itself when it throws. The controller
+drops its stage references after terminal cleanup. The application still
+owns VPN permission and routing, and supplies its Gecko lifecycle adapters.
+The workflow compiles an external consumer against both packaged libraries;
+pure JVM tests exercise resource release and ambiguous acquisition.
