@@ -385,3 +385,14 @@ or change the tested 0.14 runtime. A new source build must verify the result.
 Expose fixed aggregate UDP/443 opening result categories in 0.15 and add
 local fixture and report parser tests. Preserve 0.14 transport behavior;
 no fallback, retry or admission change. Real-device comparison pending.
+
+## Protocol-core cleanup checkpoint
+
+Keep the Go protocol SDK independent of application and TUN layers. Remove
+an orphaned `undefined` note and the formatter targeting a retired branch.
+Validate UDP frame layout without constructing address strings solely for
+validation. Explicitly strip Go Android libraries and report their sizes,
+excluding the unrelated standalone smoke activity from integration APK
+compilation. Preserve historical evidence, licenses, wire contract and
+supported public interfaces. Actual size savings and performance require
+build/benchmark evidence; Android diagnostics are not the deliverable.

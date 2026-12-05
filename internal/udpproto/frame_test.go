@@ -122,3 +122,38 @@ func BenchmarkReadFrameOwnership(b *testing.B) {
 		})
 	}
 }
+
+func TestFrameValidationRejectsInvalidAddressesAndPorts(t *testing.T) {
+	for _, raw := range [][]byte{
+		{0, 0, 0, 1, 192, 0, 2, 1, 0, 0},
+		{0, 0, 0, 4, 1, 2, 3, 4},
+		{0, 0, 0, 3, 1, '/', 0, 53},
+		{0, 0, 0, 3, 9, 'a', 0, 53},
+	} {
+		if err := WriteFrame(io.Discard, raw); !errors.Is(err, ErrFrame) {
+			t.Fatalf("write accepted invalid packet: %v", raw)
+		}
+		framed := append([]byte{0, byte(len(raw))}, raw...)
+		if _, err := ReadFrame(bytes.NewReader(framed)); !errors.Is(err, ErrFrame) {
+			t.Fatalf("read accepted invalid packet: %v", raw)
+		}
+	}
+}
+
+func BenchmarkFrameValidation(b *testing.B) {
+	for _, host := range []string{"192.0.2.1", "2001:db8::1", "dns.example"} {
+		b.Run(host, func(b *testing.B) {
+			wire, err := Encode(Packet{Host: host, Port: 53, Data: make([]byte, 1024)})
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			b.SetBytes(int64(len(wire)))
+			for i := 0; i < b.N; i++ {
+				if err := WriteFrame(io.Discard, wire); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

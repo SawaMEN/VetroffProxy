@@ -20,6 +20,11 @@ class BoundariesTests(unittest.TestCase):
                 self.run_graph([boundaries.MODULE + '/experiments/firefox-necko',
                                 boundaries.MODULE + '/' + suffix])
 
+    def test_retired_formatter_and_orphan_are_absent(self):
+        for path in ('undefined', '.github/workflows/vetroff-integration-format.yml'):
+            self.assertIn(path, boundaries.REMOVED_PATHS)
+            self.assertFalse((boundaries.ROOT / path).exists())
+
     def test_host_vpn_dependencies_still_fail(self):
         for module in boundaries.HOST_MODULES:
             with self.subTest(module=module), self.assertRaises(SystemExit):

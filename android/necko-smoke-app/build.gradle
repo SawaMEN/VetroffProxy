@@ -43,6 +43,8 @@ android {
     sourceSets {
         main.java.srcDir '../necko-host/src/main/java'
         if (integrationExpected == 'true') {
+            // Do not compile the unrelated standalone smoke activity in the integration APK.
+            main.java.exclude 'com/vetroff/neckosmoke/SmokeActivity.java'
             main.java.srcDir '../necko-integration/src/main/java'
             main.java.srcDir '../../host/tun/android-host/src/main/java'
             main.java.srcDir 'src/integration/java'

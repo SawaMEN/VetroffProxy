@@ -113,13 +113,14 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          "$(go env GOPATH)/bin/gomobile" bind -target=android/arm64 -androidapi 24 -javapkg com.vetroff -trimpath -o dist/vetroff-tun-android-arm64.aar ./androidtun
+          "$(go env GOPATH)/bin/gomobile" bind -target=android/arm64 -androidapi 24 -javapkg com.vetroff -trimpath -ldflags="-s -w" -o dist/vetroff-tun-android-arm64.aar ./androidtun
           unzip -p dist/vetroff-tun-android-arm64.aar classes.jar > dist/classes.jar
           javap -classpath dist/classes.jar com.vetroff.androidtun.Androidtun com.vetroff.androidtun.Session
           API_TEST="$(mktemp -d)"
           trap 'rm -rf "$API_TEST"' EXIT
           javac -proc:none -cp "dist/classes.jar:$ANDROID_HOME/platforms/android-28/android.jar" \
             -d "$API_TEST" consumer-smoke/TunApiSmoke.java
+          printf 'Optional TUN AAR bytes: %s\n' "$(wc -c < dist/vetroff-tun-android-arm64.aar)"
           unzip -l dist/vetroff-tun-android-arm64.aar | grep 'jni/arm64-v8a/libgojni.so'
           mkdir -p "$API_TEST/owner"
           javac --release 8 -proc:none -cp "dist/classes.jar:$ANDROID_HOME/platforms/android-28/android.jar" \

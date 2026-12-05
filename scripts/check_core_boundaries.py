@@ -12,6 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 MODULE = "github.com/SawaMEN/VetroffProxy"
 REMOVED_PATHS = (
     "internal/nativetun",
+    "undefined",
+    ".github/workflows/vetroff-integration-format.yml",
     "scripts/linux_native_vpn.py",
     "scripts/linux_tun_companion.py",
     "scripts/test_linux_tun_e2e.py",

@@ -22,56 +22,48 @@ type Packet struct {
 	Data []byte
 }
 
-func Parse(b []byte) (Packet, error) {
+// packetOffset validates the wire layout without converting the address to
+// a string. Frame readers and writers need validation, not a decoded Packet.
+func packetOffset(b []byte) (int, error) {
 	if len(b) < 8 || len(b) > MaxDatagram || b[0] != 0 || b[1] != 0 || b[2] != 0 {
-		return Packet{}, ErrPacket
+		return 0, ErrPacket
 	}
-	var p Packet
-	offset := 4
+	var offset int
 	switch b[3] {
 	case 1:
-		if len(b) < offset+4+2 {
-			return Packet{}, ErrPacket
-		}
-		a, ok := netip.AddrFromSlice(b[offset : offset+4])
-		if !ok {
-			return Packet{}, ErrPacket
-		}
-		p.Host = a.String()
-		offset += 4
+		offset = 8
 	case 4:
-		if len(b) < offset+16+2 {
-			return Packet{}, ErrPacket
-		}
-		a, ok := netip.AddrFromSlice(b[offset : offset+16])
-		if !ok {
-			return Packet{}, ErrPacket
-		}
-		p.Host = a.String()
-		offset += 16
+		offset = 20
 	case 3:
-		if len(b) < offset+1 {
-			return Packet{}, ErrPacket
+		n := int(b[4])
+		offset = 5 + n
+		if n == 0 || len(b) < offset+2 || strings.ContainsAny(string(b[5:offset]), "\x00\r\n\t /\\@?#") {
+			return 0, ErrPacket
 		}
-		n := int(b[offset])
-		offset++
-		if n == 0 || len(b) < offset+n+2 {
-			return Packet{}, ErrPacket
-		}
-		p.Host = string(b[offset : offset+n])
-		if strings.ContainsAny(p.Host, "\x00\r\n\t /\\@?#") {
-			return Packet{}, ErrPacket
-		}
-		offset += n
 	default:
-		return Packet{}, ErrPacket
+		return 0, ErrPacket
 	}
-	p.Port = binary.BigEndian.Uint16(b[offset : offset+2])
-	if p.Port == 0 {
-		return Packet{}, ErrPacket
+	if len(b) < offset+2 || binary.BigEndian.Uint16(b[offset:offset+2]) == 0 {
+		return 0, ErrPacket
 	}
-	p.Data = b[offset+2:]
-	return p, nil
+	return offset, nil
+}
+
+func Parse(b []byte) (Packet, error) {
+	offset, err := packetOffset(b)
+	if err != nil {
+		return Packet{}, err
+	}
+	var host string
+	switch b[3] {
+	case 1:
+		host = netip.AddrFrom4([4]byte(b[4:8])).String()
+	case 4:
+		host = netip.AddrFrom16([16]byte(b[4:20])).String()
+	case 3:
+		host = string(b[5:offset])
+	}
+	return Packet{Host: host, Port: binary.BigEndian.Uint16(b[offset:offset+2]), Data: b[offset+2:]}, nil
 }
 
 // Encode allocates exactly the capacity required by the complete datagram.

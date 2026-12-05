@@ -39,14 +39,14 @@ func ReadFrameInto(r io.Reader, scratch []byte) ([]byte, error) {
 		}
 		return nil, err
 	}
-	if _, err := Parse(data); err != nil {
+	if _, err := packetOffset(data); err != nil {
 		return nil, ErrFrame
 	}
 	return data, nil
 }
 
 func WriteFrame(w io.Writer, wire []byte) error {
-	if _, err := Parse(wire); err != nil {
+	if _, err := packetOffset(wire); err != nil {
 		return ErrFrame
 	}
 	var header [2]byte
