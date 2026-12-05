@@ -40,75 +40,55 @@ type scoredNode struct {
 // Established preference changes only for a >=20% and >=12ms improvement
 // after 30 seconds, or immediately when the preferred route is unavailable.
 func Select(candidates []Candidate, measurements []Snapshot, state SelectionState, now time.Time) (int, SelectionState) {
-	available := make([]int, 0, len(candidates))
-	for i, n := range candidates {
-		if !n.Tried {
-			available = append(available, i)
+	// Track the best measured candidate and earliest cooldown in one pass.
+	// The usual eight-origin profile fits the stack scratch space; larger
+	// callers retain the same behavior through append's normal growth.
+	var scratch [8]int
+	unknown := scratch[:0]
+	earliest := -1
+	best, preferred := scoredNode{index: -1}, scoredNode{index: -1}
+	for i, node := range candidates {
+		if node.Tried {
+			continue
 		}
-	}
-	if len(available) == 0 {
-		return -1, state
-	}
-	state.Decisions++
-	ready := make([]int, 0, len(available))
-	for _, i := range available {
-		if !now.Before(candidates[i].RetryAt) {
-			ready = append(ready, i)
+		if earliest < 0 || node.RetryAt.Before(candidates[earliest].RetryAt) ||
+			(node.RetryAt.Equal(candidates[earliest].RetryAt) && node.Active < candidates[earliest].Active) {
+			earliest = i
 		}
-	}
-	// Keep the existing fail-open behavior when EVERY configured node is in
-	// transient cooldown: attempt one, never wait for a scheduled probe.
-	if len(ready) == 0 {
-		chosen := available[0]
-		for _, i := range available[1:] {
-			if candidates[i].RetryAt.Before(candidates[chosen].RetryAt) ||
-				(candidates[i].RetryAt.Equal(candidates[chosen].RetryAt) && candidates[i].Active < candidates[chosen].Active) {
-				chosen = i
-			}
+		if now.Before(node.RetryAt) {
+			continue
 		}
-		return chosen, state
-	}
-
-	byOrigin := make(map[string]Snapshot, len(measurements))
-	for _, measurement := range measurements {
-		byOrigin[measurement.Origin] = measurement
-	}
-	known := make([]scoredNode, 0, len(ready))
-	unknown := make([]int, 0, len(ready))
-	var preferred *scoredNode
-	for _, i := range ready {
-		node := candidates[i]
-		metric := byOrigin[node.Origin]
+		metric := measurementFor(measurements, node.Origin)
 		if !usableQuality(metric, now) {
 			unknown = append(unknown, i)
 			continue
 		}
 		score := metric.RequestLatencyMS + 1.5*metric.JitterMS + 4*metric.RecentFailurePct + 3*float64(max(0, node.Active))
 		entry := scoredNode{index: i, score: score}
-		known = append(known, entry)
+		if best.index < 0 || score < best.score {
+			best = entry
+		}
 		if node.Origin == state.Preferred {
-			copy := entry
-			preferred = &copy
+			preferred = entry
 		}
 	}
-
-	if len(known) == 0 {
-		// Cold start: spread REAL streams across the pool, with no extra probes.
-		// Counted failures raise sampling cost so a dead origin cannot
-		// monopolize warm-up while ready alternatives exist.
-		return chooseUnknown(candidates, byOrigin, unknown, state.Decisions), state
+	if earliest < 0 {
+		return -1, state
 	}
-	best := known[0]
-	for _, node := range known[1:] {
-		if node.score < best.score {
-			best = node
+	state.Decisions++
+	if best.index < 0 {
+		if len(unknown) == 0 {
+			// All remaining configured nodes are cooling down.
+			return earliest, state
 		}
+		// Cold start: distribute real streams without additional probes.
+		return chooseUnknown(candidates, measurements, unknown, state.Decisions), state
 	}
 	chosen := best
-	if preferred != nil && preferred.index != best.index {
+	if preferred.index >= 0 && preferred.index != best.index {
 		margin := math.Max(12, preferred.score*0.20)
 		if now.Sub(state.Since) < minimumDwell || preferred.score-best.score < margin {
-			chosen = *preferred
+			chosen = preferred
 		}
 	}
 	if state.Preferred != candidates[chosen.index].Origin {
@@ -118,7 +98,7 @@ func Select(candidates []Candidate, measurements []Snapshot, state SelectionStat
 	if len(unknown) > 0 && state.Decisions%explorationPeriod == 0 {
 		// Exploration must not replace the stable preferred node. A failed
 		// exploratory attempt follows the existing bounded fallback rules.
-		return chooseUnknown(candidates, byOrigin, unknown, state.Decisions), state
+		return chooseUnknown(candidates, measurements, unknown, state.Decisions), state
 	}
 	return chosen.index, state
 }
@@ -133,14 +113,25 @@ func usableQuality(s Snapshot, now time.Time) bool {
 		s.JitterMS >= 0 && s.RecentFailurePct >= 0 && s.RecentFailurePct <= 100
 }
 
-func chooseUnknown(candidates []Candidate, quality map[string]Snapshot, indices []int, counter uint64) int {
+// The monitor holds at most 32 origins. A bounded reverse scan avoids a map
+// allocation and preserves the previous last-measurement-wins semantics.
+func measurementFor(measurements []Snapshot, origin string) Snapshot {
+	for i := len(measurements) - 1; i >= 0; i-- {
+		if measurements[i].Origin == origin {
+			return measurements[i]
+		}
+	}
+	return Snapshot{}
+}
+
+func chooseUnknown(candidates []Candidate, measurements []Snapshot, indices []int, counter uint64) int {
 	if len(indices) == 0 {
 		return -1
 	}
 	start := int((counter - 1) % uint64(len(indices)))
 	chosen := indices[start]
 	weight := func(i int) float64 {
-		measure := quality[candidates[i].Origin]
+		measure := measurementFor(measurements, candidates[i].Origin)
 		// Prefer less-sampled origins, but avoid hammering an origin with
 		// repeated failures. Active streams provide a tie-break/penalty.
 		return float64(measure.Samples) + 0.10*measure.RecentFailurePct +

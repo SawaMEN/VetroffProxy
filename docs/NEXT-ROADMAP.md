@@ -230,3 +230,24 @@ preserving TCP half-close and UDP v2 framing. Add a bounded external
 backend and a separate gomobile TUN entry point; retain the existing Go
 backend and do not activate Necko by default. Local tests are not proof
 of device routing, native interop, or leak prevention.
+
+## Twenty-fourth increment: reduce adaptive node scheduler allocations
+
+Replace per-selection temporary candidate slices and measurement map with
+one traversal, bounded stack scratch space for the typical eight-node pool,
+and a scan of the existing bounded monitor snapshot. Preserve cooldown,
+tie ordering, sampling, hysteresis and authorization policy. Test zero
+selector allocations for eight nodes, duplicate measurements and larger
+candidate pools; add a benchmark. End-to-end CPU/RSS gains require paired
+measurement, including the caller's snapshot allocation.
+
+## Twenty-fifth increment: allocation-light quality snapshots
+
+The adaptive scheduler now copies passive quality into caller-owned scratch
+space and skips sorting and transfer-rate computation on the setup path.
+Public node diagnostics retain their existing sorted, rate-bearing snapshot.
+The usual eight-node profile also reuses candidate scratch storage rather
+than allocating an endpoint list. Larger pools retain ordinary slice growth.
+A regression test compares quality fields and verifies storage independence
+and zero allocation with sufficient snapshot capacity. No claim is made
+about total connection allocations or measured device battery usage.
