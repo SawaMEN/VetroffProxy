@@ -360,3 +360,12 @@ QUIC error, all measured UDP matching the port-53 subset. Add aggregate
 UDP/443 attempts, failures and relayed payload to the native diagnostic
 snapshot and Android report; retain older report compatibility. No change
 to the transport, routing or TLS policy. Device confirmation outstanding.
+
+## Integration 0.14 device checkpoint
+
+Record positive user-reported IPv4-only application connectivity and
+clean lifecycle. UDP/443 stream-open failures remain (78 of 86 attempts),
+with no relayed UDP/443 bytes; root cause and browser fallback are not
+confirmed. Keep working APK behavior unchanged; further qualification
+requires controlled UDP evidence, sustained device tests, dual-stack
+checks, and review of the independent Gecko source build failure.

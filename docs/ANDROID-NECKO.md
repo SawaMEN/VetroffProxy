@@ -745,3 +745,25 @@ relayed payload. These are not QUIC parsing or proof of remote delivery.
 No destination addresses or payload are recorded, and routing and TLS
 policy remain unchanged. Compare browser behavior with QUIC enabled and
 disabled, if the browser exposes that setting, before drawing conclusions.
+
+## Integration 0.14 device result
+
+The tester reported normal application/site operation in IPv4-only mode.
+The report confirmed remote HTTPS preflight and clean local VPN lifecycle
+through normal worker process exit (reason 1, status 0). The runtime
+shutdown delegate was not observed.
+
+TCP4 TX 603909/RX 8459484; UDP4 TX 427/RX 836, equal to the port-53
+subset; IPv6 counters were zero. UDP/443 forwarder attempts 86, rejected 0,
+open_failed 78, send_failed 0, receive_ended 0, TX/RX 0. No application
+UDP/443 relay payload was recorded. The other eight attempts are not
+confirmed successful (some may have been in progress or canceled).
+A TCP browser fallback is plausible but not demonstrated by the counters.
+The result establishes positive user-reported functionality in this mode,
+not general UDP, QUIC, DNS integrity, dual-stack or leak qualification.
+
+The formatting-only follow-up 0095e76e passed 14 of 15 workflow runs;
+the separate fresh Gecko source experiment failed. The tested 0.14 APK
+was built successfully from 45b6b1cd. Preserve this working diagnostic
+baseline and keep further native UDP investigations separate from claims
+of production readiness.
