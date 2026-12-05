@@ -1,0 +1,114 @@
+name: Android Necko integrated API
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/select_necko_android_input.sh'
+      - 'host/tun/**'
+      - 'scripts/export_necko_module.py'
+      - 'experiments/firefox-necko/client.js'
+      - 'android/necko-integration/**'
+      - 'android/necko-host/**'
+      - 'scripts/check_necko_smoke_module.py'
+      - '.github/workflows/necko-android-integration.yml'
+  workflow_dispatch:
+    inputs:
+      module_run_id:
+        description: 'Successful pinned module-enabled native build'
+        required: false
+        type: string
+        default: '47553833180'
+      tun_run_id:
+        description: 'Successful native TUN AAR build'
+        required: false
+        type: string
+        default: 'auto'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 210
+    env:
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      # Verified schema-2 native build. Exact source/module digest checks
+      # remain mandatory; choose auto when rebuilding the module.
+      MODULE_RUN_ID: ${{ inputs.module_run_id || '47553833180' }}
+      TUN_RUN_ID: ${{ inputs.tun_run_id || 'auto' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Resolve verified native inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/select_necko_android_input.sh necko-android-experiment.yml "$MODULE_RUN_ID" MODULE_RUN_ID
+          bash scripts/select_necko_android_input.sh android-tun.yml "$TUN_RUN_ID" TUN_RUN_ID
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-necko-geckoview-module-unqualified
+          run-id: ${{ env.MODULE_RUN_ID }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: build/integration/gecko
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-necko-build-provenance
+          run-id: ${{ env.MODULE_RUN_ID }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: build/integration/provenance
+      - uses: actions/download-artifact@v4
+        with:
+          name: vetroff-native-tun-android-arm64
+          run-id: ${{ env.TUN_RUN_ID }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: build/integration/tun
+      - name: Test experimental dual-stack route plan
+        run: |
+          set -euo pipefail
+          mkdir -p build/route-plan-test
+          javac --release 8 -d build/route-plan-test \
+            android/necko-integration/src/main/java/com/vetroff/necko/integration/VpnRoutePlan.java \
+            android/necko-integration/src/test/java/com/vetroff/necko/integration/VpnRoutePlanTest.java
+          java -cp build/route-plan-test com.vetroff.necko.integration.VpnRoutePlanTest
+      - name: Verify native inputs and compile same-revision integration
+        run: |
+          set -euo pipefail
+          ROOT="$PWD/build/integration"
+          python3 scripts/check_necko_smoke_module.py "$ROOT/gecko/geckoview-android-arm64.aar" "$ROOT/provenance/provenance.json"
+          python3 scripts/export_necko_module.py --out "$ROOT/expected-module.mjs"
+          expected=$(sha256sum "$ROOT/expected-module.mjs" | cut -d' ' -f1)
+          jq -e --arg digest "$expected" '.embedded_module.sha256 == $digest' "$ROOT/provenance/provenance.json"
+          (cd "$ROOT/tun" && sha256sum --check SHA256SUMS)
+          unzip -p "$ROOT/gecko/geckoview-android-arm64.aar" classes.jar > "$ROOT/gecko-api.jar"
+          unzip -p "$ROOT/tun/vetroff-tun-android-arm64.aar" classes.jar > "$ROOT/tun-api.jar"
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          PLATFORM="$(find "$SDK/platforms" -name android.jar -type f | sort -V | tail -n 1)"
+          test -f "$PLATFORM"
+          CP="$ROOT/gecko-api.jar:$ROOT/tun-api.jar:$PLATFORM"
+          mkdir -p "$ROOT/classes" "$ROOT/consumer" "$ROOT/dist"
+          javac -proc:none --release 8 -cp "$CP" -d "$ROOT/classes" \
+            android/necko-host/src/main/java/com/vetroff/necko/*.java \
+            host/tun/android-host/src/main/java/com/vetroff/androidhost/*.java \
+            android/necko-integration/src/main/java/com/vetroff/necko/integration/*.java
+          jar --create --file "$ROOT/dist/vetroff-necko-integration-experimental.jar" -C "$ROOT/classes" com
+          javac -proc:none --release 8 \
+            -cp "$CP:$ROOT/dist/vetroff-necko-integration-experimental.jar" \
+            -d "$ROOT/consumer" android/necko-integration/consumer-smoke/IntegratedApiSmoke.java
+          (cd "$ROOT/dist" && sha256sum *.jar > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vetroff-necko-integration-experimental
+          path: build/integration/dist/
+          if-no-files-found: error
+          retention-days: 7

@@ -122,3 +122,24 @@ drops its stage references after terminal cleanup. The application still
 owns VPN permission and routing, and supplies its Gecko lifecycle adapters.
 The workflow compiles an external consumer against both packaged libraries;
 pure JVM tests exercise resource release and ambiguous acquisition.
+
+## Read-only canonical profile inspection
+
+Androidtun.inspectNeckoProfile(link) reuses the canonical profile decoder
+and returns a JSON report (schema 1) with transport, server count, explicit
+identity requirements and fixed compatibility blocker labels. No link,
+endpoint, username, password, SNI or pin value is returned. Malformed
+profiles return a sanitized error. The current Android bridge remains
+unqualified for TLS 1.3-only policy and VPN traffic; vpn_ready is always
+false. A valid link is not permission to drop unsupported options. Do not
+convert the report into a manual listener configuration. The new method
+requires an updated native TUN AAR; older diagnostic APKs cannot call it.
+
+## Transient schema-2 profile conversion
+
+Androidtun.decodeNeckoProfile(link) returns a sensitive native object,
+not a redacted report. It preserves supported endpoint, credentials,
+transport and identity settings. Do not log or persist the object or
+its values. Unsupported non-default options are rejected. The Java
+integration adapter uses the identity-aware constructor and must never
+fall back to schema 1. This API requires a new native TUN AAR.

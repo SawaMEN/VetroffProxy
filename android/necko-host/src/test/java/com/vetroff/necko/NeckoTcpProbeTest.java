@@ -1,6 +1,7 @@
 package com.vetroff.necko;
 
 import java.io.DataInputStream;
+import java.io.ByteArrayInputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -29,7 +30,18 @@ public final class NeckoTcpProbeTest {
         check("remote-connect-rejected", 2);
         check("socks-invalid-reply", 3);
         check("target-tls-failed", 4);
-        System.out.println("TCP probe rejection tests passed (5 socket cases)");
+        for (String line : new String[]{"HTTP/1.1 200 OK\r\n", "HTTP/1.0 404 Not Found\r\n",
+                "HTTP/1.1 503 Service Unavailable\r\n"}) {
+            if (!NeckoTcpProbe.validHttpStatus(new ByteArrayInputStream(
+                    line.getBytes(StandardCharsets.US_ASCII)))) throw new AssertionError("Valid HTTP response rejected");
+        }
+        for (String line : new String[]{"", "HTTP/1.1 200 OK\n", "HTTP/1.1 100 Continue\r\n",
+                "HTTP/1.1 999 Invalid\r\n", "HTTP/2 200 OK\r\n", "HTTP/1.1 200\rX",
+                "HTTP/1.1 200 " + new String(new char[512]).replace('\0', 'x') + "\r\n"}) {
+            if (NeckoTcpProbe.validHttpStatus(new ByteArrayInputStream(
+                    line.getBytes(StandardCharsets.US_ASCII)))) throw new AssertionError("Invalid HTTP response accepted");
+        }
+        System.out.println("TCP probe tests passed (5 socket cases and 10 HTTP status cases)");
     }
 
     private static void check(String expected, int scenario) throws Exception {

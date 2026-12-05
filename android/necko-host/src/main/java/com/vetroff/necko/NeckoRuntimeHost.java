@@ -9,6 +9,8 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.system.ErrnoException;
+import android.system.Os;
 import org.mozilla.gecko.GeckoThread;
 import org.mozilla.gecko.EventDispatcher;
 import org.mozilla.gecko.util.GeckoBundle;
@@ -26,6 +28,7 @@ public final class NeckoRuntimeHost {
     private GeckoRuntime runtime;
     private Context applicationContext;
     private boolean transportClaimed;
+    private volatile String transportCheckpoint = "not-dispatched";
     private boolean shutdownRequested;
     private final RuntimeLifecycle lifecycle = new RuntimeLifecycle();
     private final Handler lifecycleHandler = new Handler(Looper.getMainLooper());
@@ -188,10 +191,12 @@ public final class NeckoRuntimeHost {
      */
     public GeckoResult<GeckoBundle> startTransport(NeckoTransportConfig config) {
         requireMainThread();
+        transportCheckpoint = "checking-host";
         if (config == null || transportClaimed || !state().equals("runtime-ready")
                 || runtime == null || Build.VERSION.SDK_INT < 28
                 || !Application.getProcessName().equals(
                         applicationContext.getPackageName() + ":vetroff_necko")) {
+            transportCheckpoint = "host-rejected";
             throw new IllegalStateException("Dedicated experimental runtime required");
         }
         ConnectivityManager manager = applicationContext.getSystemService(ConnectivityManager.class);
@@ -199,19 +204,51 @@ public final class NeckoRuntimeHost {
         NetworkCapabilities capabilities = active == null ? null
                 : manager.getNetworkCapabilities(active);
         if (capabilities == null || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+            transportCheckpoint = "network-rejected";
             throw new IllegalStateException("Non-VPN network required");
         }
         transportClaimed = true;
-        return EventDispatcher.getInstance().queryBundle("Vetroff:TransportStart", config.toBundle());
+        if (config.transportSchema() == 2) {
+            // The patched NSS API is gated by this existing dedicated-helper
+            // marker. Only set it after checking the private process, runtime,
+            // and non-VPN network. Never set it for a browser/UI process or
+            // from untrusted profile input. Native registration still rejects
+            // late/conflicting policy changes and verifies PKI plus any pin.
+            transportCheckpoint = "identity-marker-setting";
+            try {
+                String root = applicationContext.getFilesDir().getAbsolutePath();
+                Os.setenv("VETROFF_FIREVETROFF_ROOT", root, true);
+                if (!root.equals(Os.getenv("VETROFF_FIREVETROFF_ROOT"))) {
+                    throw new IllegalStateException("Native identity marker unavailable");
+                }
+            } catch (ErrnoException | RuntimeException failure) {
+                transportCheckpoint = "identity-marker-failed";
+                throw new IllegalStateException("Native identity marker unavailable");
+            }
+            transportCheckpoint = "identity-marker-set";
+        }
+        GeckoResult<GeckoBundle> result = EventDispatcher.getInstance().queryBundle(
+                "Vetroff:TransportStart", config.toBundle());
+        transportCheckpoint = "native-start-dispatched";
+        return result;
+    }
+
+    /** Fixed process-local diagnostic label; never includes input or errors. */
+    public String transportCheckpoint() {
+        return transportCheckpoint;
     }
 
     /** Stop the experimental listener. Runtime restart requires a new process. */
     public GeckoResult<GeckoBundle> stopTransport() {
         requireMainThread();
+        transportCheckpoint = "checking-stop";
         if (!transportClaimed || runtime == null || !state().equals("runtime-ready")) {
+            transportCheckpoint = "stop-host-rejected";
             throw new IllegalStateException("Transport not started");
         }
-        return EventDispatcher.getInstance().queryBundle("Vetroff:TransportStop");
+        GeckoResult<GeckoBundle> result = EventDispatcher.getInstance().queryBundle("Vetroff:TransportStop");
+        transportCheckpoint = "native-stop-dispatched";
+        return result;
     }
 
     /** Native delegate confirmation, independent of the retained failure state. */

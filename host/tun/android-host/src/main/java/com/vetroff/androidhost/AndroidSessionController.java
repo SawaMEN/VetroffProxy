@@ -4,6 +4,7 @@ import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import com.vetroff.androidtun.Session;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Worker-side Android resource adapter. The caller retains VpnService consent,
@@ -23,10 +24,17 @@ public final class AndroidSessionController {
     }
 
     private final SessionController controller;
+    private final AtomicReference<Session> liveNative = new AtomicReference<>();
 
     public AndroidSessionController(SessionController.Stage runtime,
             SessionController.Stage listener, DescriptorFactory descriptor,
             NativeStarter nativeStarter) {
+        this(runtime, listener, descriptor, nativeStarter, (stage, phase) -> {});
+    }
+
+    public AndroidSessionController(SessionController.Stage runtime,
+            SessionController.Stage listener, DescriptorFactory descriptor,
+            NativeStarter nativeStarter, SessionController.StageObserver observer) {
         Objects.requireNonNull(descriptor);
         Objects.requireNonNull(nativeStarter);
         OwnedResourceStage<ParcelFileDescriptor> tunDescriptor = new OwnedResourceStage<>(
@@ -40,13 +48,15 @@ public final class AndroidSessionController {
                 if (!nativeSession.get().running()) {
                     throw new IllegalStateException("Native session not running");
                 }
+                liveNative.set(nativeSession.get());
             }
 
             @Override public void stop() throws Exception {
+                liveNative.set(null);
                 nativeSession.stop();
             }
         };
-        controller = new SessionController(runtime, listener, tunDescriptor, checkedSession);
+        controller = new SessionController(runtime, listener, tunDescriptor, checkedSession, observer);
     }
 
     private static void requireWorker() {
@@ -58,6 +68,20 @@ public final class AndroidSessionController {
     /** Local controller state, not a remote connection health check. */
     public String state() {
         return controller.state();
+    }
+
+    /** Worker-side native liveness snapshot, not remote reachability. */
+    public boolean nativeRunning() {
+        requireWorker();
+        Session session = liveNative.get();
+        return session != null && session.running();
+    }
+
+    /** Worker-side aggregate traffic snapshot. */
+    public String trafficJSON() {
+        requireWorker();
+        Session session = liveNative.get();
+        return session == null ? "{}" : session.trafficJSON();
     }
 
     public String start() {

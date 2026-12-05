@@ -1,6 +1,8 @@
 package com.vetroff.necko;
 
 import java.io.DataInputStream;
+import java.io.InputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
@@ -29,6 +31,15 @@ public final class NeckoTcpProbe {
 
     /** Fixed status only, no target, token, or exception text in output. */
     public static String run(int port, String token, String target) {
+        return run(port, token, target, false);
+    }
+
+    /** Verify TLS and receive an HTTP status line over the same tunneled socket. */
+    public static String runHttps(int port, String token, String target) {
+        return run(port, token, target, true);
+    }
+
+    private static String run(int port, String token, String target, boolean https) {
         if (port < 1 || port > 65535 || token == null || !token.matches("[0-9a-f]{32}")
                 || !validTarget(target)) {
             return "invalid-probe-configuration";
@@ -80,12 +91,40 @@ public final class NeckoTcpProbe {
                 params.setEndpointIdentificationAlgorithm("HTTPS");
                 tls.setSSLParameters(params);
                 tls.startHandshake();
-                return "tcp-tls-ok";
+                if (!https) return "tcp-tls-ok";
+                phase = "target-https";
+                // No credentials, redirects, cookies or response bodies.
+                String request = "HEAD / HTTP/1.1\r\nHost: " + target
+                        + "\r\nConnection: close\r\n\r\n";
+                OutputStream httpsOut = tls.getOutputStream();
+                httpsOut.write(request.getBytes(StandardCharsets.US_ASCII));
+                httpsOut.flush();
+                return validHttpStatus(tls.getInputStream())
+                        ? "tcp-https-ok" : "target-http-invalid-reply";
             }
         } catch (IOException | RuntimeException failure) {
             return phase + "-failed";
         } finally {
             timer.shutdownNow();
         }
+    }
+
+    /** Bounded HTTP/1.x status line; never expose or store remote text. */
+    static boolean validHttpStatus(InputStream input) throws IOException {
+        ByteArrayOutputStream line = new ByteArrayOutputStream(128);
+        for (int i = 0; i < 512; i++) {
+            int value = input.read();
+            if (value == -1) return false;
+            if (value == '\r') {
+                if (input.read() != '\n') return false;
+                String status = new String(line.toByteArray(), StandardCharsets.US_ASCII);
+                // Only a final HTTP status (including error responses) proves
+                // bidirectional application data; an interim 1xx does not.
+                return status.matches("HTTP/1\\.[01] [2-5][0-9]{2}(?: [ -~]*)?");
+            }
+            if (value < 32 || value > 126) return false;
+            line.write(value);
+        }
+        return false;
     }
 }

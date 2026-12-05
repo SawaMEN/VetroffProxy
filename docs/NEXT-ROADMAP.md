@@ -251,3 +251,148 @@ than allocating an endpoint list. Larger pools retain ordinary slice growth.
 A regression test compares quality fields and verifies storage independence
 and zero allocation with sufficient snapshot capacity. No claim is made
 about total connection allocations or measured device battery usage.
+
+## Twenty-sixth increment: experimental Android composition API
+
+Compose existing one-shot Java ownership adapters in a separate integration
+module and add a compile-only packaged API check against verified native
+artifacts. Keep device routing and consent host-owned. Native transport
+qualification, network-change handling at the app layer and device tests
+remain outstanding; the integration module is experimental.
+
+## Twenty-seventh increment: Android device lifecycle evidence and VPN descriptor
+
+Integration 0.7 returned local-start-and-clean-exit-ok on the user's
+smartphone. Add an explicitly experimental authorized VpnService descriptor
+adapter with dual-stack route plan and one-shot acquisition. No live VPN
+service is installed yet; profile trust, remote traffic, device routing and
+network change handling remain outstanding.
+
+## Twenty-eighth increment: fail-closed Android profile inspection
+
+Reuse the canonical share-link decoder through a new gomobile inspection
+method. Return a redacted compatibility report rather than silently
+discarding unsupported trust or protocol settings. Native identity bridge,
+new artifact, certificate tests and live Android VPN remain outstanding.
+
+## Twenty-ninth increment: versioned Android identity request
+
+Add a separate identity-aware request schema with canonical SNI and SPKI
+inputs and mandatory TLS 1.3 policy. Retain the old manual diagnostic
+schema, reject downgraded acknowledgements, and keep the VPN gate false.
+Native module rebuild, canonical profile conversion and on-device trust
+verification are required before enabling a VPN.
+
+## Thirtieth increment: canonical profile conversion and integration input
+
+Add strict transient conversion to the identity-aware listener and a
+paste-only profile field in integration 0.8. Require matching successful
+PR native build inputs. No actual TLS connection or VPN routing is
+qualified by a successful local lifecycle test.
+
+## Thirty-first increment: schema-2 device startup correction
+
+Record the device's listener startup failure. Supply the existing native
+dedicated-helper marker only in the authorized experimental process,
+verify the module schema and record sanitized listener phase labels.
+Reuse the verified schema-2 AAR with unchanged integrity checks. Device
+confirmation is required; no real TLS/traffic or VPN success is claimed.
+
+## Thirty-second increment: verified remote HTTPS before descriptor startup
+
+Record the confirmed 0.9 device local lifecycle. Add a schema-2 HTTPS
+probe using authenticated loopback SOCKS, verified target TLS and a
+bounded HTTP status line. Keep the local-only test and fail closed before
+descriptor acquisition on a failed remote probe. Reuse unchanged Gecko
+AAR. Real device probe and negative outer identity tests are outstanding.
+
+## Thirty-third increment: explicitly consented system VPN experiment
+
+Record the confirmed 0.10 HTTPS probe on the device. Add a dedicated
+process, foreground VpnService experiment with in-memory handoff,
+remote HTTPS gate, dual-stack routes, explicit DNS, UDP enabled,
+local native liveness and underlying-network monitoring, cancellation
+and a five-minute limit. Keep local-only mode. No production VPN or
+leak protection qualification. Verify actual TCP/UDP/DNS on device.
+
+## Thirty-fourth increment (follow-up): VPN lifecycle policy tests
+
+Prepare cancellation and revocation hardening on a separate follow-up
+branch while 0.11 builds. Add deterministic pure-JVM checks without
+native compilation. Preserve conservative device qualification and
+distinguish local VPN lifecycle from actual routed traffic.
+
+## Thirty-fifth increment: Android routed traffic observation
+
+Record successful 0.11 system VPN lifecycle and reported browser
+connectivity. Incorporate the tested follow-up lifecycle policy.
+Add optional atomic payload counters for TCP/UDP by IP family and
+port-53 subset, native snapshot API, live UI and pre-stop report.
+Add bounded user-selected VPN duration. Device verification remains
+required; the counters do not establish DNS integrity or leak freedom.
+
+## Thirty-sixth increment: isolate IPv6/DNS failures
+
+Record 0.12 device counters and partial application failure.
+Add explicit IPv4-only versus dual-stack VPN route policy and consistent
+DNS configuration. Default to IPv4-only for the next diagnostic; keep
+dual-stack opt-in. Correct the misleading traffic summary and test
+both address-family plans. Device comparison is outstanding.
+
+## Thirty-seventh increment: accurate diagnostic traffic evidence
+
+Require all five distinct nonnegative signed-64-bit relay counter pairs before
+classifying a final snapshot as complete. Distinguish zero payload from nonzero
+payload, partial or malformed counters and missing observations. Report a failed
+final snapshot even if an earlier live snapshot was available. Local lifecycle
+classification remains separate. These checks do not qualify DNS, IPv6 or leaks;
+0.13 device comparison remains outstanding.
+
+The regression fixture now uses actual line delimiters and checks that
+complete and zero snapshots preserve local lifecycle classification. Publish
+all five final counter lines in a single atomic report write rather than
+five separate fsync/rename operations. Device routing remains unqualified.
+
+## Thirty-eighth increment: UDP/443 diagnostic observations
+
+Record the IPv4-only 0.13 device evidence: intermittent browser traffic,
+QUIC error, all measured UDP matching the port-53 subset. Add aggregate
+UDP/443 attempts, failures and relayed payload to the native diagnostic
+snapshot and Android report; retain older report compatibility. No change
+to the transport, routing or TLS policy. Device confirmation outstanding.
+
+## Integration 0.14 device checkpoint
+
+Record positive user-reported IPv4-only application connectivity and
+clean lifecycle. UDP/443 stream-open failures remain (78 of 86 attempts),
+with no relayed UDP/443 bytes; root cause and browser fallback are not
+confirmed. Keep working APK behavior unchanged; further qualification
+requires controlled UDP evidence, sustained device tests, dual-stack
+checks, and review of the independent Gecko source build failure.
+
+## Thirty-ninth increment: reproducible Android source-build diagnostics
+
+The fresh Gecko build at 0095e76e failed in the Gradle JNI-wrapper export
+step. Earlier optional PyYAML installation warnings did not stop bootstrap;
+the actual Gradle failure cause remains unconfirmed. Use a workspace-local
+Gradle home, cache only revision-keyed dependency downloads and wrapper
+distributions, and retain daemon logs and build-environment diagnostics on
+failure. Do not cache native object directories, bypass integrity checks,
+or change the tested 0.14 runtime. A new source build must verify the result.
+
+## Fortieth increment: classify UDP opening results
+
+Expose fixed aggregate UDP/443 opening result categories in 0.15 and add
+local fixture and report parser tests. Preserve 0.14 transport behavior;
+no fallback, retry or admission change. Real-device comparison pending.
+
+## Protocol-core cleanup checkpoint
+
+Keep the Go protocol SDK independent of application and TUN layers. Remove
+an orphaned `undefined` note and the formatter targeting a retired branch.
+Validate UDP frame layout without constructing address strings solely for
+validation. Explicitly strip Go Android libraries and report their sizes,
+excluding the unrelated standalone smoke activity from integration APK
+compilation. Preserve historical evidence, licenses, wire contract and
+supported public interfaces. Actual size savings and performance require
+build/benchmark evidence; Android diagnostics are not the deliverable.

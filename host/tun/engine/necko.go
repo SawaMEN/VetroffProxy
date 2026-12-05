@@ -283,6 +283,9 @@ func (b *NeckoBackend) DialContext(ctx context.Context, network, address string)
 	return conn, nil
 }
 
+var errNeckoUDPRejected = errors.New("Necko UDP stream rejected")
+
+// A rejected private UDP operation is distinct from a broken IPC connection.
 type neckoDatagrams struct {
 	conn  *neckoConn
 	stop  func() bool
@@ -297,7 +300,7 @@ func (b *NeckoBackend) OpenDatagrams(ctx context.Context) (DatagramStream, error
 			return err
 		}
 		if reply != [4]byte{5, 0, 0, 0} {
-			return errors.New("Necko UDP stream rejected")
+			return errNeckoUDPRejected
 		}
 		return nil
 	})

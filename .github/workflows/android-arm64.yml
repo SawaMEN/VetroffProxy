@@ -106,8 +106,10 @@ jobs:
           NAME="vetroff_${VERSION}_android_arm64-v8a"
           "$(go env GOPATH)/bin/gomobile" bind \
             -target=android/arm64 -androidapi 24 -javapkg com.vetroff \
-            -trimpath -o "dist/$NAME.aar" ./android/sdk
+            -trimpath -ldflags="-s -w" -o "dist/$NAME.aar" ./android/sdk
           python3 scripts/check_android_aar.py "dist/$NAME.aar"
+          printf 'Protocol SDK AAR bytes: %s\n' "$(wc -c < "dist/$NAME.aar")"
+          unzip -l "dist/$NAME.aar" jni/arm64-v8a/libgojni.so
           # Compile an external consumer against the actual generated API,
           # rather than relying only on Go tests or class-file names.
           API_TEST="$(mktemp -d)"

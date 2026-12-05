@@ -3,8 +3,14 @@ name: Android Necko diagnostic APK
 on:
   pull_request:
     paths:
+      - 'scripts/select_necko_android_input.sh'
+      - 'host/tun/**'
+      - 'scripts/export_necko_module.py'
+      - 'experiments/firefox-necko/client.js'
       - 'android/necko-smoke-app/**'
       - 'android/necko-host/**'
+      - 'android/necko-integration/**'
+      - 'host/tun/android-host/**'
       - '.github/workflows/necko-android-smoke-apk.yml'
       - 'scripts/check_necko_smoke_module.py'
       - 'scripts/test_check_necko_smoke_module.py'
@@ -14,7 +20,15 @@ on:
         description: 'Successful native build run ID; legacy selects the older diagnostic AAR'
         type: string
         required: false
-        default: '47375394628'
+        default: '47553833180'
+      integration_probe:
+        description: 'Build local integrated lifecycle APK (no VPN routes)'
+        type: boolean
+        default: false
+      tun_run_id:
+        description: 'Successful native TUN AAR build for integration APK'
+        type: string
+        default: 'auto'
       transport_probe:
         description: 'Enable one-shot TCP/UDP probe with a matching transport-control native build'
         type: boolean
@@ -27,9 +41,14 @@ permissions:
 jobs:
   assemble:
     runs-on: ubuntu-24.04
-    timeout-minutes: 95
+    timeout-minutes: 210
     env:
-      MODULE_RUN_ID: ${{ inputs.module_run_id || '47375394628' }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      # Verified schema-2 native build. Exact source/module digest checks
+      # remain mandatory; choose auto when rebuilding the module.
+      MODULE_RUN_ID: ${{ inputs.module_run_id || '47553833180' }}
+      INTEGRATION_EXPECTED: ${{ github.event_name == 'pull_request' || inputs.integration_probe }}
+      TUN_RUN_ID: ${{ inputs.tun_run_id || 'auto' }}
       TRANSPORT_EXPECTED: ${{ github.event_name == 'pull_request' || inputs.transport_probe }}
     steps:
       - uses: actions/checkout@v4
@@ -41,27 +60,14 @@ jobs:
           java-version: '17'
       - name: Test module artifact verification
         run: python3 -m unittest discover -s scripts -p 'test_check_necko_smoke_module.py' -v
-      - name: Wait for and validate selected native build
+      - name: Resolve verified Gecko input
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
           if [[ "$MODULE_RUN_ID" == legacy ]]; then
             test "$TRANSPORT_EXPECTED" == false
-            exit 0
           fi
-          [[ "$MODULE_RUN_ID" =~ ^[0-9]+$ ]]
-          for attempt in $(seq 1 120); do
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$MODULE_RUN_ID" > "$RUNNER_TEMP/native-run.json"
-            jq -e '.path == ".github/workflows/necko-android-experiment.yml"' "$RUNNER_TEMP/native-run.json"
-            if jq -e '.status == "completed"' "$RUNNER_TEMP/native-run.json" >/dev/null; then
-              jq -e '.conclusion == "success"' "$RUNNER_TEMP/native-run.json"
-              exit 0
-            fi
-            sleep 30
-          done
-          echo "Selected native build did not complete within the bounded wait"
-          exit 1
+          bash scripts/select_necko_android_input.sh necko-android-experiment.yml "$MODULE_RUN_ID" MODULE_RUN_ID
       - uses: actions/download-artifact@v4
         if: ${{ env.MODULE_RUN_ID == 'legacy' }}
         with:
@@ -96,6 +102,27 @@ jobs:
             expected=$(sha256sum "$RUNNER_TEMP/expected-module.mjs" | cut -d' ' -f1)
             jq -e --arg digest "$expected" '.embedded_module.sha256 == $digest' native-provenance/provenance.json
           fi
+      - name: Resolve verified TUN input
+        if: ${{ env.INTEGRATION_EXPECTED == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$TRANSPORT_EXPECTED" == true
+          bash scripts/select_necko_android_input.sh android-tun.yml "$TUN_RUN_ID" TUN_RUN_ID
+      - uses: actions/download-artifact@v4
+        if: ${{ env.INTEGRATION_EXPECTED == 'true' }}
+        with:
+          name: vetroff-native-tun-android-arm64
+          run-id: ${{ env.TUN_RUN_ID }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: tun-artifact
+      - name: Verify native TUN input
+        if: ${{ env.INTEGRATION_EXPECTED == 'true' }}
+        run: |
+          set -euo pipefail
+          (cd tun-artifact && sha256sum --check SHA256SUMS)
+          cp tun-artifact/vetroff-tun-android-arm64.aar android/necko-smoke-app/libs/
       - uses: actions/cache@v4
         with:
           path: |
@@ -130,7 +157,7 @@ jobs:
           test -f libs/geckoview-android-arm64.aar
           # Retry only temporary Maven HTTP failures, not compiler errors.
           for attempt in 1 2 3; do
-            if gradle --no-daemon "-PmoduleExpected=$MODULE_EXPECTED" "-PtransportExpected=$TRANSPORT_EXPECTED" assembleDebug > "$RUNNER_TEMP/necko-gradle.log" 2>&1; then
+            if gradle --no-daemon "-PmoduleExpected=$MODULE_EXPECTED" "-PtransportExpected=$TRANSPORT_EXPECTED" "-PintegrationExpected=$INTEGRATION_EXPECTED" assembleDebug > "$RUNNER_TEMP/necko-gradle.log" 2>&1; then
               cat "$RUNNER_TEMP/necko-gradle.log"
               break
             fi
@@ -145,17 +172,20 @@ jobs:
           mkdir -p dist
           cp "$APK" dist/vetroff-necko-smoke-arm64-debug.apk
           python3 - <<'PY'
+          import os
           import zipfile
           with zipfile.ZipFile("dist/vetroff-necko-smoke-arm64-debug.apk") as apk:
               native = [n for n in apk.namelist() if n.startswith("lib/") and n.endswith(".so")]
               assert native and all(n.startswith("lib/arm64-v8a/") for n in native)
               assert "lib/arm64-v8a/libxul.so" in native
               assert "lib/arm64-v8a/libmozglue.so" in native
+              if os.environ["INTEGRATION_EXPECTED"] == "true":
+                  assert "lib/arm64-v8a/libgojni.so" in native
           PY
           (cd dist && sha256sum *.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.TRANSPORT_EXPECTED == 'true' && 'vetroff-necko-transport-smoke-arm64-debug' || (env.MODULE_RUN_ID != 'legacy' && 'vetroff-necko-module-smoke-arm64-debug' || 'vetroff-necko-smoke-arm64-debug') }}
+          name: ${{ env.INTEGRATION_EXPECTED == 'true' && 'vetroff-necko-integration-smoke-arm64-debug' || (env.TRANSPORT_EXPECTED == 'true' && 'vetroff-necko-transport-smoke-arm64-debug' || (env.MODULE_RUN_ID != 'legacy' && 'vetroff-necko-module-smoke-arm64-debug' || 'vetroff-necko-smoke-arm64-debug')) }}
           path: android/necko-smoke-app/dist/
           if-no-files-found: error
           retention-days: 7

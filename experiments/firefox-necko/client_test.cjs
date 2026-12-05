@@ -406,12 +406,35 @@ test('exported shared module imports without launching the standalone helper', a
       assert.equal(replies.at(-1), 'transport-start-failed');
       failed.onEvent('Vetroff:TransportStart', config, callback);
       assert.equal(replies.at(-1), 'transport-already-claimed');
+      const pinned = {...config, schema: 2, serverName: 'identity.example',
+        spkiPin: 'sha256/' + Buffer.alloc(32).toString('base64'), requireTls13: true};
+      const identityControl = loaded.makeAndroidTransportControl((cfg, report) => {
+        assert.equal(cfg.server_name, pinned.serverName);
+        assert.equal(cfg.pin_sha256, pinned.spkiPin);
+        assert.equal(cfg.require_tls13, true);
+        report({type: 'ready', listen: '127.0.0.1:12345'});
+        return {isStopped: () => false, stop() {}};
+      });
+      for (const bad of [{...pinned, schema: 1}, {...pinned, schema: 3},
+        {...pinned, serverName: '127.0.0.1'}, {...pinned, serverName: 'bad/path'},
+        {...pinned, spkiPin: 'sha256/' + 'A'.repeat(42) + 'B='},
+        {...pinned, requireTls13: false}, {...pinned, ca_pem: 'custom'},
+        {...pinned, spkiPin: undefined}]) {
+        identityControl.onEvent('Vetroff:TransportStart', bad, callback);
+        assert.equal(replies.at(-1), 'invalid-transport-configuration');
+      }
+      identityControl.onEvent('Vetroff:TransportStart', pinned, callback);
+      assert.deepEqual(replies.at(-1), {schema: 2, state: 'listener-ready',
+        port: 12345, vpnTransportAvailable: false, identityPolicyConfigured: true});
+      assert.ok(!JSON.stringify(replies).includes(pinned.spkiPin));
+      identityControl.onEvent('Vetroff:TransportStop', null, callback);
+      assert.deepEqual(replies.at(-1), {schema: 1, state: 'stopped'});
       let answer;
       loaded.VetroffModuleInfo.onEvent('Vetroff:ModuleInfo', null, {
         onSuccess(value) { answer = value; },
         onError() { assert.fail('module query failed'); }
       });
-      assert.deepEqual(answer, {schema: 1, module: 'VetroffRuntime', vpnTransportAvailable: false});
+      assert.deepEqual(answer, {schema: 1, module: 'VetroffRuntime', transportSchema: 2, vpnTransportAvailable: false});
       loaded.VetroffModuleInfo.onEvent('Vetroff:Unknown', null, {
         onSuccess() { assert.fail('unknown event accepted'); },
         onError(value) { assert.equal(value, 'unsupported module event'); }

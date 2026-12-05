@@ -3,7 +3,10 @@
 [Русский](README.md)
 
 TCP and UDP over HTTPS. The client exposes SOCKS5; the server forwards traffic.
-Use the `vetroff` CLI or Go library, without sing-box or Xray.
+VetroffProxy is an embeddable protocol core, not a standalone VPN client.
+The Go SDK is the primary interface; the `vetroff` CLI is a process adapter.
+The host owns TUN, routing, DNS, UI and VPN permissions. The Android APK
+in this repository is a diagnostic fixture, not a product.
 
 ## Quick start
 

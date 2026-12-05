@@ -34,16 +34,27 @@ export const VetroffModuleInfo = Object.freeze({
     callback.onSuccess({
       schema: 1,
       module: "VetroffRuntime",
+      transportSchema: 2,
       vpnTransportAvailable: false,
     });
   },
 });
 
-// Android's first transport-control contract deliberately excludes custom
-// trust, routing, discovery, and arbitrary scripts. The shared runtime
-// retains its native TLS verification and authenticated loopback listener.
+// Schema 1 remains the manual diagnostic. Schema 2 requires TLS 1.3 and
+// carries identity inputs to the existing native verifier. Neither schema
+// accepts custom trust roots, bypass settings, discovery or scripts.
+function validServerName(value) {
+  return typeof value === "string" && (value === "" ||
+    (value.length <= 253 && !/^[0-9.]+$/.test(value) &&
+      value.split(".").every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))));
+}
+
+function validSPKIPin(value) {
+  return typeof value === "string" && (value === "" ||
+    /^sha256\/[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/.test(value));
+}
 function androidTransportConfig(data) {
-  if (!data || typeof data !== "object" || data.schema !== 1 ||
+  if (!data || typeof data !== "object" || ![1, 2].includes(data.schema) ||
       typeof data.proxyHost !== "string" || data.proxyHost.length > 253 ||
       !data.proxyHost.split(".").every(label =>
         /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(label)) ||
@@ -59,11 +70,19 @@ function androidTransportConfig(data) {
   }
   const allowed = new Set(["schema", "proxyHost", "proxyPort", "authorization",
     "ipcToken", "transport", "maxConnections"]);
+  if (data.schema === 2) {
+    for (const key of ["serverName", "spkiPin", "requireTls13"]) allowed.add(key);
+    if (!validServerName(data.serverName) || !validSPKIPin(data.spkiPin) ||
+        data.requireTls13 !== true) throw new Error("invalid identity policy");
+  }
   if (Object.keys(data).some(key => !allowed.has(key))) {
     throw new Error("unsupported transport configuration");
   }
   return {
     proxy_host: data.proxyHost, proxy_port: data.proxyPort,
+    server_name: data.schema === 2 ? data.serverName : "",
+    pin_sha256: data.schema === 2 ? data.spkiPin : "",
+    require_tls13: data.schema === 2,
     authorization: data.authorization, socks_token: data.ipcToken,
     transport: data.transport, listen_port: 0,
     max_connections: data.maxConnections,
@@ -122,7 +141,10 @@ export function makeAndroidTransportControl(startRuntime) {
         }, "android-necko");
         if (!port || runtime.isStopped()) throw new Error("native listener unavailable");
         state = "listener-ready";
-        callback.onSuccess({schema: 1, state, port, vpnTransportAvailable: false});
+        const reply = {schema: data.schema, state, port, vpnTransportAvailable: false};
+        // Acknowledges configuration, not successful TLS or remote traffic.
+        if (data.schema === 2) reply.identityPolicyConfigured = true;
+        callback.onSuccess(reply);
       } catch {
         try { runtime?.stop(); } catch {}
         runtime = null;
