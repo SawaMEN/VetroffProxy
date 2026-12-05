@@ -28,8 +28,14 @@ public final class ExperimentalVpnDescriptorFactory
 
     public ExperimentalVpnDescriptorFactory(VpnService service, int mtu,
             InetAddress dns4, InetAddress dns6, BooleanSupplier revoked) {
+        this(service, mtu, dns4, dns6, true, revoked);
+    }
+
+    /** In IPv4-only mode Android blocks IPv6 for included apps; no allowFamily. */
+    public ExperimentalVpnDescriptorFactory(VpnService service, int mtu,
+            InetAddress dns4, InetAddress dns6, boolean ipv6, BooleanSupplier revoked) {
         this.service = Objects.requireNonNull(service);
-        this.plan = new VpnRoutePlan(mtu, dns4, dns6);
+        this.plan = new VpnRoutePlan(mtu, dns4, dns6, ipv6);
         this.revoked = Objects.requireNonNull(revoked);
     }
 
@@ -62,12 +68,14 @@ public final class ExperimentalVpnDescriptorFactory
                 .setMtu(plan.mtu)
                 .setBlocking(false)
                 .addAddress(VpnRoutePlan.IPV4_ADDRESS, 32)
-                .addAddress(VpnRoutePlan.IPV6_ADDRESS, 128)
                 .addRoute("0.0.0.0", 0)
-                .addRoute("::", 0)
                 .addDnsServer(plan.dns4)
-                .addDnsServer(plan.dns6)
                 .addDisallowedApplication(service.getPackageName());
+        if (plan.ipv6) {
+            builder.addAddress(VpnRoutePlan.IPV6_ADDRESS, 128)
+                    .addRoute("::", 0)
+                    .addDnsServer(plan.dns6);
+        }
         // No allowBypass, allowFamily, or automatic fallback.
         checkAuthorized();
         ParcelFileDescriptor descriptor = builder.establish();

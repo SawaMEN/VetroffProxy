@@ -709,3 +709,24 @@ datagram delivery. No new direct network probes or fallback.
 The excluded host UID cannot be used to prove routed application
 traffic. Use another application for device tests; verify IPv4, IPv6,
 UDP and DNS separately. No production leak guarantee.
+
+## Integration 0.12 device observation and 0.13 address-family experiment
+
+The device reported TCP4 TX 503904/RX 33124369, UDP4 TX 68/RX 170,
+UDP6 TX 256/RX 0, TCP6 zero, and port-53 TX 324/RX 170.
+Telegram worked; the tester reported sites/YouTube unavailable.
+The observed UDP byte totals equal the DNS subset; no independent
+application UDP success is established. The missing IPv6 reply is
+a hypothesis, not proof of the cause of the site failures.
+
+0.13 provides an explicit IPv4-only diagnostic VPN mode by default.
+It installs only IPv4 address, route and DNS, and never invokes
+allowFamily/allowBypass for IPv6; included app IPv6 is blocked by
+Android rather than deliberately bypassed. The previous dual-stack
+behavior is selectable. The native DNS remap configuration matches
+the route mode. UDP remains enabled. No change to imported TLS identity,
+transport or authentication. The existing editable HTTPS test hostname
+can be set to www.youtube.com for a separate preflight test.
+The report distinguishes collected relay counters from DNS correctness
+or leakage qualification. Compare both modes on the device; server-side
+destination reachability remains an independent possible cause.

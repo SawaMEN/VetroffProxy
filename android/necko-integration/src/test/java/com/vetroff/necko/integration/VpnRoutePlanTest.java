@@ -32,6 +32,13 @@ public final class VpnRoutePlanTest {
         reject(() -> new VpnRoutePlan(1500, any, v6));
         reject(() -> new VpnRoutePlan(1500, loopback, v6));
         reject(() -> new VpnRoutePlan(1500, multicast, v6));
-        System.out.println("VPN route plan tests passed (10 cases)");
+        VpnRoutePlan v4Only = new VpnRoutePlan(1500, v4, null, false);
+        if (v4Only.ipv6 || v4Only.dns6 != null || !plan.ipv6) {
+            throw new AssertionError("Wrong address family policy");
+        }
+        reject(() -> new VpnRoutePlan(1500, v4, v6, false));
+        reject(() -> new VpnRoutePlan(1500, v4, null, true));
+        reject(() -> new VpnRoutePlan(1500, v6, null, false));
+        System.out.println("VPN route plan tests passed (14 cases)");
     }
 }

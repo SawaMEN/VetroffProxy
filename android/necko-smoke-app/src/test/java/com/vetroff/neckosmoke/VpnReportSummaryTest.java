@@ -13,6 +13,11 @@ public final class VpnReportSummaryTest {
         if (!VpnReportSummary.cleanLocalVpnExit(REPORT, true)) throw new AssertionError("Valid lifecycle rejected");
         String measured = REPORT.replace("vpn-stop-reason:user",
                 "traffic:tcp4:tx=123,rx=456\ntraffic:udp4:tx=12,rx=34\ntraffic:dns53:tx=12,rx=34\nvpn-stop-reason:user");
+        if (!"not measured".equals(VpnReportSummary.trafficEvidence(REPORT))
+                || "not measured".equals(VpnReportSummary.trafficEvidence(measured))
+                || !"not measured".equals(VpnReportSummary.trafficEvidence("traffic:unavailable"))) {
+            throw new AssertionError("Wrong traffic evidence summary");
+        }
         if (!VpnReportSummary.cleanLocalVpnExit(measured, true)) throw new AssertionError("Traffic summary rejected");
         if (VpnReportSummary.cleanLocalVpnExit(measured.replace("tx=123", "tx=-1"), true)) {
             throw new AssertionError("Malformed traffic summary accepted");
@@ -32,6 +37,6 @@ public final class VpnReportSummaryTest {
         }) {
             if (VpnReportSummary.cleanLocalVpnExit(invalid, true)) throw new AssertionError("Invalid lifecycle accepted");
         }
-        System.out.println("VPN report tests passed (14 cases)");
+        System.out.println("VPN report tests passed (17 cases)");
     }
 }

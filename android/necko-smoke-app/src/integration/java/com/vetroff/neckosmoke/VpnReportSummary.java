@@ -11,6 +11,15 @@ final class VpnReportSummary {
             + "descriptor:stopping\ndescriptor:stopped\nlistener:stopping\nlistener:stopped\n"
             + "runtime:stopping";
 
+    static String trafficEvidence(String report) {
+        if (report != null && java.util.regex.Pattern.compile(
+                "(?m)^traffic:(tcp4|tcp6|udp4|udp6|dns53):tx=[0-9]+,rx=[0-9]+$")
+                .matcher(report).find()) {
+            return "relay payload counters recorded; DNS correctness and leaks unqualified";
+        }
+        return "not measured";
+    }
+
     static boolean cleanLocalVpnExit(String report, boolean normalExit) {
         if (!normalExit || report == null
                 || !report.contains("\nprobe-mode:system-vpn\n")

@@ -47,6 +47,7 @@ public final class IntegrationSmokeActivity extends Activity {
     private NeckoTransportConfig pendingVpn;
     private String pendingTarget;
     private int pendingMinutes = 5;
+    private boolean pendingIpv6;
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
             render();
@@ -90,6 +91,10 @@ public final class IntegrationSmokeActivity extends Activity {
         form.addView(vpn);
         EditText minutes = field(form, "VPN duration in minutes (1-60)", InputType.TYPE_CLASS_NUMBER);
         minutes.setText("5");
+        CheckBox ipv6 = new CheckBox(this);
+        ipv6.setText("Enable IPv6 routes and IPv6 DNS (experimental)");
+        ipv6.setChecked(false);
+        form.addView(ipv6);
         start = new Button(this);
         start.setText("Run integration test");
         start.setOnClickListener(v -> {
@@ -121,6 +126,7 @@ public final class IntegrationSmokeActivity extends Activity {
                         outcome = "vpn-duration-must-be-1-to-60";
                         return;
                     }
+                    pendingIpv6 = ipv6.isChecked();
                     pendingVpn = cfg;
                     pendingTarget = probeTarget;
                     Intent consent = VpnService.prepare(this);
@@ -172,7 +178,7 @@ public final class IntegrationSmokeActivity extends Activity {
         pendingTarget = null;
         if (config == null || target == null || used) return;
         try {
-            IntegrationVpnService.launch(this, config, target, pendingMinutes);
+            IntegrationVpnService.launch(this, config, target, pendingMinutes, pendingIpv6);
             used = true;
             outcome = "vpn-starting";
         } catch (RuntimeException | LinkageError failure) {
@@ -225,7 +231,7 @@ public final class IntegrationSmokeActivity extends Activity {
         // The peer remains open until the native stack and its duplicate
         // descriptor have been stopped. No packets are sent to it.
         final Context app = getApplicationContext();
-        report = "Integration 0.12";
+        report = "Integration 0.13";
         began = System.currentTimeMillis();
         checkpoint(app, "transport-schema:" + config.transportSchema());
         checkpoint(app, probeTarget == null ? "probe-mode:local" : "probe-mode:remote-https");

@@ -68,7 +68,7 @@ final class IntegrationReport {
                             && info.getStatus() == 0;
                     if (VpnReportSummary.cleanLocalVpnExit(report, normalExit)) {
                         summary += "\nResult: system-vpn-local-lifecycle-clean-exit-ok"
-                                + "\nSystem TCP/UDP/DNS traffic: not measured"
+                                + "\nSystem traffic: " + VpnReportSummary.trafficEvidence(report)
                                 + "\nRuntime shutdown delegate: not observed";
                     } else if (normalExit && !report.contains("\nprobe-mode:system-vpn\n") && report.replaceAll("(?m)^(listener-detail|remote-probe):[a-z0-9-]+\\n", "").endsWith(COMPLETE_START)) {
                         boolean remoteRequested = report.contains("\nprobe-mode:remote-https\n");

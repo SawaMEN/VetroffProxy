@@ -330,3 +330,11 @@ Add optional atomic payload counters for TCP/UDP by IP family and
 port-53 subset, native snapshot API, live UI and pre-stop report.
 Add bounded user-selected VPN duration. Device verification remains
 required; the counters do not establish DNS integrity or leak freedom.
+
+## Thirty-sixth increment: isolate IPv6/DNS failures
+
+Record 0.12 device counters and partial application failure.
+Add explicit IPv4-only versus dual-stack VPN route policy and consistent
+DNS configuration. Default to IPv4-only for the next diagnostic; keep
+dual-stack opt-in. Correct the misleading traffic summary and test
+both address-family plans. Device comparison is outstanding.
