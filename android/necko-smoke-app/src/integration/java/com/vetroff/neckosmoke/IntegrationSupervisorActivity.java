@@ -33,7 +33,7 @@ public final class IntegrationSupervisorActivity extends Activity {
         form.setOrientation(LinearLayout.VERTICAL);
         form.setPadding(24, 48, 24, 24);
         TextView heading = new TextView(this);
-        heading.setText("Vetroff Integration 0.15\nHTTPS and optional experimental system VPN.");
+        heading.setText("Vetroff Integration 0.16\nHTTPS and optional experimental system VPN.");
         form.addView(heading);
         Button run = new Button(this);
         run.setText("Open integration test");

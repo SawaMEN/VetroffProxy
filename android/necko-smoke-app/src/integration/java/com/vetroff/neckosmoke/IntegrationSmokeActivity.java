@@ -44,6 +44,8 @@ public final class IntegrationSmokeActivity extends Activity {
     private Button start;
     private Button cancel;
     private static final int VPN_CONSENT = 701;
+    // Bounded diagnostic budget shared by the host and Necko; not a protocol default.
+    private static final int DIAGNOSTIC_CONNECTION_LIMIT = 64;
     private NeckoTransportConfig pendingVpn;
     private String pendingTarget;
     private int pendingMinutes = 5;
@@ -103,12 +105,12 @@ public final class IntegrationSmokeActivity extends Activity {
                 // An entered link always takes precedence. An invalid link
                 // must never fall back to the legacy manual test.
                 NeckoTransportConfig cfg = link.length() != 0
-                        ? NeckoProfileImport.decode(link.getText().toString().trim(), 16)
+                        ? NeckoProfileImport.decode(link.getText().toString().trim(), DIAGNOSTIC_CONNECTION_LIMIT)
                         : new NeckoTransportConfig(
                         host.getText().toString().trim(),
                         Integer.parseInt(port.getText().toString()),
                         user.getText().toString(), pass.getText().toString(),
-                        mode.getSelectedItem().toString(), 16);
+                        mode.getSelectedItem().toString(), DIAGNOSTIC_CONNECTION_LIMIT);
                 String probeTarget = remote.isChecked()
                         ? target.getText().toString().trim() : null;
                 if (probeTarget != null && (cfg.transportSchema() != 2
@@ -231,9 +233,10 @@ public final class IntegrationSmokeActivity extends Activity {
         // The peer remains open until the native stack and its duplicate
         // descriptor have been stopped. No packets are sent to it.
         final Context app = getApplicationContext();
-        report = "Integration 0.15";
+        report = "Integration 0.16";
         began = System.currentTimeMillis();
         checkpoint(app, "transport-schema:" + config.transportSchema());
+        checkpoint(app, "connection-limit:" + config.maxConnections());
         checkpoint(app, probeTarget == null ? "probe-mode:local" : "probe-mode:remote-https");
         checkpoint(app, "creating-controller");
         final PacketFixture fixture = new PacketFixture();

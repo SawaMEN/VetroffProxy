@@ -4,6 +4,9 @@ on:
   workflow_call:
   push:
     paths:
+      - 'android/necko-smoke-app/**'
+      - '.github/workflows/necko-android-smoke-apk.yml'
+      - 'scripts/select_necko_android_input.sh'
       - 'host/tun/**'
       - 'vetroff*.go'
       - 'internal/**'

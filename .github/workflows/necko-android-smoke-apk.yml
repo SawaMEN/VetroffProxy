@@ -1,6 +1,12 @@
 name: Android Necko diagnostic APK
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'android/necko-smoke-app/**'
+      - '.github/workflows/necko-android-smoke-apk.yml'
+      - 'scripts/select_necko_android_input.sh'
   pull_request:
     paths:
       - 'scripts/select_necko_android_input.sh'
@@ -43,13 +49,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 210
     env:
-      PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+      NATIVE_INPUT_EVENT: ${{ github.event_name == 'push' && 'push' || 'pull_request' }}
       # Verified schema-2 native build. Exact source/module digest checks
       # remain mandatory; choose auto when rebuilding the module.
       MODULE_RUN_ID: ${{ inputs.module_run_id || '47553833180' }}
-      INTEGRATION_EXPECTED: ${{ github.event_name == 'pull_request' || inputs.integration_probe }}
+      INTEGRATION_EXPECTED: ${{ github.event_name == 'pull_request' || github.event_name == 'push' || inputs.integration_probe }}
       TUN_RUN_ID: ${{ inputs.tun_run_id || 'auto' }}
-      TRANSPORT_EXPECTED: ${{ github.event_name == 'pull_request' || inputs.transport_probe }}
+      TRANSPORT_EXPECTED: ${{ github.event_name == 'pull_request' || github.event_name == 'push' || inputs.transport_probe }}
     steps:
       - uses: actions/checkout@v4
         with:

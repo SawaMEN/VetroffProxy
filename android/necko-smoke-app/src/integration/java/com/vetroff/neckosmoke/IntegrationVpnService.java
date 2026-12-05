@@ -41,7 +41,7 @@ public final class IntegrationVpnService extends VpnService {
     private final CountDownLatch wake = new CountDownLatch(1);
     private final Object reportLock = new Object();
     private volatile ExperimentalNeckoSession session;
-    private String report = "Integration 0.15";
+    private String report = "Integration 0.16";
     private static volatile String trafficDisplay = "No traffic snapshot";
     private long began;
     private boolean started;
@@ -125,6 +125,7 @@ public final class IntegrationVpnService extends VpnService {
         began = System.currentTimeMillis();
         checkpoint("probe-mode:system-vpn");
         checkpoint("transport-schema:2");
+        checkpoint("connection-limit:" + request.config.maxConnections());
         checkpoint(request.ipv6 ? "route-mode:dual-stack" : "route-mode:ipv4-only");
         try {
             startForeground(NOTICE, notification("Checking server before VPN startup"));

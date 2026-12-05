@@ -787,3 +787,16 @@ is not counted as an opening failure. Live and final snapshots are not
 transactional across concurrent flows. No credentials, addresses, payloads
 or exception strings are collected. These categories narrow the location
 of failure but do not establish its remote cause or UDP delivery.
+
+## Integration 0.15 device report
+
+IPv4-only; TCP4 TX 347446/RX 3732281, UDP4 TX 18262/RX 545,
+DNS53 TX 102/RX 419, IPv6 zero. UDP/443 TX 18160/RX 126;
+160 attempts, 15 opened, 139 capacity failures, 6 other failures, no
+admission rejection, timeout, explicit IPC rejection, send failure or
+receive termination recorded. User reports normal operation and clean
+worker exit (reason 1/status 0); shutdown delegate not observed.
+The diagnostic connection limit was 16, shared across TCP and UDP.
+0.16 increases only the diagnostic budget to 64 and records it in the
+report. This does not prove QUIC, DNS integrity, absence of leaks or
+long-term stability. Compare under similar device workload.

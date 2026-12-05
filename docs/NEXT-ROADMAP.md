@@ -396,3 +396,15 @@ excluding the unrelated standalone smoke activity from integration APK
 compilation. Preserve historical evidence, licenses, wire contract and
 supported public interfaces. Actual size savings and performance require
 build/benchmark evidence; Android diagnostics are not the deliverable.
+
+## Integration 0.15 device checkpoint and 0.16 capacity comparison
+
+The user reports normal IPv4-only operation and clean shutdown. UDP/443
+attempts 160, opened 15, capacity 139, other 6, timeout/rejected/IPC closed 0;
+TX 18160/RX 126. Capacity accounts for 139 of 145 failed opens. Both TCP
+and UDP share the Necko backend budget, which was 16 in the diagnostic
+activity. Test a bounded budget of 64 in 0.16 and report the configured
+limit; leave protocol defaults, wire format, authentication and routes
+unchanged. This is a controlled capacity experiment, not evidence that
+QUIC works or that a slot leak exists. Continue directly on main and
+retain diagnostics until qualification is complete.
