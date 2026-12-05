@@ -214,6 +214,12 @@ public final class NeckoRuntimeHost {
         return EventDispatcher.getInstance().queryBundle("Vetroff:TransportStop");
     }
 
+    /** Native delegate confirmation, independent of the retained failure state. */
+    public boolean shutdownConfirmed() {
+        requireMainThread();
+        return runtime == null && lifecycle.shutdownConfirmed();
+    }
+
     /** Explicitly unavailable until the native transport and VPN gates pass. */
     public boolean vpnTransportAvailable() {
         return false;

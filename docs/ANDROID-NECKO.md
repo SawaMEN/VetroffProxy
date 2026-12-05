@@ -445,3 +445,17 @@ order; discard stage references after terminal cleanup. Add four JVM
 resource ownership cases and compile an external consumer of the actual
 AAR and host JAR. Gecko runtime/listener stages, permission and routing
 are still supplied by the app. No device VPN readiness is asserted.
+
+## Worker-side Gecko runtime adapter
+
+All six checks at ce18503 passed. NeckoRuntimeWorker bridges blocking worker
+stages to main-thread Gecko ownership with bounded dispatch (up to 5 seconds
+per call), a 35-second startup deadline and a 15-second shutdown deadline.
+Queued operations are canceled on timeout or interruption; already-running
+operations are not forcibly interrupted. Shutdown confirmation is tracked
+independently of the retained failure label. If native exit is unconfirmed,
+the caller must discard the dedicated process rather than reuse it.
+Five JVM dispatch cases and a native-confirmation lifecycle case are added.
+The worker adapter can supply runtime start/stop callbacks to a host
+coordinator. It does not own listener setup, VPN permission, or routing.
+Device execution and integration remain required.

@@ -119,6 +119,22 @@ public final class RuntimeLifecycleTest {
             throw new AssertionError("Completed failure cleanup scheduled work");
         }
 
-        System.out.println("Runtime lifecycle tests passed (11 cases)");
+        if (!normal.shutdownConfirmed() || !timeout.shutdownConfirmed()
+                || !shutdownTimeout.shutdownConfirmed() || terminal.shutdownConfirmed()) {
+            throw new AssertionError("Native confirmation confused with failure state");
+        }
+        RuntimeLifecycle pending = new RuntimeLifecycle();
+        pending.start(0);
+        pending.requestStop(1);
+        pending.observe(false, false, 10001);
+        if (pending.shutdownConfirmed()) {
+            throw new AssertionError("Timeout treated as native shutdown");
+        }
+        pending.shutdown();
+        if (!pending.shutdownConfirmed()) {
+            throw new AssertionError("Late native shutdown not confirmed");
+        }
+
+        System.out.println("Runtime lifecycle tests passed (12 cases)");
     }
 }

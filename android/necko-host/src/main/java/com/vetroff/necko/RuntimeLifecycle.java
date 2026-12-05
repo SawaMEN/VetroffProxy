@@ -65,6 +65,10 @@ final class RuntimeLifecycle {
         return state.equals("starting") || state.equals("stopping");
     }
 
+    boolean shutdownConfirmed() {
+        return shutdownObserved;
+    }
+
     String state() {
         return state;
     }

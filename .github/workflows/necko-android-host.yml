@@ -65,6 +65,10 @@ jobs:
             android/necko-host/src/main/java/com/vetroff/necko/RuntimeLifecycle.java \
             android/necko-host/src/test/java/com/vetroff/necko/RuntimeLifecycleTest.java
           java -cp build/fixture-test com.vetroff.necko.RuntimeLifecycleTest
+          javac -d build/fixture-test \
+            android/necko-host/src/main/java/com/vetroff/necko/BoundedDispatch.java \
+            android/necko-host/src/test/java/com/vetroff/necko/BoundedDispatchTest.java
+          java -cp build/fixture-test com.vetroff.necko.BoundedDispatchTest
           javac -cp build/fixture-test -d build/fixture-test \
             android/necko-host/src/main/java/com/vetroff/necko/LoopbackStreamFixture.java \
             android/necko-host/src/test/java/com/vetroff/necko/LoopbackStreamFixtureTest.java
