@@ -60,7 +60,7 @@ func TestInspectNeckoProfileMalformed(t *testing.T) {
 		encode(`{"v":1,` + valid + `,"insecure":true}`),
 		encode(`{"v":2,` + valid + `}`),
 		encode(`{"v":1,` + valid + `,"pin_sha256":"invalid"}`),
-		encode(`{"v":1,` + valid + `}`) + "#secret",
+		encode(`{"v":1,`+valid+`}`) + "#secret",
 		"vetroff://" + strings.Repeat("a", profile.MaxLinkBytes),
 	} {
 		out, err := InspectNeckoProfile(input)
@@ -75,9 +75,9 @@ func TestNeckoProfileCompatibilityPolicies(t *testing.T) {
 		Version: 1, Servers: []string{"https://origin.example"}, Username: "u", Password: "p",
 	}
 	for _, tc := range []struct {
-		name string
+		name   string
 		modify func(*profile.Config)
-		want string
+		want   string
 	}{
 		{"default", func(c *profile.Config) {}, "tls13-policy-unqualified"},
 		{"carrier", func(c *profile.Config) { c.Transport = "h2-post" }, "transport-not-supported"},
