@@ -338,3 +338,12 @@ Add explicit IPv4-only versus dual-stack VPN route policy and consistent
 DNS configuration. Default to IPv4-only for the next diagnostic; keep
 dual-stack opt-in. Correct the misleading traffic summary and test
 both address-family plans. Device comparison is outstanding.
+
+## Thirty-seventh increment: accurate diagnostic traffic evidence
+
+Require all five distinct nonnegative signed-64-bit relay counter pairs before
+classifying a final snapshot as complete. Distinguish zero payload from nonzero
+payload, partial or malformed counters and missing observations. Report a failed
+final snapshot even if an earlier live snapshot was available. Local lifecycle
+classification remains separate. These checks do not qualify DNS, IPv6 or leaks;
+0.13 device comparison remains outstanding.

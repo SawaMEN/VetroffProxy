@@ -259,7 +259,7 @@ public final class IntegrationVpnService extends VpnService {
                 for (String line : trafficDisplay.split("\\n")) checkpoint("traffic:" + line);
             }
         } catch (Exception | LinkageError failure) {
-            if (persist && "No traffic snapshot".equals(trafficDisplay)) checkpoint("traffic:unavailable");
+            if (persist) checkpoint("traffic:unavailable");
         }
     }
 

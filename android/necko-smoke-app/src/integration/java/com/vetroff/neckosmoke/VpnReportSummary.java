@@ -11,13 +11,40 @@ final class VpnReportSummary {
             + "descriptor:stopping\ndescriptor:stopped\nlistener:stopping\nlistener:stopped\n"
             + "runtime:stopping";
 
+    private static final java.util.regex.Pattern COUNTER = java.util.regex.Pattern.compile(
+            "traffic:(tcp4|tcp6|udp4|udp6|dns53):tx=([0-9]+),rx=([0-9]+)");
+    private static final String LIMITATION = "; DNS correctness and leaks unqualified";
+
     static String trafficEvidence(String report) {
-        if (report != null && java.util.regex.Pattern.compile(
-                "(?m)^traffic:(tcp4|tcp6|udp4|udp6|dns53):tx=[0-9]+,rx=[0-9]+$")
-                .matcher(report).find()) {
-            return "relay payload counters recorded; DNS correctness and leaks unqualified";
+        if (report == null) return "not measured";
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        boolean nonzero = false;
+        boolean invalid = false;
+        boolean unavailable = false;
+        for (String line : report.split("\\n")) {
+            if (!line.startsWith("traffic:")) continue;
+            if ("traffic:unavailable".equals(line)) {
+                unavailable = true;
+                continue;
+            }
+            java.util.regex.Matcher match = COUNTER.matcher(line);
+            if (!match.matches() || !seen.add(match.group(1))) {
+                invalid = true;
+                continue;
+            }
+            try {
+                long tx = Long.parseLong(match.group(2));
+                long rx = Long.parseLong(match.group(3));
+                nonzero |= tx != 0 || rx != 0;
+            } catch (NumberFormatException failure) {
+                invalid = true;
+            }
         }
-        return "not measured";
+        if (seen.isEmpty() && !invalid) return "not measured";
+        if (invalid || unavailable || seen.size() != 5) {
+            return "incomplete or invalid relay payload counters" + LIMITATION;
+        }
+        return (nonzero ? "relay payload counters recorded" : "relay payload counters all zero") + LIMITATION;
     }
 
     static boolean cleanLocalVpnExit(String report, boolean normalExit) {
