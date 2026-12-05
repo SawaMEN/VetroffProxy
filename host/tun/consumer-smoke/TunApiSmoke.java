@@ -5,6 +5,10 @@ import com.vetroff.androidtun.Session;
 public final class TunApiSmoke {
     private TunApiSmoke() {}
 
+    public static String inspectNeckoProfile(String link) throws Exception {
+        return Androidtun.inspectNeckoProfile(link);
+    }
+
     public static String builtin(String link, int fd, int mtu, String dns4, String dns6)
             throws Exception {
         Session session = Androidtun.start(link, fd, mtu, dns4, dns6, false);

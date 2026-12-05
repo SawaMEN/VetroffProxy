@@ -559,3 +559,17 @@ plan cases and a compile-only external API consumer are included. Before
 activating this adapter, support the original profile TLS trust settings
 (including independent SNI and certificate pin), verify remote readiness,
 then test DNS, IPv4/IPv6 routing and leakage on a device.
+
+## Canonical profile inspection before native identity integration
+
+The shared Go parser is now exposed as a read-only native TUN API for
+Android profile validation. It rejects malformed, duplicate and unknown
+fields using the existing canonical decoder and reports fixed unsupported
+policy labels, without returning connection secrets or endpoint identity
+values. Schema 1 does not transfer independent SNI or SPKI pin settings
+and has not qualified TLS 1.3-only policy. Profiles requiring either setting
+must not be converted into manual diagnostic fields. The existing native
+Gecko registerVetroffPolicy boundary is available in shared runtime code,
+but requires a versioned Android bridge, native artifact rebuild and
+positive/negative trust tests before profile activation. This increment
+only adds inspection; it does not change the module digest or activate VPN.

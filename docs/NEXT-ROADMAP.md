@@ -267,3 +267,10 @@ smartphone. Add an explicitly experimental authorized VpnService descriptor
 adapter with dual-stack route plan and one-shot acquisition. No live VPN
 service is installed yet; profile trust, remote traffic, device routing and
 network change handling remain outstanding.
+
+## Twenty-eighth increment: fail-closed Android profile inspection
+
+Reuse the canonical share-link decoder through a new gomobile inspection
+method. Return a redacted compatibility report rather than silently
+discarding unsupported trust or protocol settings. Native identity bridge,
+new artifact, certificate tests and live Android VPN remain outstanding.
