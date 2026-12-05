@@ -81,6 +81,44 @@ public final class RuntimeLifecycleTest {
         unexpected.shutdown();
         expect(unexpected, "failed");
 
-        System.out.println("Runtime lifecycle tests passed (9 cases)");
+        RuntimeLifecycle monitored = new RuntimeLifecycle();
+        if (monitored.needsMonitoring()) {
+            throw new AssertionError("Idle lifecycle scheduled work");
+        }
+        monitored.start(0);
+        if (!monitored.needsMonitoring()) {
+            throw new AssertionError("Startup not monitored");
+        }
+        monitored.observe(true, false, 1);
+        if (monitored.needsMonitoring()) {
+            throw new AssertionError("Ready lifecycle scheduled periodic work");
+        }
+        monitored.requestStop(2);
+        if (!monitored.needsMonitoring()) {
+            throw new AssertionError("Shutdown not monitored");
+        }
+        monitored.observe(true, false, 10002);
+        if (monitored.needsMonitoring()) {
+            throw new AssertionError("Terminal timeout scheduled work");
+        }
+        monitored.shutdown();
+        if (monitored.needsMonitoring()) {
+            throw new AssertionError("Late callback restarted monitoring");
+        }
+
+        RuntimeLifecycle cleanup = new RuntimeLifecycle();
+        cleanup.start(0);
+        cleanup.observe(false, false, 30000);
+        if (cleanup.needsMonitoring() || !cleanup.requestStop(30001)
+                || !cleanup.needsMonitoring()) {
+            throw new AssertionError("Failure cleanup monitoring incorrect");
+        }
+        cleanup.shutdown();
+        expect(cleanup, "failed");
+        if (cleanup.needsMonitoring()) {
+            throw new AssertionError("Completed failure cleanup scheduled work");
+        }
+
+        System.out.println("Runtime lifecycle tests passed (11 cases)");
     }
 }

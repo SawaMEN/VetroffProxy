@@ -397,3 +397,16 @@ The JVM regression suite exercises duplicate and late callbacks, cleanup
 after startup failure, and repeated shutdown rejection. All six checks at
 94c1956 passed before this increment. Android runtime execution and VPN
 routing still require device verification.
+
+## Autonomous transition monitoring
+
+The six checks at 5416619 passed. The main-thread Java runtime owner now
+schedules bounded lifecycle observations independently of Activity polling.
+During startup and shutdown, a single Handler callback observes native
+state every 250 ms, with the existing 30-second startup and 10-second
+shutdown deadlines. Failure cleanup is requested once. Stable ready,
+stopped and failed states do not keep a periodic callback running.
+The policy tests cover transition monitoring and failure cleanup.
+This is not a separate-thread watchdog: a blocked Android main looper
+can delay callbacks, and native process termination is not guaranteed.
+Device execution of the revised host and VPN routing remain unqualified.

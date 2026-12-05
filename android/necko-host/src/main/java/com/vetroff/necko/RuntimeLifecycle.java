@@ -59,6 +59,12 @@ final class RuntimeLifecycle {
         state = "failed";
     }
 
+    // Only transitions need a periodic callback. A stable runtime relies
+    // on native shutdown notifications and explicit host state queries.
+    boolean needsMonitoring() {
+        return state.equals("starting") || state.equals("stopping");
+    }
+
     String state() {
         return state;
     }
