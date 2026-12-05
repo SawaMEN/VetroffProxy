@@ -17,7 +17,8 @@ import (
 
 // Session owns a duplicate TUN descriptor and one transport backend.
 type Session struct {
-	client *vetroff.Client
+	traffic *engine.TrafficStats
+	client  *vetroff.Client
 	ctx    context.Context
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -103,11 +104,17 @@ func StartExperimentalNecko(listenerPort int32, ipcToken string, fd int32, mtu i
 		backend.Close()
 		return nil, err
 	}
-	return launch(nil, func(ctx context.Context, ready func(context.Context) (func() error, error)) error {
+	traffic := new(engine.TrafficStats)
+	session, err := launch(nil, func(ctx context.Context, ready func(context.Context) (func() error, error)) error {
 		defer unix.Close(dup)
 		defer backend.Close()
-		return engine.ServeBackend(ctx, dup, uint32(mtu), backend, !tcpOnly, dns, ready)
+		return engine.ServeBackendWithTraffic(ctx, dup, uint32(mtu), backend, !tcpOnly, dns, ready, traffic)
 	})
+	if err != nil {
+		return nil, err
+	}
+	session.traffic = traffic
+	return session, nil
 }
 
 func launch(client *vetroff.Client, run func(context.Context, func(context.Context) (func() error, error)) error) (*Session, error) {
@@ -211,6 +218,11 @@ func (s *Session) LastError() string {
 		return "TUN session failed"
 	}
 	return ""
+}
+
+// TrafficJSON returns aggregate relay payload bytes; no traffic metadata.
+func (s *Session) TrafficJSON() string {
+	return s.traffic.JSON()
 }
 
 func (s *Session) StatusJSON() string {

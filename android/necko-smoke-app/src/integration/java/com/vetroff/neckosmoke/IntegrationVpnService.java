@@ -41,28 +41,32 @@ public final class IntegrationVpnService extends VpnService {
     private final CountDownLatch wake = new CountDownLatch(1);
     private final Object reportLock = new Object();
     private volatile ExperimentalNeckoSession session;
-    private String report = "Integration 0.11";
+    private String report = "Integration 0.12";
+    private static volatile String trafficDisplay = "No traffic snapshot";
     private long began;
     private boolean started;
 
     private static final class Request {
         final NeckoTransportConfig config;
         final String target;
+        final int minutes;
         final long expires = SystemClock.elapsedRealtime() + 30000;
-        Request(NeckoTransportConfig config, String target) {
+        Request(NeckoTransportConfig config, String target, int minutes) {
             this.config = config;
             this.target = target;
+            this.minutes = minutes;
         }
     }
 
-    static void launch(Context context, NeckoTransportConfig config, String target) {
+    static void launch(Context context, NeckoTransportConfig config, String target, int minutes) {
         if (Looper.myLooper() != Looper.getMainLooper() || Build.VERSION.SDK_INT < 29
                 || !Application.getProcessName().equals(context.getPackageName() + ":vetroff_necko")
                 || VpnService.prepare(context) != null || config == null || config.transportSchema() != 2
-                || !NeckoTcpProbe.validTarget(target) || claimed || pending != null) {
+                || !NeckoTcpProbe.validTarget(target) || minutes < 1 || minutes > 60 || claimed || pending != null) {
             throw new IllegalStateException("Explicit experimental VPN consent required");
         }
-        pending = new Request(config, target);
+        pending = new Request(config, target, minutes);
+        trafficDisplay = "No traffic snapshot";
         status = "starting";
         try {
             context.startForegroundService(new Intent(context, IntegrationVpnService.class).setAction(START));
@@ -79,6 +83,8 @@ public final class IntegrationVpnService extends VpnService {
             throw new IllegalStateException("Foreground VPN launch failed");
         }
     }
+
+    static String trafficDisplay() { return trafficDisplay; }
 
     static String currentStatus() {
         IntegrationVpnService service = active;
@@ -195,14 +201,15 @@ public final class IntegrationVpnService extends VpnService {
                     try {
                         NotificationManager notifications = getSystemService(NotificationManager.class);
                         if (notifications != null) notifications.notify(NOTICE,
-                                notification("Connected for up to 5 minutes; tap Disconnect to stop"));
+                                notification("Connected for up to " + request.minutes + " minutes; tap Disconnect to stop"));
                     } catch (RuntimeException failure) {
                         requestStop("notification-failed");
                     }
                 }
             });
-            long deadline = SystemClock.elapsedRealtime() + 300000L;
+            long deadline = SystemClock.elapsedRealtime() + request.minutes * 60000L;
             while (!guard.stopping()) {
+                sampleTraffic(owned, false);
                 String reason = VpnRunGuard.requiredStop(stillAuthorized(),
                         sameNetwork(manager, baseline), owned.nativeRunning(),
                         SystemClock.elapsedRealtime(), deadline);
@@ -215,6 +222,7 @@ public final class IntegrationVpnService extends VpnService {
         } catch (Exception | LinkageError failure) {
             checkpoint("vpn:worker-failed");
         } finally {
+            if (owned != null) sampleTraffic(owned, true);
             checkpoint("vpn-stop-reason:" + guard.reason());
             if (owned != null) {
                 try {
@@ -226,6 +234,27 @@ public final class IntegrationVpnService extends VpnService {
             }
             session = null;
             MAIN.post(this::finishService);
+        }
+    }
+
+    /** Aggregate only; sample before native teardown. No remote names or addresses. */
+    private void sampleTraffic(ExperimentalNeckoSession owned, boolean persist) {
+        try {
+            org.json.JSONObject stats = new org.json.JSONObject(owned.trafficJSON());
+            StringBuilder output = new StringBuilder();
+            for (String key : new String[]{"tcp4", "tcp6", "udp4", "udp6", "dns53"}) {
+                org.json.JSONObject pair = stats.getJSONObject(key);
+                long tx = pair.getLong("tx");
+                long rx = pair.getLong("rx");
+                if (tx < 0 || rx < 0) throw new IllegalStateException("Invalid traffic snapshot");
+                output.append(key).append(":tx=").append(tx).append(",rx=").append(rx).append('\n');
+            }
+            trafficDisplay = output.toString().trim();
+            if (persist) {
+                for (String line : trafficDisplay.split("\\n")) checkpoint("traffic:" + line);
+            }
+        } catch (Exception | LinkageError failure) {
+            if (persist && "No traffic snapshot".equals(trafficDisplay)) checkpoint("traffic:unavailable");
         }
     }
 

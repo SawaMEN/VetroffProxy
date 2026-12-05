@@ -691,3 +691,21 @@ classifier requires the actual VPN mode, successful preflight, complete
 local resource lifecycle and normal process exit; it never claims
 system TCP/UDP/DNS transfer. JVM tests cover racing cancellation and
 malformed/incomplete reports. Android execution remains unqualified.
+
+## Integration 0.11 device result and 0.12 traffic observations
+
+The reported 0.11 device run established the real system VPN and
+stopped with normal process exit. The tester confirmed browser sites
+opened while connected. 0.12 incorporates the tested lifecycle policy,
+a 1–60 minute user-selected session limit (default 5), and per-session
+atomic counters for relayed TCP/UDP payload by destination address
+family. Port-53 traffic is an overlapping subset of the four totals,
+not DNS parsing, proof of resolution or leak detection. TX means
+accepted by the relay; RX means written toward the local stack.
+Preflight HTTPS does not contribute to these TUN counters. The live
+snapshot and pre-teardown report contain only aggregate numbers.
+Counters do not include IP or transport overhead or prove individual
+datagram delivery. No new direct network probes or fallback.
+The excluded host UID cannot be used to prove routed application
+traffic. Use another application for device tests; verify IPv4, IPv6,
+UDP and DNS separately. No production leak guarantee.

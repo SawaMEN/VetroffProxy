@@ -17,6 +17,7 @@ final class VpnReportSummary {
                 || !report.contains("\ntransport-schema:2\n")
                 || !report.contains("\nremote-probe:tcp-https-ok\n")) return false;
         String cleaned = report.replaceAll("(?m)^(listener-detail|remote-probe):[a-z0-9-]+\\n", "");
+        cleaned = cleaned.replaceAll("(?m)^traffic:(?:(?:tcp4|tcp6|udp4|udp6|dns53):tx=[0-9]+,rx=[0-9]+|unavailable)\\n", "");
         int start = cleaned.indexOf("\n" + START);
         if (start < 0) return false;
         String tail = cleaned.substring(start + 1 + START.length());

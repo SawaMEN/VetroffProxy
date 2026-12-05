@@ -111,6 +111,10 @@ public final class ExperimentalNeckoSession {
         return controller.nativeRunning();
     }
 
+    public String trafficJSON() {
+        return controller.trafficJSON();
+    }
+
     public boolean vpnTransportAvailable() {
         return false;
     }

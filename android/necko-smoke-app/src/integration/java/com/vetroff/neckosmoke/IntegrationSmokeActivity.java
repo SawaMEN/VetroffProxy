@@ -46,6 +46,7 @@ public final class IntegrationSmokeActivity extends Activity {
     private static final int VPN_CONSENT = 701;
     private NeckoTransportConfig pendingVpn;
     private String pendingTarget;
+    private int pendingMinutes = 5;
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
             render();
@@ -84,9 +85,11 @@ public final class IntegrationSmokeActivity extends Activity {
         EditText target = field(form, "HTTPS test hostname", InputType.TYPE_CLASS_TEXT);
         target.setText("example.com");
         CheckBox vpn = new CheckBox(this);
-        vpn.setText("Experimental system VPN (5 minutes; app UID excluded; no kill switch)");
+        vpn.setText("Experimental system VPN (app UID excluded; no kill switch)");
         vpn.setChecked(false);
         form.addView(vpn);
+        EditText minutes = field(form, "VPN duration in minutes (1-60)", InputType.TYPE_CLASS_NUMBER);
+        minutes.setText("5");
         start = new Button(this);
         start.setText("Run integration test");
         start.setOnClickListener(v -> {
@@ -111,6 +114,11 @@ public final class IntegrationSmokeActivity extends Activity {
                 if (vpn.isChecked()) {
                     if (Build.VERSION.SDK_INT < 29 || probeTarget == null) {
                         outcome = "vpn-requires-android-10-and-remote-probe";
+                        return;
+                    }
+                    pendingMinutes = Integer.parseInt(minutes.getText().toString());
+                    if (pendingMinutes < 1 || pendingMinutes > 60) {
+                        outcome = "vpn-duration-must-be-1-to-60";
                         return;
                     }
                     pendingVpn = cfg;
@@ -164,7 +172,7 @@ public final class IntegrationSmokeActivity extends Activity {
         pendingTarget = null;
         if (config == null || target == null || used) return;
         try {
-            IntegrationVpnService.launch(this, config, target);
+            IntegrationVpnService.launch(this, config, target, pendingMinutes);
             used = true;
             outcome = "vpn-starting";
         } catch (RuntimeException | LinkageError failure) {
@@ -217,7 +225,7 @@ public final class IntegrationSmokeActivity extends Activity {
         // The peer remains open until the native stack and its duplicate
         // descriptor have been stopped. No packets are sent to it.
         final Context app = getApplicationContext();
-        report = "Integration 0.11";
+        report = "Integration 0.12";
         began = System.currentTimeMillis();
         checkpoint(app, "transport-schema:" + config.transportSchema());
         checkpoint(app, probeTarget == null ? "probe-mode:local" : "probe-mode:remote-https");
@@ -283,6 +291,7 @@ public final class IntegrationSmokeActivity extends Activity {
         status.setText("Experimental integration; system VPN is optional.\nVPN service: " + vpnState + "\n"
                 + "Result: " + outcome + "\nState: "
                 + (active == null ? "inactive" : active.state())
+                + "\nTraffic payload bytes (TX/RX):\n" + IntegrationVpnService.trafficDisplay()
                 + "\nVPN capability: experimental, not leak-qualified\n"
                 + "One run per process. Stop before repeating.\n\n" + visibleReport);
         start.setEnabled(!used && !busy && pendingVpn == null && !vpnActive);

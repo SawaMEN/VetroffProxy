@@ -321,3 +321,12 @@ Prepare cancellation and revocation hardening on a separate follow-up
 branch while 0.11 builds. Add deterministic pure-JVM checks without
 native compilation. Preserve conservative device qualification and
 distinguish local VPN lifecycle from actual routed traffic.
+
+## Thirty-fifth increment: Android routed traffic observation
+
+Record successful 0.11 system VPN lifecycle and reported browser
+connectivity. Incorporate the tested follow-up lifecycle policy.
+Add optional atomic payload counters for TCP/UDP by IP family and
+port-53 subset, native snapshot API, live UI and pre-stop report.
+Add bounded user-selected VPN duration. Device verification remains
+required; the counters do not establish DNS integrity or leak freedom.

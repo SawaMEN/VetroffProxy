@@ -77,6 +77,13 @@ public final class AndroidSessionController {
         return session != null && session.running();
     }
 
+    /** Worker-side aggregate traffic snapshot. */
+    public String trafficJSON() {
+        requireWorker();
+        Session session = liveNative.get();
+        return session == null ? "{}" : session.trafficJSON();
+    }
+
     public String start() {
         requireWorker();
         return controller.start();
