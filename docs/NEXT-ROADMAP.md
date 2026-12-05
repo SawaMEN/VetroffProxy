@@ -439,3 +439,11 @@ from advertising/remapping IPv6 DNS, keeping the IPv4-only default and the
 full dual-stack mode. Preserve the existing strict default constructor and
 add regression coverage for explicit optional IPv6 DNS. No protocol change
 or IPv6 qualification claim. Run policy tests on main.
+
+## UDP ownership and framing regression
+
+Record positive follow-up user feedback; the selected route/DNS mode is
+unspecified. Extend existing local Necko IPC tests to cover repeated slot
+reuse and IPv4/IPv6 payload integrity (24 associations, 48 datagrams).
+Preserve runtime and wire behavior. Remaining device qualification still
+requires the selected dual-stack mode and actual remote UDP replies.

@@ -322,3 +322,95 @@ func TestNeckoUDPRejectedCategory(t *testing.T) {
 	}
 	awaitFixture(t, done)
 }
+
+// Exercise a single shared capacity slot repeatedly across UDP sessions.
+// Each stream carries both address families and payloads large enough for
+// a 1200-byte application datagram. The listener is a local IPC fixture,
+// not a real Gecko or remote QUIC endpoint.
+func TestNeckoUDPSlotReuseAndDatagramIntegrity(t *testing.T) {
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	const rounds = 24
+	_ = listener.SetDeadline(time.Now().Add(20 * time.Second))
+	backend, err := NewNeckoBackend(listener.Addr().(*net.TCPAddr).Port, fixtureToken, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Close()
+	done := make(chan error, 1)
+	go func() {
+		for i := 0; i < rounds; i++ {
+			conn, err := listener.AcceptTCP()
+			if err != nil {
+				done <- err
+				return
+			}
+			err = func() error {
+				defer conn.Close()
+				_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+				if err := fixtureAuth(conn); err != nil {
+					return err
+				}
+				if err := expectIPC(conn, []byte{5, 0xf1, 0, 0}); err != nil {
+					return err
+				}
+				if err := writeIPC(conn, []byte{5, 0, 0, 0}); err != nil {
+					return err
+				}
+				for j := 0; j < 2; j++ {
+					wire, err := udpproto.ReadFrame(conn)
+					if err != nil {
+						return err
+					}
+					if err := udpproto.WriteFrame(conn, wire); err != nil {
+						return err
+					}
+				}
+				return nil
+			}()
+			if err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	for i := 0; i < rounds; i++ {
+		stream, err := backend.OpenDatagrams(ctx)
+		if err != nil {
+			t.Fatalf("round %d: open: %v", i, err)
+		}
+		if extra, err := backend.OpenDatagrams(ctx); extra != nil || !errors.Is(err, vetroff.ErrCapacity) {
+			if extra != nil {
+				_ = extra.Close()
+			}
+			t.Fatalf("round %d: expected capacity rejection: %v", i, err)
+		}
+		for _, address := range []string{"192.0.2.1:443", "[2001:db8::1]:443"} {
+			want := vetroff.Datagram{Address: address, Payload: bytes.Repeat([]byte{byte(i), 0xff}, 600)}
+			if err := stream.Send(ctx, want); err != nil {
+				t.Fatalf("round %d: send: %v", i, err)
+			}
+			got, err := stream.Receive(ctx)
+			if err != nil || got.Address != want.Address || !bytes.Equal(got.Payload, want.Payload) {
+				t.Fatalf("round %d: datagram mismatch: %v", i, err)
+			}
+		}
+		if err := stream.Close(); err != nil {
+			t.Fatalf("round %d: close: %v", i, err)
+		}
+		_ = stream.Close()
+		backend.mu.Lock()
+		active := len(backend.active)
+		backend.mu.Unlock()
+		if len(backend.slots) != 0 || active != 0 {
+			t.Fatalf("round %d: retained capacity or socket", i)
+		}
+	}
+	awaitFixture(t, done)
+}

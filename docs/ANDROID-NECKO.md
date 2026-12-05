@@ -844,3 +844,13 @@ cannot distinguish DNS failure from IPv6 reachability or transport issues.
 0.17 offers a three-mode diagnostic comparison: IPv4-only (default),
 dual-stack with IPv4 DNS, and dual-stack with both DNS families. No direct
 fallback, route bypass or protocol wire changes. IPv6 remains unqualified.
+
+## Follow-up device feedback and automated UDP qualification
+
+The tester subsequently reported that everything works. The exact build,
+DNS mode and per-family counters were not supplied, so record the positive
+functional feedback without marking IPv6 or IPv6 DNS qualified. Add a
+local IPC regression exercising 24 sequential UDP associations, capacity
+rejection while occupied, repeated close and full slot release, and exact
+1200-byte IPv4 and IPv6 datagram echo. This checks local backend framing
+and ownership, not actual Gecko, remote routing or QUIC delivery.
