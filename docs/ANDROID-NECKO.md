@@ -589,3 +589,22 @@ No link-to-runtime conversion or actual VPN activation is added here.
 A newly built matching Gecko module is mandatory. The old pinned artifact
 must not be accepted by the exact-digest packaging gate. Native Android
 positive/negative trust and real traffic tests remain outstanding.
+
+## Strict profile-to-listener import
+
+The native TUN API now converts a canonical link into a transient
+NeckoProfile object, only for the supported one-origin H2/H3 CONNECT
+subset. Independent SNI and SPKI are retained, and all imported profiles
+use the mandatory schema-2 TLS policy. Explicit alternative backends,
+cluster/negotiation/traffic policy, custom timeouts, unsupported endpoint
+or credential syntax are rejected. The separate schema-1 inspection
+report remains a conservative compatibility report. Integration 0.8
+accepts a pasted link; an invalid link cannot fall back to manual fields.
+Input fields are cleared after submission. This is still only the
+local lifecycle diagnostic and does not send remote traffic or add routes.
+
+PR packaging resolves exact-head successful native inputs and waits
+within a bounded job timeout, then checks the existing artifact digests.
+Manual dispatch requires explicit run IDs. No mismatched or older native
+module may satisfy the new contract. Native producer workflows now also
+trigger on consumer changes so that exact-head input selection is defined.

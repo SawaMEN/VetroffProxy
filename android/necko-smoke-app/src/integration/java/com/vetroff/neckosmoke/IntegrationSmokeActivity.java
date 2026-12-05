@@ -23,6 +23,7 @@ import android.widget.Spinner;
 import android.widget.TextView;
 import com.vetroff.necko.NeckoTransportConfig;
 import com.vetroff.necko.integration.ExperimentalNeckoSession;
+import com.vetroff.necko.integration.NeckoProfileImport;
 import java.io.FileDescriptor;
 
 /** Local lifecycle diagnostic only; no VPN permission, routes or packet injection. */
@@ -55,7 +56,9 @@ public final class IntegrationSmokeActivity extends Activity {
         form.setPadding(24, 48, 24, 24);
         status = new TextView(this);
         form.addView(status);
-        EditText host = field(form, "Your Vetroff server", InputType.TYPE_CLASS_TEXT);
+        EditText link = field(form, "vetroff:// link (optional)",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        EditText host = field(form, "Your Vetroff server (manual legacy test)", InputType.TYPE_CLASS_TEXT);
         EditText port = field(form, "Port", InputType.TYPE_CLASS_NUMBER);
         port.setText("443");
         EditText user = field(form, "Username", InputType.TYPE_CLASS_TEXT);
@@ -71,7 +74,11 @@ public final class IntegrationSmokeActivity extends Activity {
         start.setOnClickListener(v -> {
             if (used || busy) return;
             try {
-                NeckoTransportConfig cfg = new NeckoTransportConfig(
+                // An entered link always takes precedence. An invalid link
+                // must never fall back to the legacy manual test.
+                NeckoTransportConfig cfg = link.length() != 0
+                        ? NeckoProfileImport.decode(link.getText().toString().trim(), 16)
+                        : new NeckoTransportConfig(
                         host.getText().toString().trim(),
                         Integer.parseInt(port.getText().toString()),
                         user.getText().toString(), pass.getText().toString(),
@@ -80,6 +87,7 @@ public final class IntegrationSmokeActivity extends Activity {
             } catch (RuntimeException | LinkageError failure) {
                 outcome = "invalid-config-or-initialization";
             } finally {
+                link.getText().clear();
                 pass.getText().clear();
                 user.getText().clear();
                 render();
@@ -135,8 +143,9 @@ public final class IntegrationSmokeActivity extends Activity {
         // The peer remains open until the native stack and its duplicate
         // descriptor have been stopped. No packets are sent to it.
         final Context app = getApplicationContext();
-        report = "Integration 0.7";
+        report = "Integration 0.8";
         began = System.currentTimeMillis();
+        checkpoint(app, "transport-schema:" + config.transportSchema());
         checkpoint(app, "creating-controller");
         final PacketFixture fixture = new PacketFixture();
         final ExperimentalNeckoSession active = new ExperimentalNeckoSession(

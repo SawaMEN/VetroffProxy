@@ -3,6 +3,10 @@ name: Android Necko diagnostic APK
 on:
   pull_request:
     paths:
+      - 'scripts/select_necko_android_input.sh'
+      - 'host/tun/**'
+      - 'scripts/export_necko_module.py'
+      - 'experiments/firefox-necko/client.js'
       - 'android/necko-smoke-app/**'
       - 'android/necko-host/**'
       - 'android/necko-integration/**'
@@ -16,7 +20,7 @@ on:
         description: 'Successful native build run ID; legacy selects the older diagnostic AAR'
         type: string
         required: false
-        default: '47375394628'
+        default: 'auto'
       integration_probe:
         description: 'Build local integrated lifecycle APK (no VPN routes)'
         type: boolean
@@ -24,7 +28,7 @@ on:
       tun_run_id:
         description: 'Successful native TUN AAR build for integration APK'
         type: string
-        default: '47544818434'
+        default: 'auto'
       transport_probe:
         description: 'Enable one-shot TCP/UDP probe with a matching transport-control native build'
         type: boolean
@@ -37,11 +41,12 @@ permissions:
 jobs:
   assemble:
     runs-on: ubuntu-24.04
-    timeout-minutes: 95
+    timeout-minutes: 210
     env:
-      MODULE_RUN_ID: ${{ inputs.module_run_id || '47375394628' }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      MODULE_RUN_ID: ${{ inputs.module_run_id || 'auto' }}
       INTEGRATION_EXPECTED: ${{ github.event_name == 'pull_request' || inputs.integration_probe }}
-      TUN_RUN_ID: ${{ inputs.tun_run_id || '47544818434' }}
+      TUN_RUN_ID: ${{ inputs.tun_run_id || 'auto' }}
       TRANSPORT_EXPECTED: ${{ github.event_name == 'pull_request' || inputs.transport_probe }}
     steps:
       - uses: actions/checkout@v4
@@ -53,27 +58,14 @@ jobs:
           java-version: '17'
       - name: Test module artifact verification
         run: python3 -m unittest discover -s scripts -p 'test_check_necko_smoke_module.py' -v
-      - name: Wait for and validate selected native build
+      - name: Resolve verified Gecko input
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
           if [[ "$MODULE_RUN_ID" == legacy ]]; then
             test "$TRANSPORT_EXPECTED" == false
-            exit 0
           fi
-          [[ "$MODULE_RUN_ID" =~ ^[0-9]+$ ]]
-          for attempt in $(seq 1 120); do
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$MODULE_RUN_ID" > "$RUNNER_TEMP/native-run.json"
-            jq -e '.path == ".github/workflows/necko-android-experiment.yml"' "$RUNNER_TEMP/native-run.json"
-            if jq -e '.status == "completed"' "$RUNNER_TEMP/native-run.json" >/dev/null; then
-              jq -e '.conclusion == "success"' "$RUNNER_TEMP/native-run.json"
-              exit 0
-            fi
-            sleep 30
-          done
-          echo "Selected native build did not complete within the bounded wait"
-          exit 1
+          bash scripts/select_necko_android_input.sh necko-android-experiment.yml "$MODULE_RUN_ID" MODULE_RUN_ID
       - uses: actions/download-artifact@v4
         if: ${{ env.MODULE_RUN_ID == 'legacy' }}
         with:
@@ -108,16 +100,13 @@ jobs:
             expected=$(sha256sum "$RUNNER_TEMP/expected-module.mjs" | cut -d' ' -f1)
             jq -e --arg digest "$expected" '.embedded_module.sha256 == $digest' native-provenance/provenance.json
           fi
-      - name: Validate selected TUN build
+      - name: Resolve verified TUN input
         if: ${{ env.INTEGRATION_EXPECTED == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          [[ "$TUN_RUN_ID" =~ ^[0-9]+$ ]]
           test "$TRANSPORT_EXPECTED" == true
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TUN_RUN_ID" | \
-            jq -e '.path == ".github/workflows/android-tun.yml" and .conclusion == "success"'
+          bash scripts/select_necko_android_input.sh android-tun.yml "$TUN_RUN_ID" TUN_RUN_ID
       - uses: actions/download-artifact@v4
         if: ${{ env.INTEGRATION_EXPECTED == 'true' }}
         with:

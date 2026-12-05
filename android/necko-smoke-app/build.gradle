@@ -29,8 +29,8 @@ android {
         if (integrationExpected == 'true') {
             applicationIdSuffix '.integration'
         }
-        versionCode 7
-        versionName integrationExpected == 'true' ? '0.7-integration-experimental' : (transportExpected == 'true' ? '0.5-transport-experimental' : '0.5-local-experimental')
+        versionCode 8
+        versionName integrationExpected == 'true' ? '0.8-integration-experimental' : (transportExpected == 'true' ? '0.5-transport-experimental' : '0.5-local-experimental')
         buildConfigField 'boolean', 'MODULE_EXPECTED', moduleExpected
         buildConfigField 'boolean', 'TRANSPORT_EXPECTED', transportExpected
         ndk { abiFilters 'arm64-v8a' }

@@ -282,3 +282,10 @@ inputs and mandatory TLS 1.3 policy. Retain the old manual diagnostic
 schema, reject downgraded acknowledgements, and keep the VPN gate false.
 Native module rebuild, canonical profile conversion and on-device trust
 verification are required before enabling a VPN.
+
+## Thirtieth increment: canonical profile conversion and integration input
+
+Add strict transient conversion to the identity-aware listener and a
+paste-only profile field in integration 0.8. Require matching successful
+PR native build inputs. No actual TLS connection or VPN routing is
+qualified by a successful local lifecycle test.

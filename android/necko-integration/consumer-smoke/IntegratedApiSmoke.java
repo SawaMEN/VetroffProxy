@@ -27,6 +27,10 @@ public final class IntegratedApiSmoke {
                 service, 1500, dns4, dns6, revoked);
     }
 
+    public static NeckoTransportConfig decode(String link) {
+        return com.vetroff.necko.integration.NeckoProfileImport.decode(link, 16);
+    }
+
     public static void cancel(ExperimentalNeckoSession session) {
         session.requestStop();
     }

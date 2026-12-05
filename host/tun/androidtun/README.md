@@ -134,3 +134,12 @@ unqualified for TLS 1.3-only policy and VPN traffic; vpn_ready is always
 false. A valid link is not permission to drop unsupported options. Do not
 convert the report into a manual listener configuration. The new method
 requires an updated native TUN AAR; older diagnostic APKs cannot call it.
+
+## Transient schema-2 profile conversion
+
+Androidtun.decodeNeckoProfile(link) returns a sensitive native object,
+not a redacted report. It preserves supported endpoint, credentials,
+transport and identity settings. Do not log or persist the object or
+its values. Unsupported non-default options are rejected. The Java
+integration adapter uses the identity-aware constructor and must never
+fall back to schema 1. This API requires a new native TUN AAR.

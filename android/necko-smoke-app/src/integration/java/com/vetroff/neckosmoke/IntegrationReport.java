@@ -52,7 +52,7 @@ final class IntegrationReport {
             report = input.readUTF();
             if (pid <= 0 || began <= 0 || report.length() > 4096) return "Invalid diagnostic record";
         } catch (IOException failure) {
-            return "No saved integration 0.7 test";
+            return "No saved integration test";
         }
         if (Build.VERSION.SDK_INT < 30) return report + "\nProcess exit history unavailable";
         try {

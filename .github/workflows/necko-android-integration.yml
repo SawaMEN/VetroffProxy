@@ -3,12 +3,13 @@ name: Android Necko integrated API
 on:
   pull_request:
     paths:
-      - 'android/necko-integration/**'
-      - 'android/necko-host/**'
+      - 'scripts/select_necko_android_input.sh'
       - 'host/tun/**'
-      - 'scripts/check_necko_smoke_module.py'
       - 'scripts/export_necko_module.py'
       - 'experiments/firefox-necko/client.js'
+      - 'android/necko-integration/**'
+      - 'android/necko-host/**'
+      - 'scripts/check_necko_smoke_module.py'
       - '.github/workflows/necko-android-integration.yml'
   workflow_dispatch:
     inputs:
@@ -16,12 +17,12 @@ on:
         description: 'Successful pinned module-enabled native build'
         required: false
         type: string
-        default: '47375394628'
+        default: 'auto'
       tun_run_id:
         description: 'Successful native TUN AAR build'
         required: false
         type: string
-        default: '47544818434'
+        default: 'auto'
 
 permissions:
   contents: read
@@ -30,10 +31,11 @@ permissions:
 jobs:
   compile:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 210
     env:
-      MODULE_RUN_ID: ${{ inputs.module_run_id || '47375394628' }}
-      TUN_RUN_ID: ${{ inputs.tun_run_id || '47544818434' }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      MODULE_RUN_ID: ${{ inputs.module_run_id || 'auto' }}
+      TUN_RUN_ID: ${{ inputs.tun_run_id || 'auto' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,16 +44,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Validate selected successful build runs
+      - name: Resolve verified native inputs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          [[ "$MODULE_RUN_ID" =~ ^[0-9]+$ && "$TUN_RUN_ID" =~ ^[0-9]+$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$MODULE_RUN_ID" | \
-            jq -e '.path == ".github/workflows/necko-android-experiment.yml" and .conclusion == "success"'
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TUN_RUN_ID" | \
-            jq -e '.path == ".github/workflows/android-tun.yml" and .conclusion == "success"'
+          bash scripts/select_necko_android_input.sh necko-android-experiment.yml "$MODULE_RUN_ID" MODULE_RUN_ID
+          bash scripts/select_necko_android_input.sh android-tun.yml "$TUN_RUN_ID" TUN_RUN_ID
       - uses: actions/download-artifact@v4
         with:
           name: android-necko-geckoview-module-unqualified

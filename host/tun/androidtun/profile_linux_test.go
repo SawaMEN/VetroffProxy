@@ -108,3 +108,71 @@ func TestNeckoProfileCompatibilityPolicies(t *testing.T) {
 		})
 	}
 }
+
+func TestDecodeNeckoProfileIdentity(t *testing.T) {
+	cfg := profile.Config{
+		Version: 1, Servers: []string{"https://Proxy.Example:8443"},
+		Username: "test-user", Password: "password:with:colon", Transport: "h2-connect",
+		SNI: "Identity.Example", PinSHA256: "sha256/" + base64.StdEncoding.EncodeToString(make([]byte, 32)),
+	}
+	link, err := profile.Encode(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := DecodeNeckoProfile(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Host() != "proxy.example" || p.Port() != 8443 || p.Username() != cfg.Username ||
+		p.Password() != cfg.Password || p.Transport() != cfg.Transport ||
+		p.ServerName() != "identity.example" || p.Pin() != cfg.PinSHA256 {
+		t.Fatal("profile identity or credentials changed")
+	}
+	cfg.Servers = []string{"https://proxy.example"}
+	cfg.SNI, cfg.PinSHA256 = "", ""
+	cfg.Transport = "h3-connect"
+	link, err = profile.Encode(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err = DecodeNeckoProfile(link)
+	if err != nil || p.Port() != 443 || p.Transport() != "h3-connect" || p.ServerName() != "" || p.Pin() != "" {
+		t.Fatal("default profile not preserved")
+	}
+}
+
+func TestDecodeNeckoProfileRejectsUnsupported(t *testing.T) {
+	base := profile.Config{
+		Version: 1, Servers: []string{"https://proxy.example"}, Username: "u", Password: "p",
+	}
+	for _, tc := range []struct {
+		name   string
+		modify func(*profile.Config)
+	}{
+		{"carrier", func(c *profile.Config) { c.Transport = "h2-post" }},
+		{"tls-backend", func(c *profile.Config) { c.TLSBackend = "go" }},
+		{"cluster", func(c *profile.Config) { c.Servers = []string{"https://proxy.example", "https://other.example"} }},
+		{"strict", func(c *profile.Config) { c.ProtocolPolicy = "strict" }},
+		{"padding", func(c *profile.Config) { c.Padding = true }},
+		{"timeout", func(c *profile.Config) { c.AttemptTimeout = "6s" }},
+		{"ipv6-origin", func(c *profile.Config) { c.Servers = []string{"https://[2001:db8::1]"} }},
+		{"credential", func(c *profile.Config) { c.Password = "secret with space" }},
+		{"long-password", func(c *profile.Config) { c.Password = strings.Repeat("x", 256) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := base
+			tc.modify(&cfg)
+			link, err := profile.Encode(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := DecodeNeckoProfile(link)
+			if p != nil || err == nil || err.Error() != "unsupported Necko connection profile" {
+				t.Fatal("unsupported profile accepted or error not sanitized")
+			}
+		})
+	}
+	if p, err := DecodeNeckoProfile("vetroff://invalid!"); p != nil || err == nil || err.Error() != "invalid connection profile" {
+		t.Fatal("malformed profile accepted")
+	}
+}
