@@ -1,13 +1,9 @@
 package com.vetroff.neckosmoke;
 
 import android.app.Activity;
-import android.app.ActivityManager;
-import android.app.ApplicationExitInfo;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
-import android.content.SharedPreferences;
-import android.os.Build;
 import android.os.Process;
 import android.util.Log;
 import android.os.Bundle;
@@ -35,7 +31,7 @@ public final class IntegrationSmokeActivity extends Activity {
     private static volatile ExperimentalNeckoSession session;
     private static volatile String outcome = "idle";
     private static boolean used;
-    private static final String PREFS = "integration_diagnostic";
+    private static long began;
     private static volatile String report = "No saved test";
     private static boolean busy;
     private TextView status;
@@ -52,7 +48,7 @@ public final class IntegrationSmokeActivity extends Activity {
         super.onCreate(saved);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         if (!used) {
-            report = restoreReport();
+            report = IntegrationReport.read(this);
         }
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
@@ -123,37 +119,15 @@ public final class IntegrationSmokeActivity extends Activity {
         return edit;
     }
 
-    private String restoreReport() {
-        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        String previous = prefs.getString("report", "No saved test");
-        int pid = prefs.getInt("pid", -1);
-        long began = prefs.getLong("began", 0);
-        if (Build.VERSION.SDK_INT >= 30 && pid > 0) {
-            try {
-                ActivityManager manager = getSystemService(ActivityManager.class);
-                if (manager != null) {
-                    for (ApplicationExitInfo info : manager.getHistoricalProcessExitReasons(
-                            getPackageName(), pid, 8)) {
-                        if (info.getTimestamp() >= began && info.getPid() == pid) {
-                            previous += "\nPrevious process exit: reason="
-                                    + info.getReason() + " status=" + info.getStatus();
-                            break;
-                        }
-                    }
-                }
-            } catch (RuntimeException ignored) {
-                // Some devices do not expose historical exit information.
-            }
-        }
-        return previous;
-    }
-
     /** Only fixed labels are persisted; never input fields or exceptions. */
     private static synchronized void checkpoint(Context context, String label) {
         report += "\n" + label;
         if (report.length() > 4096) report = report.substring(report.length() - 4096);
-        context.getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                .putString("report", report).commit();
+        try {
+            IntegrationReport.write(context, Process.myPid(), began, report);
+        } catch (java.io.IOException failure) {
+            Log.w("VetroffIntegration", "Checkpoint publication failed");
+        }
         Log.i("VetroffIntegration", label);
     }
 
@@ -161,10 +135,8 @@ public final class IntegrationSmokeActivity extends Activity {
         // The peer remains open until the native stack and its duplicate
         // descriptor have been stopped. No packets are sent to it.
         final Context app = getApplicationContext();
-        report = "Integration 0.6";
-        app.getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                .putString("report", report).putInt("pid", Process.myPid())
-                .putLong("began", System.currentTimeMillis()).commit();
+        report = "Integration 0.7";
+        began = System.currentTimeMillis();
         checkpoint(app, "creating-controller");
         final PacketFixture fixture = new PacketFixture();
         final ExperimentalNeckoSession active = new ExperimentalNeckoSession(
@@ -201,6 +173,7 @@ public final class IntegrationSmokeActivity extends Activity {
                 outcome = result;
                 session = null;
                 busy = false;
+                if (!isFinishing()) finish();
             });
         }, "integration-lifecycle").start();
     }

@@ -518,3 +518,21 @@ exports only these labels; configuration, credentials and native exception
 messages are never persisted. Observer failure must not block cleanup.
 A completed start is not proof of VPN routing. The diagnostic remains
 local and still runs in the dedicated Gecko process.
+
+## Separate diagnostic supervisor after observed normal process exit
+
+The device report from integration 0.6 reached runtime:started,
+listener:started, descriptor:started and tun:started, returned running,
+and confirmed TUN, descriptor and listener cleanup. The final checkpoint
+was runtime:stopping, followed by Android REASON_EXIT_SELF (1), status 0.
+This supports a normal process exit during runtime shutdown, not a native
+crash or failed startup. It does not confirm the runtime shutdown delegate
+or remote traffic. Version 0.7 moves the launcher/report display into the
+application process and keeps the existing test activity private in the
+:vetroff_necko process. A single worker publishes a bounded diagnostic
+record through a synchronized file write and same-directory rename;
+readers never modify the temporary file. The supervisor matches PID,
+process name, timestamp, complete stage sequence and normal exit status
+before displaying local-start-and-clean-exit-ok. It explicitly distinguishes
+this from a delegate-confirmed shutdown. No VPN routing or retry behavior
+is added. Device verification of the new supervisor remains required.
