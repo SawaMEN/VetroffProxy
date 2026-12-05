@@ -376,3 +376,12 @@ experimental IPC backend on canceled setup. Normalize every failed
 connection to a genuinely nil interface. Regression tests cover capacity,
 closed backend and peer CONNECT rejection; the existing cancellation tests
 continue to exercise actual socket cleanup. No test is skipped.
+
+## Android TUN Java consumer contract
+
+The six checks at 7bda347 passed, including Linux, macOS and Windows
+native host tests and the Android ARM64 TUN AAR. Add external Java
+compilation against the generated AAR and Linux race testing to the
+packaging gate. The generated public empty Session constructor is
+now safe and explicitly uninitialized; only a successful static start
+can create an active session. Android device routing remains unqualified.

@@ -67,7 +67,7 @@ jobs:
       - name: Test native TUN API on Linux
         working-directory: host/tun
         run: |
-          go test -mod=readonly ./androidtun ./engine -count=1
+          go test -race -mod=readonly ./androidtun ./engine -count=1
           go vet -mod=readonly ./androidtun ./engine
       - name: Install pinned gomobile toolchain
         working-directory: host/tun
@@ -90,6 +90,10 @@ jobs:
           "$(go env GOPATH)/bin/gomobile" bind -target=android/arm64 -androidapi 24 -javapkg com.vetroff -trimpath -o dist/vetroff-tun-android-arm64.aar ./androidtun
           unzip -p dist/vetroff-tun-android-arm64.aar classes.jar > dist/classes.jar
           javap -classpath dist/classes.jar com.vetroff.androidtun.Androidtun com.vetroff.androidtun.Session
+          API_TEST="$(mktemp -d)"
+          trap 'rm -rf "$API_TEST"' EXIT
+          javac -proc:none -cp "dist/classes.jar:$ANDROID_HOME/platforms/android-28/android.jar" \
+            -d "$API_TEST" consumer-smoke/TunApiSmoke.java
           unzip -l dist/vetroff-tun-android-arm64.aar | grep 'jni/arm64-v8a/libgojni.so'
           (cd dist && sha256sum vetroff-tun-android-arm64.aar > SHA256SUMS)
       - uses: actions/upload-artifact@v4

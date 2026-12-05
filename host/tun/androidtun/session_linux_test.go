@@ -171,3 +171,18 @@ func TestStuckStartupRequiresProcessDisposal(t *testing.T) {
 		t.Fatalf("unexpected startup cleanup result: %v", err)
 	}
 }
+
+func TestUninitializedSessionIsSafe(t *testing.T) {
+	// Gomobile emits a public no-argument Java constructor for Session.
+	// An object created that way must not panic or pretend to be running.
+	var s Session
+	if s.State() != "uninitialized" || s.Running() || s.StatusJSON() != "{}" || s.LastError() != "" {
+		t.Fatal("invalid zero-value session state")
+	}
+	if err := s.NotifyNetworkChange(); err == nil {
+		t.Fatal("uninitialized session accepted network change")
+	}
+	if err := s.Stop(); err != nil {
+		t.Fatal(err)
+	}
+}

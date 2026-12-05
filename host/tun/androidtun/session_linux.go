@@ -158,6 +158,9 @@ func launchWithTimeouts(client *vetroff.Client, run func(context.Context, func(c
 
 // Stop is idempotent. The host must also close its original descriptor.
 func (s *Session) Stop() error {
+	if s.cancel == nil {
+		return nil
+	}
 	s.cancel()
 	if !s.wait(5 * time.Second) {
 		return errors.New("TUN session shutdown timed out")
@@ -179,6 +182,9 @@ func (s *Session) wait(timeout time.Duration) bool {
 // State reports local worker lifecycle, not remote reachability. Stopping
 // means cancellation has been requested but resource cleanup has not joined.
 func (s *Session) State() string {
+	if s.ctx == nil || s.done == nil {
+		return "uninitialized"
+	}
 	select {
 	case <-s.done:
 		if s.LastError() != "" {
@@ -208,6 +214,9 @@ func (s *Session) LastError() string {
 }
 
 func (s *Session) StatusJSON() string {
+	if s.ctx == nil {
+		return "{}"
+	}
 	if s.client == nil {
 		return `{"engine":"necko-external","qualified":false}`
 	}

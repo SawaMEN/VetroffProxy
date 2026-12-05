@@ -67,3 +67,14 @@ the session. An unsolicited worker exit is a failure even if its final
 error is nil. A startup timeout cancels and joins cleanup for up to five
 additional seconds; a cleanup timeout requires discarding the owning host
 process, not starting another stack with ambiguous descriptor ownership.
+
+## External Java API contract
+
+The native TUN AAR workflow now compiles a separate Java consumer against
+the actual generated classes.jar and runs the Linux unit tests with the race
+detector. Both the original constructor and experimental Necko entry point
+are checked. The public no-argument Java Session constructor is an artifact
+of gomobile; it does not initialize a tunnel. Such an object now reports
+uninitialized, returns false from running(), and allows safe no-op stop().
+Use the static start methods for real sessions. The compile-only consumer
+does not establish Android routing or native remote connectivity.
