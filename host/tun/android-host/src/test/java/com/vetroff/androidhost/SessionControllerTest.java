@@ -106,6 +106,23 @@ public final class SessionControllerTest {
         expect("cleanup-failed".equals(interruptedCleanup.close()), "interruption lost");
         expect(Thread.interrupted() && order.equals(Arrays.asList(1, 2)), "interrupt status not restored");
 
-        System.out.println("Session controller tests passed (9 cases)");
+        order.clear();
+        List<String> checkpoints = new ArrayList<>();
+        SessionController observed = new SessionController(stage(order, 1, 0, 0),
+                stage(order, 2, 2, 0), stage(order, 3, 0, 0), stage(order, 4, 0, 0),
+                (name, phase) -> checkpoints.add(name + ":" + phase));
+        expect("failed".equals(observed.start()), "observed failure");
+        expect(checkpoints.equals(Arrays.asList("runtime:starting", "runtime:started",
+                "listener:starting", "listener:start-failed", "listener:stopping",
+                "listener:stopped", "runtime:stopping", "runtime:stopped")), "checkpoint ordering");
+
+        order.clear();
+        SessionController brokenObserver = new SessionController(stage(order, 1, 0, 0),
+                stage(order, 2, 0, 0), stage(order, 3, 0, 0), stage(order, 4, 0, 0),
+                (name, phase) -> { throw new IllegalStateException("diagnostic failed"); });
+        expect("running".equals(brokenObserver.start()), "observer prevented startup");
+        expect("stopped".equals(brokenObserver.stop()), "observer prevented cleanup");
+
+        System.out.println("Session controller tests passed (11 cases)");
     }
 }

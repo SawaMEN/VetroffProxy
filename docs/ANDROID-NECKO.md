@@ -473,3 +473,138 @@ and requires the host to stop the dedicated runtime; no automatic retry
 or fallback is added. Nine pure JVM lifecycle cases cover malformed
 replies, failed start cleanup and idempotent shutdown. These tests do
 not execute Gecko or qualify VPN traffic on a device.
+
+## Experimental composition API and packaged integration check
+
+The three predecessor PRs were merged into main at 55bccd3 after their
+source-revision checks passed. ExperimentalNeckoSession composes the actual
+runtime worker, listener worker and TUN resource controller. Its startup
+and cleanup are the existing one-shot worker operations; the application
+supplies the already authorized descriptor factory and owns routing.
+The connection budget is shared rather than configured twice. No production
+VPN availability is enabled. A separate compile-only workflow checks the
+same-revision Java sources and an external consumer against selected
+successful native AARs, verifies the embedded Gecko module and artifact
+checksums, and packages an experimental integration JAR. Use this JAR
+instead of the two separate Java host JARs to avoid duplicate classes;
+native AARs remain separate. The pinned temporary build artifacts must be
+refreshed before expiry. This is not a real-device integration test.
+
+## Local integrated lifecycle APK
+
+The packaged integration API compiled successfully at 3edcff1. An optional
+0.5 integration diagnostic build uses a separate application ID and launcher
+in the dedicated Gecko process. It passes a local AF_UNIX datagram socket
+pair through the same resource coordinator and native TUN descriptor API,
+then stops all four stages. No VpnService, VPN routes, packets, or remote
+connection test are involved. A successful local-lifecycle-ok result is
+limited to local initialization and confirmed cleanup on the device.
+The APK retains both required ARM64 native libraries, verifies the TUN
+artifact checksums and reuses the native Gecko module validation. The
+workflow builds the integration diagnostic on PRs and retains the older
+diagnostic variants for manual dispatch. The device needs Android 28+
+and a non-VPN active network for the listener. One run per process;
+force-stop before another run. Native socketpair compatibility remains
+unconfirmed until this diagnostic actually runs on a device.
+
+## Crash investigation on device
+
+The user reported the 0.5 integration APK closing unexpectedly. No logcat
+or exit reason was provided, so the cause remains unconfirmed. Version 0.6
+records fixed stage checkpoints synchronously before and after each native
+operation, retains the report across process exit, and shows historical
+Android exit reason/status when available on API 30+. A copy action
+exports only these labels; configuration, credentials and native exception
+messages are never persisted. Observer failure must not block cleanup.
+A completed start is not proof of VPN routing. The diagnostic remains
+local and still runs in the dedicated Gecko process.
+
+## Separate diagnostic supervisor after observed normal process exit
+
+The device report from integration 0.6 reached runtime:started,
+listener:started, descriptor:started and tun:started, returned running,
+and confirmed TUN, descriptor and listener cleanup. The final checkpoint
+was runtime:stopping, followed by Android REASON_EXIT_SELF (1), status 0.
+This supports a normal process exit during runtime shutdown, not a native
+crash or failed startup. It does not confirm the runtime shutdown delegate
+or remote traffic. Version 0.7 moves the launcher/report display into the
+application process and keeps the existing test activity private in the
+:vetroff_necko process. A single worker publishes a bounded diagnostic
+record through a synchronized file write and same-directory rename;
+readers never modify the temporary file. The supervisor matches PID,
+process name, timestamp, complete stage sequence and normal exit status
+before displaying local-start-and-clean-exit-ok. It explicitly distinguishes
+this from a delegate-confirmed shutdown. No VPN routing or retry behavior
+is added. Device verification of the new supervisor remains required.
+
+## Recorded device integration result and initial VpnService boundary
+
+The user confirmed integration 0.7 on their Android device: all four
+startup stages and TUN/descriptor/listener cleanup completed, followed by
+REASON_EXIT_SELF status 0. The independent supervisor displayed
+local-start-and-clean-exit-ok. Runtime delegate was not observed.
+All seven CI checks at 6aebb69 passed. This is local lifecycle evidence,
+not remote TCP/UDP or VPN qualification.
+
+Add ExperimentalVpnDescriptorFactory for an already authorized foreground
+VpnService. The factory uses a one-shot worker acquisition, validates both
+address families and MTU, sets IPv4/IPv6 default routes and explicit DNS,
+and rejects unavailable consent, cancellation and detectable always-on or
+lockdown mode (API 29+). The application UID is excluded as required by the
+current experimental process arrangement; this is broader than per-socket
+protection. The host must handle onRevoke, network changes and cleanup,
+including any revocation race after the descriptor is transferred.
+No manifest service or live VPN activation is added. Ten pure JVM route
+plan cases and a compile-only external API consumer are included. Before
+activating this adapter, support the original profile TLS trust settings
+(including independent SNI and certificate pin), verify remote readiness,
+then test DNS, IPv4/IPv6 routing and leakage on a device.
+
+## Canonical profile inspection before native identity integration
+
+The shared Go parser is now exposed as a read-only native TUN API for
+Android profile validation. It rejects malformed, duplicate and unknown
+fields using the existing canonical decoder and reports fixed unsupported
+policy labels, without returning connection secrets or endpoint identity
+values. Schema 1 does not transfer independent SNI or SPKI pin settings
+and has not qualified TLS 1.3-only policy. Profiles requiring either setting
+must not be converted into manual diagnostic fields. The existing native
+Gecko registerVetroffPolicy boundary is available in shared runtime code,
+but requires a versioned Android bridge, native artifact rebuild and
+positive/negative trust tests before profile activation. This increment
+only adds inspection; it does not change the module digest or activate VPN.
+
+## Experimental transport request schema 2
+
+The Android Java and embedded JS bridge now accept an explicit schema-2
+identity request with canonical serverName, SPKI pin and mandatory TLS 1.3.
+The shared runtime registers the identity with the existing native
+certificate database and configures TLS 1.3-only preferences, disables
+early data and cross-host coalescing for this request. The schema-2 response
+must explicitly acknowledge configuration; a schema-1 response cannot
+satisfy it. The original manual diagnostic stays schema 1 and cleanup
+acknowledgements remain schema 1. Configuration acknowledgment is not
+proof that a remote certificate or negotiated TLS version was verified.
+No link-to-runtime conversion or actual VPN activation is added here.
+A newly built matching Gecko module is mandatory. The old pinned artifact
+must not be accepted by the exact-digest packaging gate. Native Android
+positive/negative trust and real traffic tests remain outstanding.
+
+## Strict profile-to-listener import
+
+The native TUN API now converts a canonical link into a transient
+NeckoProfile object, only for the supported one-origin H2/H3 CONNECT
+subset. Independent SNI and SPKI are retained, and all imported profiles
+use the mandatory schema-2 TLS policy. Explicit alternative backends,
+cluster/negotiation/traffic policy, custom timeouts, unsupported endpoint
+or credential syntax are rejected. The separate schema-1 inspection
+report remains a conservative compatibility report. Integration 0.8
+accepts a pasted link; an invalid link cannot fall back to manual fields.
+Input fields are cleared after submission. This is still only the
+local lifecycle diagnostic and does not send remote traffic or add routes.
+
+PR packaging resolves exact-head successful native inputs and waits
+within a bounded job timeout, then checks the existing artifact digests.
+Manual dispatch requires explicit run IDs. No mismatched or older native
+module may satisfy the new contract. Native producer workflows now also
+trigger on consumer changes so that exact-head input selection is defined.

@@ -17,6 +17,13 @@ public final class SessionController {
         void stop() throws Exception;
     }
 
+    /** Fixed stage/phase labels only. Must not block indefinitely or reenter. */
+    public interface StageObserver {
+        void checkpoint(String stage, String phase);
+    }
+
+    private static final String[] STAGE_NAMES = {"runtime", "listener", "descriptor", "tun"};
+    private final StageObserver observer;
     private final Stage[] stages;
     private final Object signal = new Object();
     private volatile String state = "idle";
@@ -24,10 +31,36 @@ public final class SessionController {
     private int attempted;
 
     public SessionController(Stage runtime, Stage listener, Stage descriptor, Stage tun) {
+        this(runtime, listener, descriptor, tun, (stage, phase) -> {});
+    }
+
+    public SessionController(Stage runtime, Stage listener, Stage descriptor, Stage tun,
+            StageObserver observer) {
+        this.observer = Objects.requireNonNull(observer);
         stages = new Stage[] {
             Objects.requireNonNull(runtime), Objects.requireNonNull(listener),
             Objects.requireNonNull(descriptor), Objects.requireNonNull(tun)
         };
+    }
+
+    private void checkpoint(int index, String phase) {
+        try {
+            observer.checkpoint(STAGE_NAMES[index], phase);
+        } catch (RuntimeException | LinkageError ignored) {
+            // Diagnostics must not prevent startup or cleanup.
+        }
+    }
+
+    private void runStage(int index, Stage stage, boolean starting) throws Exception {
+        checkpoint(index, starting ? "starting" : "stopping");
+        boolean ok = false;
+        try {
+            if (starting) stage.start(); else stage.stop();
+            ok = true;
+        } finally {
+            checkpoint(index, ok ? (starting ? "started" : "stopped")
+                    : (starting ? "start-failed" : "stop-failed"));
+        }
     }
 
     /** Local session state, not remote reachability or device qualification. */
@@ -74,7 +107,7 @@ public final class SessionController {
                     // Register before start so a partial acquisition is owned.
                     attempted++;
                 }
-                stage.start();
+                runStage(attempted - 1, stage, true);
             }
             synchronized (signal) {
                 if (!cancelled) {
@@ -120,7 +153,9 @@ public final class SessionController {
         }
         SessionCleanup.Action[] actions = new SessionCleanup.Action[attempted];
         for (int i = 0; i < attempted; i++) {
-            actions[i] = stages[attempted - 1 - i]::stop;
+            final int index = attempted - 1 - i;
+            final Stage stage = stages[index];
+            actions[i] = () -> runStage(index, stage, false);
         }
         attempted = 0;
         Arrays.fill(stages, null);

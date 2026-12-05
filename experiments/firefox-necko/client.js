@@ -425,13 +425,13 @@ function startNativeRuntime(cfg, report, processTag) {
     }
   }
   registerEndpoint(cfg.proxy_host, cfg.proxy_port);
-  if (cfg.server_name || cfg.pin_sha256 || (cfg.node_policies && Object.keys(cfg.node_policies).length) || cfg.tls_client_profile === "firefox-158") {
+  if (cfg.require_tls13 === true || cfg.server_name || cfg.pin_sha256 || (cfg.node_policies && Object.keys(cfg.node_policies).length) || cfg.tls_client_profile === "firefox-158") {
     Services.prefs.setBoolPref("network.http.http2.coalesce-hostnames", false);
     // No credentials may enter QUIC early data before the pin is checked.
     Services.prefs.setBoolPref("network.http.http3.enable_0rtt", false);
     Services.prefs.setBoolPref("security.tls.enable_0rtt_data", false);
   }
-  if (cfg.tls_client_profile === "firefox-158") {
+  if (cfg.require_tls13 === true || cfg.tls_client_profile === "firefox-158") {
     Services.prefs.setIntPref("security.tls.version.min", 4);
     Services.prefs.setIntPref("security.tls.version.max", 4);
   }

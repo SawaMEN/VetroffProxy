@@ -53,8 +53,10 @@ public final class NeckoListenerWorker {
                     Math.min(DISPATCH_TIMEOUT_MS, remaining(deadline)));
             GeckoBundle reply = pending.poll(remaining(deadline));
             if (reply == null) throw new IllegalStateException("Missing listener reply");
-            lifecycle.ready(reply.getInt("schema", -1), reply.getString("state"),
-                    reply.getInt("port", 0), reply.getBoolean("vpnTransportAvailable", true));
+            lifecycle.ready(config.transportSchema(), reply.getInt("schema", -1),
+                    reply.getString("state"), reply.getInt("port", 0),
+                    reply.getBoolean("vpnTransportAvailable", true),
+                    reply.getBoolean("identityPolicyConfigured", false));
             success = true;
         } catch (InterruptedException failure) {
             throw failure;

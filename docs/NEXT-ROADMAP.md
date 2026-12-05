@@ -251,3 +251,41 @@ than allocating an endpoint list. Larger pools retain ordinary slice growth.
 A regression test compares quality fields and verifies storage independence
 and zero allocation with sufficient snapshot capacity. No claim is made
 about total connection allocations or measured device battery usage.
+
+## Twenty-sixth increment: experimental Android composition API
+
+Compose existing one-shot Java ownership adapters in a separate integration
+module and add a compile-only packaged API check against verified native
+artifacts. Keep device routing and consent host-owned. Native transport
+qualification, network-change handling at the app layer and device tests
+remain outstanding; the integration module is experimental.
+
+## Twenty-seventh increment: Android device lifecycle evidence and VPN descriptor
+
+Integration 0.7 returned local-start-and-clean-exit-ok on the user's
+smartphone. Add an explicitly experimental authorized VpnService descriptor
+adapter with dual-stack route plan and one-shot acquisition. No live VPN
+service is installed yet; profile trust, remote traffic, device routing and
+network change handling remain outstanding.
+
+## Twenty-eighth increment: fail-closed Android profile inspection
+
+Reuse the canonical share-link decoder through a new gomobile inspection
+method. Return a redacted compatibility report rather than silently
+discarding unsupported trust or protocol settings. Native identity bridge,
+new artifact, certificate tests and live Android VPN remain outstanding.
+
+## Twenty-ninth increment: versioned Android identity request
+
+Add a separate identity-aware request schema with canonical SNI and SPKI
+inputs and mandatory TLS 1.3 policy. Retain the old manual diagnostic
+schema, reject downgraded acknowledgements, and keep the VPN gate false.
+Native module rebuild, canonical profile conversion and on-device trust
+verification are required before enabling a VPN.
+
+## Thirtieth increment: canonical profile conversion and integration input
+
+Add strict transient conversion to the identity-aware listener and a
+paste-only profile field in integration 0.8. Require matching successful
+PR native build inputs. No actual TLS connection or VPN routing is
+qualified by a successful local lifecycle test.

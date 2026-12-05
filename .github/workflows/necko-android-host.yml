@@ -73,6 +73,10 @@ jobs:
             android/necko-host/src/main/java/com/vetroff/necko/ListenerLifecycle.java \
             android/necko-host/src/test/java/com/vetroff/necko/ListenerLifecycleTest.java
           java -cp build/fixture-test com.vetroff.necko.ListenerLifecycleTest
+          javac -d build/fixture-test \
+            android/necko-host/src/main/java/com/vetroff/necko/NeckoIdentityPolicy.java \
+            android/necko-host/src/test/java/com/vetroff/necko/NeckoIdentityPolicyTest.java
+          java -cp build/fixture-test com.vetroff.necko.NeckoIdentityPolicyTest
           javac -cp build/fixture-test -d build/fixture-test \
             android/necko-host/src/main/java/com/vetroff/necko/LoopbackStreamFixture.java \
             android/necko-host/src/test/java/com/vetroff/necko/LoopbackStreamFixtureTest.java

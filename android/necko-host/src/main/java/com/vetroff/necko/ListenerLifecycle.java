@@ -14,7 +14,13 @@ final class ListenerLifecycle {
     }
 
     void ready(int schema, String result, int candidate, boolean vpnAvailable) {
-        if (!"starting".equals(state) || schema != 1
+        ready(1, schema, result, candidate, vpnAvailable, false);
+    }
+
+    void ready(int expectedSchema, int schema, String result, int candidate,
+            boolean vpnAvailable, boolean identityConfigured) {
+        if (!"starting".equals(state) || (expectedSchema != 1 && expectedSchema != 2)
+                || schema != expectedSchema || (expectedSchema == 2 && !identityConfigured)
                 || !"listener-ready".equals(result) || candidate < 1
                 || candidate > 65535 || vpnAvailable) {
             fail();
