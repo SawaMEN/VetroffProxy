@@ -11,13 +11,13 @@ import (
 // DNS is a port-53 subset, not a DNS correctness or leak measurement.
 type TrafficStats struct {
 	tcp4, tcp6, udp4, udp6, dns trafficPair
-	udp443                                      udpFlowStats
+	udp443                      udpFlowStats
 }
 
 // UDP/443 observations are diagnostic only; the destination may not be QUIC.
 type udpFlowStats struct {
 	attempts, rejected, openFailed, sendFailed, receiveEnded atomic.Uint64
-	payload                                                 trafficPair
+	payload                                                  trafficPair
 }
 
 type udpFlowTotals struct {
@@ -62,11 +62,11 @@ func (s *TrafficStats) JSON() string {
 		return "{}"
 	}
 	b, _ := json.Marshal(struct {
-		TCP4 trafficTotals `json:"tcp4"`
-		TCP6 trafficTotals `json:"tcp6"`
-		UDP4 trafficTotals `json:"udp4"`
-		UDP6 trafficTotals `json:"udp6"`
-		DNS  trafficTotals `json:"dns53"`
+		TCP4   trafficTotals `json:"tcp4"`
+		TCP6   trafficTotals `json:"tcp6"`
+		UDP4   trafficTotals `json:"udp4"`
+		UDP6   trafficTotals `json:"udp6"`
+		DNS    trafficTotals `json:"dns53"`
 		UDP443 udpFlowTotals `json:"udp443"`
 	}{s.tcp4.snapshot(), s.tcp6.snapshot(), s.udp4.snapshot(), s.udp6.snapshot(), s.dns.snapshot(), s.udp443.snapshot()})
 	return string(b)
@@ -74,7 +74,7 @@ func (s *TrafficStats) JSON() string {
 
 type flowTraffic struct {
 	pair, dns, udp443 *trafficPair
-	udpEvents *udpFlowStats
+	udpEvents         *udpFlowStats
 }
 
 func (s *TrafficStats) flow(dst netip.AddrPort, udp bool) flowTraffic {
