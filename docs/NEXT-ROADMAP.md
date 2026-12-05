@@ -430,3 +430,12 @@ do not mark QUIC, long-duration stability, DNS or leaks qualified. Next
 priority is separate dual-stack device comparison and controlled UDP
 request/reply evidence. Keep APK as a temporary test fixture until
 qualification, then review and remove diagnostic-only code.
+
+## Integration 0.17: isolate IPv6 routing from DNS
+
+Record the failed 0.16 dual-stack device test. Separate IPv6 route activation
+from advertising/remapping IPv6 DNS, keeping the IPv4-only default and the
+64-connection budget. Test the explicit dual-stack/IPv4 DNS mode before the
+full dual-stack mode. Preserve the existing strict default constructor and
+add regression coverage for explicit optional IPv6 DNS. No protocol change
+or IPv6 qualification claim. Run policy tests on main.

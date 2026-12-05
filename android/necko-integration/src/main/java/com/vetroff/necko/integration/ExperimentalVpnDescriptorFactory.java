@@ -29,9 +29,10 @@ public final class ExperimentalVpnDescriptorFactory
     public ExperimentalVpnDescriptorFactory(VpnService service, int mtu,
             InetAddress dns4, InetAddress dns6, BooleanSupplier revoked) {
         this(service, mtu, dns4, dns6, true, revoked);
+        if (dns6 == null) throw new IllegalArgumentException("IPv6 DNS required by default factory");
     }
 
-    /** In IPv4-only mode Android blocks IPv6 for included apps; no allowFamily. */
+    /** IPv4-only blocks IPv6 for included apps. Explicit dual-stack may use IPv4 DNS only. */
     public ExperimentalVpnDescriptorFactory(VpnService service, int mtu,
             InetAddress dns4, InetAddress dns6, boolean ipv6, BooleanSupplier revoked) {
         this.service = Objects.requireNonNull(service);
@@ -73,8 +74,8 @@ public final class ExperimentalVpnDescriptorFactory
                 .addDisallowedApplication(service.getPackageName());
         if (plan.ipv6) {
             builder.addAddress(VpnRoutePlan.IPV6_ADDRESS, 128)
-                    .addRoute("::", 0)
-                    .addDnsServer(plan.dns6);
+                    .addRoute("::", 0);
+            if (plan.dns6 != null) builder.addDnsServer(plan.dns6);
         }
         // No allowBypass, allowFamily, or automatic fallback.
         checkAuthorized();

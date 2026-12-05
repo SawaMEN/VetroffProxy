@@ -15,13 +15,14 @@ final class VpnRoutePlan {
 
     VpnRoutePlan(int mtu, InetAddress dns4, InetAddress dns6) {
         this(mtu, dns4, dns6, true);
+        if (dns6 == null) throw new IllegalArgumentException("IPv6 DNS required by default plan");
     }
 
     VpnRoutePlan(int mtu, InetAddress dns4, InetAddress dns6, boolean ipv6) {
         if (mtu < 1280 || mtu > 9000
                 || !(dns4 instanceof Inet4Address)
                 || !usable(dns4)
-                || (ipv6 && (!(dns6 instanceof Inet6Address) || !usable(dns6)
+                || (ipv6 && dns6 != null && (!(dns6 instanceof Inet6Address) || !usable(dns6)
                     || ((Inet6Address) dns6).getScopeId() != 0))
                 || (!ipv6 && dns6 != null)) {
             throw new IllegalArgumentException("Invalid VPN route plan");

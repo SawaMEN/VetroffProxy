@@ -41,7 +41,7 @@ public final class IntegrationVpnService extends VpnService {
     private final CountDownLatch wake = new CountDownLatch(1);
     private final Object reportLock = new Object();
     private volatile ExperimentalNeckoSession session;
-    private String report = "Integration 0.16";
+    private String report = "Integration 0.17";
     private static volatile String trafficDisplay = "No traffic snapshot";
     private long began;
     private boolean started;
@@ -51,24 +51,26 @@ public final class IntegrationVpnService extends VpnService {
         final String target;
         final int minutes;
         final boolean ipv6;
+        final boolean ipv6Dns;
         final long expires = SystemClock.elapsedRealtime() + 30000;
-        Request(NeckoTransportConfig config, String target, int minutes, boolean ipv6) {
+        Request(NeckoTransportConfig config, String target, int minutes, boolean ipv6, boolean ipv6Dns) {
             this.config = config;
             this.target = target;
             this.minutes = minutes;
             this.ipv6 = ipv6;
+            this.ipv6Dns = ipv6Dns;
         }
     }
 
     static void launch(Context context, NeckoTransportConfig config, String target, int minutes,
-            boolean ipv6) {
+            boolean ipv6, boolean ipv6Dns) {
         if (Looper.myLooper() != Looper.getMainLooper() || Build.VERSION.SDK_INT < 29
                 || !Application.getProcessName().equals(context.getPackageName() + ":vetroff_necko")
                 || VpnService.prepare(context) != null || config == null || config.transportSchema() != 2
-                || !NeckoTcpProbe.validTarget(target) || minutes < 1 || minutes > 60 || claimed || pending != null) {
+                || (ipv6Dns && !ipv6) || !NeckoTcpProbe.validTarget(target) || minutes < 1 || minutes > 60 || claimed || pending != null) {
             throw new IllegalStateException("Explicit experimental VPN consent required");
         }
-        pending = new Request(config, target, minutes, ipv6);
+        pending = new Request(config, target, minutes, ipv6, ipv6Dns);
         trafficDisplay = "No traffic snapshot";
         status = "starting";
         try {
@@ -127,6 +129,7 @@ public final class IntegrationVpnService extends VpnService {
         checkpoint("transport-schema:2");
         checkpoint("connection-limit:" + request.config.maxConnections());
         checkpoint(request.ipv6 ? "route-mode:dual-stack" : "route-mode:ipv4-only");
+        checkpoint(request.ipv6Dns ? "dns-mode:dual-stack" : "dns-mode:ipv4-only");
         try {
             startForeground(NOTICE, notification("Checking server before VPN startup"));
             if (isAlwaysOn() || isLockdownEnabled()) throw new IllegalStateException("Unsupported VPN mode");
@@ -191,10 +194,10 @@ public final class IntegrationVpnService extends VpnService {
             }
             ExperimentalVpnDescriptorFactory factory = new ExperimentalVpnDescriptorFactory(
                     this, 1500, InetAddress.getByName(DNS4),
-                    request.ipv6 ? InetAddress.getByName(DNS6) : null, request.ipv6,
+                    request.ipv6Dns ? InetAddress.getByName(DNS6) : null, request.ipv6,
                     () -> guard.stopping() || !stillAuthorized() || !sameNetwork(manager, baseline));
             owned = new ExperimentalNeckoSession(getApplicationContext(), request.config,
-                    factory, 1500, DNS4, request.ipv6 ? DNS6 : "", false,
+                    factory, 1500, DNS4, request.ipv6Dns ? DNS6 : "", false,
                     (stage, phase) -> checkpoint(stage + ":" + phase), request.target);
             session = owned;
             if (guard.stopping()) owned.requestStop();

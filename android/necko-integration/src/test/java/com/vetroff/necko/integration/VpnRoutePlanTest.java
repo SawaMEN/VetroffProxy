@@ -37,8 +37,12 @@ public final class VpnRoutePlanTest {
             throw new AssertionError("Wrong address family policy");
         }
         reject(() -> new VpnRoutePlan(1500, v4, v6, false));
-        reject(() -> new VpnRoutePlan(1500, v4, null, true));
+        VpnRoutePlan dualWithV4Dns = new VpnRoutePlan(1500, v4, null, true);
+        if (!dualWithV4Dns.ipv6 || dualWithV4Dns.dns6 != null || dualWithV4Dns.dns4 != v4) {
+            throw new AssertionError("IPv4 DNS must not disable explicit IPv6 routes");
+        }
+        reject(() -> new VpnRoutePlan(1500, v4, v4, true));
         reject(() -> new VpnRoutePlan(1500, v6, null, false));
-        System.out.println("VPN route plan tests passed (14 cases)");
+        System.out.println("VPN route plan tests passed (15 cases)");
     }
 }

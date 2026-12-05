@@ -832,3 +832,15 @@ and positive video-playback evidence, not a long-duration soak, measured
 throughput, confirmed QUIC delivery, DNS integrity or leak qualification.
 Keep the current diagnostic binary and 64-slot budget; no additional
 video test is necessary for this preliminary checkpoint.
+
+## Integration 0.16 dual-stack device comparison
+
+The tester reports that pages do not load in dual-stack mode. TCP4 TX
+18184/RX 124661; TCP6 zero; UDP4 TX 29882/RX 722; UDP6 TX 210/RX 0;
+DNS53 TX 332/RX 428. UDP/443 opened 4/4 with no reported opening errors,
+TX 29760/RX 294. Local lifecycle and normal worker exit were successful.
+IPv6 DNS and IPv6 routing were changed together in 0.16; these counters
+cannot distinguish DNS failure from IPv6 reachability or transport issues.
+0.17 offers a three-mode diagnostic comparison: IPv4-only (default),
+dual-stack with IPv4 DNS, and dual-stack with both DNS families. No direct
+fallback, route bypass or protocol wire changes. IPv6 remains unqualified.
