@@ -573,3 +573,19 @@ Gecko registerVetroffPolicy boundary is available in shared runtime code,
 but requires a versioned Android bridge, native artifact rebuild and
 positive/negative trust tests before profile activation. This increment
 only adds inspection; it does not change the module digest or activate VPN.
+
+## Experimental transport request schema 2
+
+The Android Java and embedded JS bridge now accept an explicit schema-2
+identity request with canonical serverName, SPKI pin and mandatory TLS 1.3.
+The shared runtime registers the identity with the existing native
+certificate database and configures TLS 1.3-only preferences, disables
+early data and cross-host coalescing for this request. The schema-2 response
+must explicitly acknowledge configuration; a schema-1 response cannot
+satisfy it. The original manual diagnostic stays schema 1 and cleanup
+acknowledgements remain schema 1. Configuration acknowledgment is not
+proof that a remote certificate or negotiated TLS version was verified.
+No link-to-runtime conversion or actual VPN activation is added here.
+A newly built matching Gecko module is mandatory. The old pinned artifact
+must not be accepted by the exact-digest packaging gate. Native Android
+positive/negative trust and real traffic tests remain outstanding.

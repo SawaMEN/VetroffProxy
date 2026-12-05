@@ -58,6 +58,21 @@ public final class ListenerLifecycleTest {
         expect(!unused.beginStop(), "unused listener issued stop");
         reject(unused::begin);
 
-        System.out.println("Listener lifecycle tests passed (9 cases)");
+        ListenerLifecycle identity = new ListenerLifecycle();
+        identity.begin();
+        identity.ready(2, 2, "listener-ready", 12345, false, true);
+        expect(identity.port() == 12345, "identity port mismatch");
+        identity.beginStop();
+        identity.stopped(1, "stopped");
+
+        ListenerLifecycle downgrade = new ListenerLifecycle();
+        downgrade.begin();
+        reject(() -> downgrade.ready(2, 1, "listener-ready", 12345, false, true));
+
+        ListenerLifecycle missingAck = new ListenerLifecycle();
+        missingAck.begin();
+        reject(() -> missingAck.ready(2, 2, "listener-ready", 12345, false, false));
+
+        System.out.println("Listener lifecycle tests passed (12 cases)");
     }
 }

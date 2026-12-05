@@ -274,3 +274,11 @@ Reuse the canonical share-link decoder through a new gomobile inspection
 method. Return a redacted compatibility report rather than silently
 discarding unsupported trust or protocol settings. Native identity bridge,
 new artifact, certificate tests and live Android VPN remain outstanding.
+
+## Twenty-ninth increment: versioned Android identity request
+
+Add a separate identity-aware request schema with canonical SNI and SPKI
+inputs and mandatory TLS 1.3 policy. Retain the old manual diagnostic
+schema, reject downgraded acknowledgements, and keep the VPN gate false.
+Native module rebuild, canonical profile conversion and on-device trust
+verification are required before enabling a VPN.
