@@ -29,14 +29,20 @@ final class SessionCleanup {
         }
         state = "closing";
         boolean failed = false;
+        boolean interrupted = Thread.interrupted();
         try {
             for (Action action : actions) {
                 try {
                     action.run();
+                } catch (InterruptedException failure) {
+                    failed = true;
+                    interrupted = true;
                 } catch (Exception | LinkageError failure) {
                     // Continue releasing independently owned resources.
                     // Never propagate credentials or arbitrary native details.
                     failed = true;
+                } finally {
+                    interrupted |= Thread.interrupted();
                 }
             }
             state = failed ? "cleanup-failed" : "closed";
@@ -44,6 +50,9 @@ final class SessionCleanup {
             actions = null;
             if ("closing".equals(state)) {
                 state = "cleanup-failed";
+            }
+            if (interrupted) {
+                Thread.currentThread().interrupt();
             }
         }
         return state;

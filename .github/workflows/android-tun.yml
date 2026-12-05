@@ -77,6 +77,10 @@ jobs:
             android-host/src/main/java/com/vetroff/androidhost/SessionCleanup.java \
             android-host/src/test/java/com/vetroff/androidhost/SessionCleanupTest.java
           java -cp build/owner-test com.vetroff.androidhost.SessionCleanupTest
+          javac -cp build/owner-test -d build/owner-test \
+            android-host/src/main/java/com/vetroff/androidhost/SessionController.java \
+            android-host/src/test/java/com/vetroff/androidhost/SessionControllerTest.java
+          java -cp build/owner-test com.vetroff.androidhost.SessionControllerTest
       - name: Install pinned gomobile toolchain
         working-directory: host/tun
         shell: bash

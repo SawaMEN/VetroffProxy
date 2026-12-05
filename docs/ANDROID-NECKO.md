@@ -422,3 +422,14 @@ Pure JVM tests cover order, each of four failure points and concurrent
 stop. The helper is not an implemented VpnService or automatic startup
 coordinator; native shutdown confirmation and device routing still require
 the Android host and on-device testing.
+
+## Experimental one-shot startup coordinator
+
+All six checks at fb14e08 passed. Add a Java coordinator for host-supplied
+bounded resource stages. Partial acquisition is registered before startup;
+cancellation joins the current stage and reverses cleanup without retries.
+Interrupted cleanup restores interrupt status after attempting remaining
+actions. JVM cases cover all four startup failure positions, cleanup failure,
+normal lifecycle, cancellation before and during startup, and interruption.
+The coordinator does not implement the actual platform adapters or qualify
+device VPN routing.

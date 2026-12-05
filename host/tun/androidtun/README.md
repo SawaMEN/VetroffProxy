@@ -93,3 +93,16 @@ dispatch and confirmation; this library does not own GeckoResult or
 VpnService, nor does it automate startup or enforce Android routing.
 The Java workflow tests resource ordering, each individual failure and
 concurrent stop, and compiles the helper against the generated AAR.
+
+## Experimental startup coordinator
+
+SessionController in vetroff-tun-host.jar accepts four bounded Stage adapters
+(runtime, listener, original descriptor, TUN session). Its worker start()
+registers each stage before invoking it, and stop() cancels and joins
+startup before releasing attempted stages in reverse order. requestStop()
+is nonblocking; a running session must still be stopped on a worker.
+Stage.stop must safely release partial initialization and confirm completion.
+Failures are terminal, and no stage may reenter the controller. Platform
+adapters remain the application's responsibility. Do not separately adopt
+the same resources in TunSessionOwner. The controller does not establish
+VPN consent, routing or native connectivity by itself.
