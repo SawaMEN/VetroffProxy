@@ -419,3 +419,14 @@ small received UDP/443 payload (42 bytes) is not sufficient to qualify
 QUIC. Remaining: controlled bidirectional UDP test and sustained/repeated
 sessions, dual-stack and leak qualification. Retain the diagnostic APK
 until those checks are complete; defer major cleanup.
+
+## Integration 0.16 repeat IPv4 checkpoint
+
+Second device session: user reports smooth video playback for a few minutes,
+TCP4 RX 19533971 bytes, UDP/443 opened 26 of 26 with zero opening failures,
+TX 79/RX 0, clean local exit. Both 0.16 sessions together recorded 54/54
+successful UDP/443 openings. Accept preliminary repeat IPv4/TCP operation;
+do not mark QUIC, long-duration stability, DNS or leaks qualified. Next
+priority is separate dual-stack device comparison and controlled UDP
+request/reply evidence. Keep APK as a temporary test fixture until
+qualification, then review and remove diagnostic-only code.

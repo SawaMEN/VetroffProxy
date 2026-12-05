@@ -817,3 +817,18 @@ counters alone do not qualify QUIC, DNS integrity, leaks or dual stack.
 All eight CI workflows for 9d493e07 succeeded. Preserve the tested runtime;
 next collect sustained and repeat-session IPv4 evidence, controlled UDP
 request/reply evidence, then separately test dual-stack and leak behavior.
+
+## Integration 0.16 repeat device report (video playback)
+
+The tester reports several minutes of smooth YouTube playback in IPv4-only
+mode with limit 64. Remote HTTPS preflight succeeded. TCP4 TX 455837/RX
+19533971, UDP4 TX 140/RX 250, DNS53 TX 61/RX 250, IPv6 zero. UDP/443
+attempts/opened 26/26, all categorized opening failures zero, no send
+failures or receive terminations recorded; TX 79/RX 0. User-requested stop
+and normal worker exit (reason 1/status 0); shutdown delegate not observed.
+Across both 0.16 reports, 54/54 UDP/443 opens succeeded and TCP4 RX totaled
+21637537 bytes. This establishes repeat short-session IPv4 functionality
+and positive video-playback evidence, not a long-duration soak, measured
+throughput, confirmed QUIC delivery, DNS integrity or leak qualification.
+Keep the current diagnostic binary and 64-slot budget; no additional
+video test is necessary for this preliminary checkpoint.
