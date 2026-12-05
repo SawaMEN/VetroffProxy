@@ -265,3 +265,211 @@ The control requires a fresh native module build and remains disabled
 in the VPN capability flag. The existing diagnostic app does not yet
 call the transport start API. Node tests use a fake native owner; actual
 TCP/UDP and Android VPN routing still need device tests.
+
+## Diagnostic TCP probe (0.4)
+
+The diagnostic activity is hosted in the private :vetroff_necko process
+and declares ACCESS_NETWORK_STATE. A manually enabled transport build
+accepts one server configuration and HTTPS test DNS name, starts the
+authenticated loopback listener, then performs one SOCKS CONNECT and a
+hostname-verified TLS handshake with the target through that socket.
+The Java TLS handshake validates the inner destination, not the outer
+Necko connection's fingerprint. The socket has bounded read and overall
+timeouts, fixed error categories, and no direct fallback. The app
+does not store the configuration, blocks screenshots of credential
+entry and shuts down the dedicated runtime after the one-shot test.
+The build option checks the exact generated module digest before
+enabling the action. Older diagnostic artifacts leave it disabled.
+
+No remote test has been performed yet; UDP and VPN routing remain
+unqualified. The earlier module-enabled 0.3 device result is unchanged.
+
+## TCP diagnostic failure and cleanup coverage
+
+Add deterministic local JVM cases for rejected SOCKS method, rejected
+credentials, remote CONNECT failure, malformed reply and a socket that
+closes before the inner TLS handshake. These cases are not native Necko
+interoperability evidence. The UI now explicitly requests listener stop,
+checks its bounded reply, and allows the user to capture the fixed
+result before manually stopping Gecko. On ambiguous cleanup it stops
+the runtime instead. Other network diagnostics remain disabled after
+a transport claim because Gecko preferences were changed for the helper.
+Only the credential dialog is screenshot-protected; credential fields
+are cleared on dismiss and excluded from autofill.
+
+## UDP diagnostic and TUN backend boundary
+
+The server diagnostic optionally exchanges one 32-byte random payload
+with an operator-owned UDP echo fixture (IPv4 address and port). It uses
+the existing authenticated UDP v1 IPC, validates the response packet and
+payload exactly, and never opens a direct UDP socket. No default external
+destination is supplied. Local JVM tests cover success, no response,
+remote rejection, altered payload and oversized response. These are
+fixture tests, not Android Necko remote UDP results.
+
+The TUN packet engine now accepts an explicit transport backend and
+datagram stream interface. Existing Go client entry points keep their
+signatures and behavior through an adapter. This is only the integration
+boundary; an Android Necko backend, socket ownership, VpnService lifecycle
+and real routing tests remain required.
+
+## Experimental Android TUN backend
+
+The transport-neutral TUN engine now has a Necko backend using the
+private authenticated loopback listener. It accepts numeric IPv4/IPv6
+destinations, preserves TCP half-close, and uses the existing bounded
+UDP v2 frame codec. It owns a bounded number of local sockets, closes
+them on shutdown, and fails closed on frame errors or cancellation.
+The new gomobile entry `StartExperimentalNecko` authenticates the
+listener and owns a duplicate TUN descriptor; the Android host must
+establish VpnService with its own UID excluded, manage the separate
+native Gecko process, and stop both on network changes. No production
+VPN capability is enabled. The adapter has TCP, UDP and cancellation
+loopback fixtures; Android device routing and leak tests are still
+mandatory.
+
+## Diagnostic build dependency and Android host contract
+
+The TCP/UDP diagnostic workflow now selects native run 47375394628.
+It waits for that exact run for at most 60 minutes and fails closed if
+the source build fails or the generated module digest differs. The
+transport-enabled APK has a distinct artifact name; an older AAR is
+never substituted silently. Manual dispatch still supports the legacy
+diagnostic by explicitly setting transport_probe=false.
+
+For an experimental VpnService host, the intended ownership order is:
+start the dedicated Gecko process and authenticate the listener before
+establishing the VPN; obtain Android VPN authorization and configure the
+TUN descriptor with a matching MTU, DNS policy, and exclusion of the
+VPN application's own UID; call StartExperimentalNecko on a worker
+with the same listener connection limit; stop and join the TUN session,
+close the original descriptor, then stop the listener and Gecko.
+A network change terminates the external TUN session rather than
+replaying traffic. The host must also stop the runtime and reconstruct
+both sides. UID exclusion is not per-socket protection and must be
+validated on device; the host's own traffic is outside the VPN. No
+production VpnService or leak-prevention guarantee is provided.
+
+## TUN IPC shutdown and cancellation regression tests
+
+Serialize backend setup admission with shutdown and join admitted setup calls
+after closing their sockets. A concurrent Close waits for the same cleanup.
+Report caller cancellation and backend closure rather than treating a canceled
+IPC read as a peer rejection. The regression fixtures stall a local CONNECT
+reply, then exercise concurrent shutdown and caller cancellation, including
+capacity release. These are local Go tests, not device VPN qualification.
+
+## TUN session lifecycle diagnostics and startup cleanup
+
+The shared Android TUN wrapper now distinguishes running, stopping,
+stopped and failed. Unexpected worker termination is a failure even on
+a nil return. Startup timeout requests cancellation and waits for bounded
+cleanup before returning; a stuck cleanup reports a process-disposal
+requirement. Tests cover normal and stuck startup cleanup, unsolicited
+termination and shutdown visibility. The API remains experimental and
+does not establish Android routing correctness or device VPN readiness.
+
+## TUN connection error contract
+
+Linux and Windows CI exposed a typed-nil net.Conn returned by the
+experimental IPC backend on canceled setup. Normalize every failed
+connection to a genuinely nil interface. Regression tests cover capacity,
+closed backend and peer CONNECT rejection; the existing cancellation tests
+continue to exercise actual socket cleanup. No test is skipped.
+
+## Android TUN Java consumer contract
+
+The six checks at 7bda347 passed, including Linux, macOS and Windows
+native host tests and the Android ARM64 TUN AAR. Add external Java
+compilation against the generated AAR and Linux race testing to the
+packaging gate. The generated public empty Session constructor is
+now safe and explicitly uninitialized; only a successful static start
+can create an active session. Android device routing remains unqualified.
+
+## Preserve native lifecycle failure and join late callbacks
+
+The Java runtime owner retains a failure across subsequent successful
+resource cleanup. Duplicate native shutdown callbacks are idempotent and a
+shutdown timeout cannot authorize a second native shutdown. Polling a
+failed runtime requests cleanup once when a runtime handle is still owned;
+this is not an independent watchdog and does not guarantee native exit.
+The JVM regression suite exercises duplicate and late callbacks, cleanup
+after startup failure, and repeated shutdown rejection. All six checks at
+94c1956 passed before this increment. Android runtime execution and VPN
+routing still require device verification.
+
+## Autonomous transition monitoring
+
+The six checks at 5416619 passed. The main-thread Java runtime owner now
+schedules bounded lifecycle observations independently of Activity polling.
+During startup and shutdown, a single Handler callback observes native
+state every 250 ms, with the existing 30-second startup and 10-second
+shutdown deadlines. Failure cleanup is requested once. Stable ready,
+stopped and failed states do not keep a periodic callback running.
+The policy tests cover transition monitoring and failure cleanup.
+This is not a separate-thread watchdog: a blocked Android main looper
+can delay callbacks, and native process termination is not guaranteed.
+Device execution of the revised host and VPN routing remain unqualified.
+
+## Shared session resource cleanup helper
+
+All six checks at d58e528 passed. Package an experimental Java helper
+beside the native TUN AAR. It adopts an already-started native TUN session,
+its original descriptor, and bounded host-provided listener/runtime
+cleanup callbacks. Shutdown joins concurrent callers and retains a fixed
+terminal failure state while attempting every independent cleanup action.
+Pure JVM tests cover order, each of four failure points and concurrent
+stop. The helper is not an implemented VpnService or automatic startup
+coordinator; native shutdown confirmation and device routing still require
+the Android host and on-device testing.
+
+## Experimental one-shot startup coordinator
+
+All six checks at fb14e08 passed. Add a Java coordinator for host-supplied
+bounded resource stages. Partial acquisition is registered before startup;
+cancellation joins the current stage and reverses cleanup without retries.
+Interrupted cleanup restores interrupt status after attempting remaining
+actions. JVM cases cover all four startup failure positions, cleanup failure,
+normal lifecycle, cancellation before and during startup, and interruption.
+The coordinator does not implement the actual platform adapters or qualify
+device VPN routing.
+
+## Android descriptor and native session adapters
+
+All six checks at f84584c passed. Add AndroidSessionController, with
+worker-thread enforcement, ownership of the original ParcelFileDescriptor
+and the generated native Session, and local running-state validation.
+A failed native start without a returned handle is conservatively marked
+as unconfirmed cleanup. Release independently owned resources in reverse
+order; discard stage references after terminal cleanup. Add four JVM
+resource ownership cases and compile an external consumer of the actual
+AAR and host JAR. Gecko runtime/listener stages, permission and routing
+are still supplied by the app. No device VPN readiness is asserted.
+
+## Worker-side Gecko runtime adapter
+
+All six checks at ce18503 passed. NeckoRuntimeWorker bridges blocking worker
+stages to main-thread Gecko ownership with bounded dispatch (up to 5 seconds
+per call), a 35-second startup deadline and a 15-second shutdown deadline.
+Queued operations are canceled on timeout or interruption; already-running
+operations are not forcibly interrupted. Shutdown confirmation is tracked
+independently of the retained failure label. If native exit is unconfirmed,
+the caller must discard the dedicated process rather than reuse it.
+Five JVM dispatch cases and a native-confirmation lifecycle case are added.
+The worker adapter can supply runtime start/stop callbacks to a host
+coordinator. It does not own listener setup, VPN permission, or routing.
+Device execution and integration remain required.
+
+## Worker-side listener lifecycle adapter
+
+All six checks at 50045fe passed. Add NeckoListenerWorker as a one-shot
+worker adapter over the existing main-thread listener API. Validate the
+native schema, state, port, and explicit false VPN capability flag before
+reporting local readiness. Use a 20-second start and 10-second stop
+deadline, with a five-second maximum dispatch wait within either deadline.
+Clear local port access immediately on stop or failure. Only an exact
+schema-1 stopped reply confirms listener shutdown. Ambiguity is terminal
+and requires the host to stop the dedicated runtime; no automatic retry
+or fallback is added. Nine pure JVM lifecycle cases cover malformed
+replies, failed start cleanup and idempotent shutdown. These tests do
+not execute Gecko or qualify VPN traffic on a device.

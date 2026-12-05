@@ -6,6 +6,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.os.Build;
+import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import org.mozilla.gecko.GeckoThread;
@@ -17,7 +18,7 @@ import org.mozilla.geckoview.GeckoRuntimeSettings;
 
 /**
  * Experimental process-lifetime owner of the pinned GeckoView runtime.
- * It does not expose a tunnel, SOCKS listener, or VPN socket routing.
+ * It owns the experimental listener control, not Android VPN routing.
  * All methods are called on the Android main thread.
  */
 public final class NeckoRuntimeHost {
@@ -27,6 +28,39 @@ public final class NeckoRuntimeHost {
     private boolean transportClaimed;
     private boolean shutdownRequested;
     private final RuntimeLifecycle lifecycle = new RuntimeLifecycle();
+    private final Handler lifecycleHandler = new Handler(Looper.getMainLooper());
+    private static final long LIFECYCLE_POLL_MS = 250;
+
+    // Observe transitional states even when the Activity is stopped or no
+    // host code polls state(). No periodic work remains in stable states.
+    private final Runnable lifecycleTick = new Runnable() {
+        @Override public void run() {
+            try {
+                state();
+            } catch (RuntimeException | LinkageError failure) {
+                lifecycle.fail();
+                requestFailureCleanup();
+            }
+            scheduleLifecycleTick();
+        }
+    };
+
+    private void scheduleLifecycleTick() {
+        lifecycleHandler.removeCallbacks(lifecycleTick);
+        if (lifecycle.needsMonitoring()) {
+            lifecycleHandler.postDelayed(lifecycleTick, LIFECYCLE_POLL_MS);
+        }
+    }
+
+    private void requestFailureCleanup() {
+        if (runtime != null && !shutdownRequested) {
+            try {
+                stop();
+            } catch (IllegalStateException failure) {
+                // stop() records failure. Never retry ambiguous shutdown.
+            }
+        }
+    }
 
     private static void requireMainThread() {
         if (Looper.myLooper() != Looper.getMainLooper()) {
@@ -60,17 +94,13 @@ public final class NeckoRuntimeHost {
                 requireMainThread();
                 runtime = null;
                 lifecycle.shutdown();
+                scheduleLifecycleTick();
             });
+            scheduleLifecycleTick();
         } catch (RuntimeException | LinkageError failure) {
             lifecycle.fail();
-            if (runtime != null) {
-                shutdownRequested = true;
-                try {
-                    runtime.shutdown();
-                } catch (RuntimeException | LinkageError ignored) {
-                    // The process remains claimed; no recovery by reloading Gecko.
-                }
-            }
+            requestFailureCleanup();
+            scheduleLifecycleTick();
             throw new IllegalStateException("Gecko runtime initialization failed");
         }
     }
@@ -87,6 +117,14 @@ public final class NeckoRuntimeHost {
                         || GeckoThread.isState(GeckoThread.State.EXITING)
                         || GeckoThread.isState(GeckoThread.State.RESTARTING),
                 SystemClock.elapsedRealtime());
+        // A polled startup timeout or terminal native failure must not
+        // leave a live runtime awaiting another manual stop request.
+        if (lifecycle.state().equals("failed")) {
+            requestFailureCleanup();
+        }
+        if (!lifecycle.needsMonitoring()) {
+            lifecycleHandler.removeCallbacks(lifecycleTick);
+        }
         return lifecycle.state();
     }
 
@@ -103,6 +141,8 @@ public final class NeckoRuntimeHost {
         } catch (RuntimeException | LinkageError failure) {
             lifecycle.fail();
             throw new IllegalStateException("Gecko runtime shutdown failed");
+        } finally {
+            scheduleLifecycleTick();
         }
     }
 
@@ -172,6 +212,12 @@ public final class NeckoRuntimeHost {
             throw new IllegalStateException("Transport not started");
         }
         return EventDispatcher.getInstance().queryBundle("Vetroff:TransportStop");
+    }
+
+    /** Native delegate confirmation, independent of the retained failure state. */
+    public boolean shutdownConfirmed() {
+        requireMainThread();
+        return runtime == null && lifecycle.shutdownConfirmed();
     }
 
     /** Explicitly unavailable until the native transport and VPN gates pass. */

@@ -200,3 +200,33 @@ control with bounded configuration, authenticated local listener,
 dedicated-process and non-VPN-network guards, and Node policy tests.
 Require a new native module build and actual remote TCP/UDP device
 validation. VPN capability remains false.
+
+## Twentieth increment: one-shot remote TCP validation
+
+Add a diagnostic UI and authenticated SOCKS CONNECT / target TLS
+handshake with a total timeout and no direct fallback. Require a
+matching transport-control native module when enabling the probe.
+No production VPN integration or UDP device success is claimed.
+
+## Twenty-first increment: TCP diagnostic cleanup and failure tests
+
+Add five local SOCKS failure fixtures to the JVM CI gate and explicit
+listener stop acknowledgement in the device UI. Preserve diagnostic
+results without exposing credentials. Native source build 47375394628
+was still running when this increment was prepared; the previous
+diagnostic compiled, but the new transport has not been tested remotely.
+
+## Twenty-second increment: UDP probe and transport-neutral TUN engine
+
+Add optional UDP v1 echo testing and local failure fixtures. Separate
+the TUN engine from its concrete Go client without changing existing
+entry points. Remote device qualification, an actual Necko TUN adapter,
+VPN socket ownership and Android routing remain outstanding.
+
+## Twenty-third increment: experimental native TUN adapter
+
+Connect the transport-neutral packet engine to authenticated Necko IPC,
+preserving TCP half-close and UDP v2 framing. Add a bounded external
+backend and a separate gomobile TUN entry point; retain the existing Go
+backend and do not activate Necko by default. Local tests are not proof
+of device routing, native interop, or leak prevention.

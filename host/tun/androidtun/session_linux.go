@@ -15,9 +15,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Session owns a duplicate TUN descriptor and one VetroffProxy client.
+// Session owns a duplicate TUN descriptor and one transport backend.
 type Session struct {
 	client *vetroff.Client
+	ctx    context.Context
 	cancel context.CancelFunc
 	done   chan struct{}
 	mu     sync.Mutex
@@ -74,14 +75,53 @@ func Start(link string, fd int32, mtu int32, dns4, dns6 string, tcpOnly bool) (*
 	})
 }
 
+// StartExperimentalNecko connects the native packet engine to an already
+// started and authenticated Android Gecko listener. The host MUST establish
+// VpnService with a matching MTU and exclude its own UID before calling this.
+// This API does not qualify network routing or manage the Gecko process.
+func StartExperimentalNecko(listenerPort int32, ipcToken string, fd int32, mtu int32, dns4, dns6 string, tcpOnly bool, maxConnections int32) (*Session, error) {
+	if mtu < 1280 || mtu > 9000 {
+		return nil, errors.New("MTU must be 1280..9000")
+	}
+	dns, err := engine.ParseDNS(dns4, dns6)
+	if err != nil {
+		return nil, err
+	}
+	backend, err := engine.NewNeckoBackend(int(listenerPort), ipcToken, int(maxConnections))
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	err = backend.Check(ctx)
+	cancel()
+	if err != nil {
+		backend.Close()
+		return nil, errors.New("Necko listener authentication failed")
+	}
+	dup, err := duplicateFD(fd)
+	if err != nil {
+		backend.Close()
+		return nil, err
+	}
+	return launch(nil, func(ctx context.Context, ready func(context.Context) (func() error, error)) error {
+		defer unix.Close(dup)
+		defer backend.Close()
+		return engine.ServeBackend(ctx, dup, uint32(mtu), backend, !tcpOnly, dns, ready)
+	})
+}
+
 func launch(client *vetroff.Client, run func(context.Context, func(context.Context) (func() error, error)) error) (*Session, error) {
+	return launchWithTimeouts(client, run, 10*time.Second, 5*time.Second)
+}
+
+func launchWithTimeouts(client *vetroff.Client, run func(context.Context, func(context.Context) (func() error, error)) error, startupTimeout, cleanupTimeout time.Duration) (*Session, error) {
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Session{client: client, cancel: cancel, done: make(chan struct{})}
+	s := &Session{client: client, ctx: ctx, cancel: cancel, done: make(chan struct{})}
 	ready := make(chan struct{})
 	go func() {
 		defer close(s.done)
 		defer cancel()
-		err := run(ctx, func(ctx context.Context) (func() error, error) {
+		_ = run(ctx, func(ctx context.Context) (func() error, error) {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
@@ -89,10 +129,11 @@ func launch(client *vetroff.Client, run func(context.Context, func(context.Conte
 			return func() error { return nil }, nil
 		})
 		s.mu.Lock()
-		s.failed = err != nil && ctx.Err() == nil
+		// Even a clean, unsolicited worker exit is a lost TUN session.
+		s.failed = ctx.Err() == nil
 		s.mu.Unlock()
 	}()
-	timer := time.NewTimer(10 * time.Second)
+	timer := time.NewTimer(startupTimeout)
 	defer timer.Stop()
 	select {
 	case <-ready:
@@ -106,30 +147,60 @@ func launch(client *vetroff.Client, run func(context.Context, func(context.Conte
 		return nil, errors.New("TUN stack initialization failed")
 	case <-timer.C:
 		cancel()
+		// Do not return an ordinary startup failure while cleanup still owns
+		// the duplicated descriptor. A stuck worker requires process disposal.
+		if !s.wait(cleanupTimeout) {
+			return nil, errors.New("TUN startup cleanup timed out; discard host process")
+		}
 		return nil, errors.New("TUN stack initialization timed out")
 	}
 }
 
 // Stop is idempotent. The host must also close its original descriptor.
 func (s *Session) Stop() error {
+	if s.cancel == nil {
+		return nil
+	}
 	s.cancel()
-	timer := time.NewTimer(5 * time.Second)
+	if !s.wait(5 * time.Second) {
+		return errors.New("TUN session shutdown timed out")
+	}
+	return nil
+}
+
+func (s *Session) wait(timeout time.Duration) bool {
+	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
 	case <-s.done:
-		return nil
+		return true
 	case <-timer.C:
-		return errors.New("TUN session shutdown timed out")
+		return false
+	}
+}
+
+// State reports local worker lifecycle, not remote reachability. Stopping
+// means cancellation has been requested but resource cleanup has not joined.
+func (s *Session) State() string {
+	if s.ctx == nil || s.done == nil {
+		return "uninitialized"
+	}
+	select {
+	case <-s.done:
+		if s.LastError() != "" {
+			return "failed"
+		}
+		return "stopped"
+	default:
+		if s.ctx.Err() != nil {
+			return "stopping"
+		}
+		return "running"
 	}
 }
 
 func (s *Session) Running() bool {
-	select {
-	case <-s.done:
-		return false
-	default:
-		return true
-	}
+	return s.State() == "running"
 }
 
 // LastError returns a fixed diagnostic label, not a connection secret or URL.
@@ -143,8 +214,11 @@ func (s *Session) LastError() string {
 }
 
 func (s *Session) StatusJSON() string {
-	if s.client == nil {
+	if s.ctx == nil {
 		return "{}"
+	}
+	if s.client == nil {
+		return `{"engine":"necko-external","qualified":false}`
 	}
 	data, err := json.Marshal(s.client.Snapshot())
 	if err != nil {
@@ -154,8 +228,12 @@ func (s *Session) StatusJSON() string {
 }
 
 func (s *Session) NotifyNetworkChange() error {
-	if s.client == nil || !s.Running() {
+	if !s.Running() {
 		return errors.New("TUN session is not running")
+	}
+	if s.client == nil {
+		s.cancel()
+		return errors.New("Necko network changed; stop the native runtime and reinitialize")
 	}
 	if err := s.client.NotifyNetworkChange(); err != nil {
 		return errors.New("network change notification failed")
