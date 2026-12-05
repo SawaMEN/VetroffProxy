@@ -65,9 +65,15 @@ final class IntegrationReport {
                     String summary = report + "\nWorker exit: reason=" + info.getReason()
                             + " status=" + info.getStatus();
                     if (info.getReason() == ApplicationExitInfo.REASON_EXIT_SELF
-                            && info.getStatus() == 0 && report.replaceAll("(?m)^listener-detail:[a-z0-9-]+\\n", "").endsWith(COMPLETE_START)) {
-                        summary += "\nResult: local-start-and-clean-exit-ok"
-                                + "\nRuntime shutdown delegate: not observed";
+                            && info.getStatus() == 0 && report.replaceAll("(?m)^(listener-detail|remote-probe):[a-z0-9-]+\\n", "").endsWith(COMPLETE_START)) {
+                        boolean remoteRequested = report.contains("\nprobe-mode:remote-https\n");
+                        boolean remotePassed = report.contains("\nremote-probe:tcp-https-ok\n");
+                        if (!remoteRequested || remotePassed) {
+                            summary += remoteRequested
+                                    ? "\nResult: remote-https-and-local-clean-exit-ok"
+                                    : "\nResult: local-start-and-clean-exit-ok";
+                            summary += "\nRuntime shutdown delegate: not observed";
+                        }
                     }
                     return summary;
                 }

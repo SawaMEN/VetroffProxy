@@ -16,17 +16,19 @@ import android.text.InputType;
 import android.view.WindowManager;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 import com.vetroff.necko.NeckoTransportConfig;
+import com.vetroff.necko.NeckoTcpProbe;
 import com.vetroff.necko.integration.ExperimentalNeckoSession;
 import com.vetroff.necko.integration.NeckoProfileImport;
 import java.io.FileDescriptor;
 
-/** Local lifecycle diagnostic only; no VPN permission, routes or packet injection. */
+/** Local lifecycle and optional verified HTTPS diagnostic; no VPN routes. */
 public final class IntegrationSmokeActivity extends Activity {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static volatile ExperimentalNeckoSession session;
@@ -69,8 +71,14 @@ public final class IntegrationSmokeActivity extends Activity {
                 android.R.layout.simple_spinner_dropdown_item,
                 new String[] {"h2-connect", "h3-connect"}));
         form.addView(mode);
+        CheckBox remote = new CheckBox(this);
+        remote.setText("Verify remote HTTPS through Necko (requires imported link)");
+        remote.setChecked(true);
+        form.addView(remote);
+        EditText target = field(form, "HTTPS test hostname", InputType.TYPE_CLASS_TEXT);
+        target.setText("example.com");
         start = new Button(this);
-        start.setText("Run local integration lifecycle");
+        start.setText("Run integration test");
         start.setOnClickListener(v -> {
             if (used || busy) return;
             try {
@@ -83,7 +91,14 @@ public final class IntegrationSmokeActivity extends Activity {
                         Integer.parseInt(port.getText().toString()),
                         user.getText().toString(), pass.getText().toString(),
                         mode.getSelectedItem().toString(), 16);
-                runTest(cfg);
+                String probeTarget = remote.isChecked()
+                        ? target.getText().toString().trim() : null;
+                if (probeTarget != null && (cfg.transportSchema() != 2
+                        || !NeckoTcpProbe.validTarget(probeTarget))) {
+                    outcome = "invalid-remote-probe-configuration";
+                    return;
+                }
+                runTest(cfg, probeTarget);
             } catch (RuntimeException | LinkageError failure) {
                 outcome = "invalid-config-or-initialization";
             } finally {
@@ -139,18 +154,20 @@ public final class IntegrationSmokeActivity extends Activity {
         Log.i("VetroffIntegration", label);
     }
 
-    private void runTest(NeckoTransportConfig config) {
+    private void runTest(NeckoTransportConfig config, String probeTarget) {
         // The peer remains open until the native stack and its duplicate
         // descriptor have been stopped. No packets are sent to it.
         final Context app = getApplicationContext();
-        report = "Integration 0.9";
+        report = "Integration 0.10";
         began = System.currentTimeMillis();
         checkpoint(app, "transport-schema:" + config.transportSchema());
+        checkpoint(app, probeTarget == null ? "probe-mode:local" : "probe-mode:remote-https");
         checkpoint(app, "creating-controller");
         final PacketFixture fixture = new PacketFixture();
         final ExperimentalNeckoSession active = new ExperimentalNeckoSession(
                 getApplicationContext(), config, fixture::open,
-                1500, "", "", true, (stage, phase) -> checkpoint(app, stage + ":" + phase));
+                1500, "", "", true, (stage, phase) -> checkpoint(app, stage + ":" + phase),
+                probeTarget);
         checkpoint(app, "controller-created");
         session = active;
         busy = true;
@@ -176,7 +193,8 @@ public final class IntegrationSmokeActivity extends Activity {
                 }
             }
             final String result = "running".equals(started) && "stopped".equals(stopped)
-                    ? "local-lifecycle-ok" : "start=" + started + " / stop=" + stopped;
+                    ? (probeTarget == null ? "local-lifecycle-ok" : "remote-https-and-local-lifecycle-ok")
+                    : "start=" + started + " / stop=" + stopped;
             checkpoint(app, "result:" + result);
             MAIN.post(() -> {
                 outcome = result;
@@ -199,7 +217,7 @@ public final class IntegrationSmokeActivity extends Activity {
 
     private void render() {
         ExperimentalNeckoSession active = session;
-        status.setText("Local lifecycle only; no Android VPN routing.\n"
+        status.setText("Local lifecycle and optional HTTPS probe; no Android VPN routing.\n"
                 + "Result: " + outcome + "\nState: "
                 + (active == null ? "inactive" : active.state())
                 + "\nVPN capability: unqualified\n"

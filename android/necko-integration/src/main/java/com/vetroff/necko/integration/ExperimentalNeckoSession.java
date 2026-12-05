@@ -8,6 +8,7 @@ import com.vetroff.necko.NeckoListenerWorker;
 import com.vetroff.necko.NeckoRuntimeHost;
 import com.vetroff.necko.NeckoRuntimeWorker;
 import com.vetroff.necko.NeckoTransportConfig;
+import com.vetroff.necko.NeckoTcpProbe;
 import java.util.Objects;
 
 /**
@@ -30,7 +31,20 @@ public final class ExperimentalNeckoSession {
             AndroidSessionController.DescriptorFactory descriptorFactory,
             int mtu, String dns4, String dns6, boolean tcpOnly,
             SessionController.StageObserver observer) {
+        this(context, config, descriptorFactory, mtu, dns4, dns6, tcpOnly, observer, null);
+    }
+
+    /** Optional verified HTTPS gate before any descriptor is acquired. */
+    public ExperimentalNeckoSession(Context context, NeckoTransportConfig config,
+            AndroidSessionController.DescriptorFactory descriptorFactory,
+            int mtu, String dns4, String dns6, boolean tcpOnly,
+            SessionController.StageObserver observer, String httpsProbeTarget) {
         Objects.requireNonNull(config, "Transport configuration required");
+        Objects.requireNonNull(observer, "Observer required");
+        if (httpsProbeTarget != null && (config.transportSchema() != 2
+                || !NeckoTcpProbe.validTarget(httpsProbeTarget))) {
+            throw new IllegalArgumentException("Invalid verified HTTPS probe configuration");
+        }
         Objects.requireNonNull(descriptorFactory, "Descriptor factory required");
         if (mtu < 1280 || mtu > 9000) {
             throw new IllegalArgumentException("Invalid TUN MTU");
@@ -45,7 +59,18 @@ public final class ExperimentalNeckoSession {
             @Override public void stop() throws Exception { runtime.stop(); }
         };
         SessionController.Stage listenerStage = new SessionController.Stage() {
-            @Override public void start() throws Exception { listener.start(config); }
+            @Override public void start() throws Exception {
+                listener.start(config);
+                if (httpsProbeTarget != null) {
+                    reportProbe(observer, "starting");
+                    String result = NeckoTcpProbe.runHttps(
+                            listener.port(), config.ipcToken(), httpsProbeTarget);
+                    reportProbe(observer, result);
+                    if (!"tcp-https-ok".equals(result)) {
+                        throw new IllegalStateException("Remote HTTPS probe failed");
+                    }
+                }
+            }
             @Override public void stop() throws Exception { listener.stop(); }
         };
         controller = new AndroidSessionController(runtimeStage, listenerStage,
@@ -54,7 +79,15 @@ public final class ExperimentalNeckoSession {
                         tcpOnly, config.maxConnections()), observer);
     }
 
-    /** Worker-only local initialization. Not a remote reachability result. */
+    private static void reportProbe(SessionController.StageObserver observer, String result) {
+        try {
+            observer.checkpoint("remote-probe", result);
+        } catch (RuntimeException | LinkageError ignored) {
+            // Diagnostics do not own resources or change the probe result.
+        }
+    }
+
+    /** Worker-only initialization. Remote HTTPS is checked only if explicitly configured. */
     public String start() {
         return controller.start();
     }

@@ -631,3 +631,26 @@ native build is required if those inputs change. The input selector prints
 bounded polling progress instead of remaining silent. The native source
 workflow may still run because the full PR contains native module changes;
 APK packaging does not depend on that redundant build.
+
+## Integration 0.9 device result and 0.10 HTTPS gate
+
+The device report for 0.9 confirmed schema 2, runtime/listener/descriptor/TUN
+startup, reverse cleanup through listener stop and normal process exit.
+The Gecko shutdown delegate was not observed. It does not prove remote TLS,
+pin enforcement on a live connection or Android VPN routing.
+
+Integration 0.10 optionally runs the authenticated loopback SOCKS probe
+after listener initialization and before acquiring a descriptor. The
+imported schema-2 profile is mandatory for this mode. The probe opens only
+the loopback listener, requests CONNECT to the user-selected DNS hostname
+(default example.com:443), verifies the inner TLS hostname and chain, and
+sends a bounded HEAD request with no credentials, redirects or response
+body. Only a valid final HTTP status line is success. Remote refusal, TLS
+failure and malformed HTTP responses have separate fixed report labels.
+A failed probe stops startup and releases the listener/runtime; it cannot
+fall back to direct connectivity. Local-only mode remains selectable.
+The supervisor requires a successful probe label as well as local
+cleanup before reporting remote-https-and-local-clean-exit-ok.
+A positive probe demonstrates application data through the configured
+Necko connection, not independent proof of outer TLS version or negative
+SPKI/SNI tests. No system VPN routes are installed.

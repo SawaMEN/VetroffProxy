@@ -297,3 +297,11 @@ dedicated-helper marker only in the authorized experimental process,
 verify the module schema and record sanitized listener phase labels.
 Reuse the verified schema-2 AAR with unchanged integrity checks. Device
 confirmation is required; no real TLS/traffic or VPN success is claimed.
+
+## Thirty-second increment: verified remote HTTPS before descriptor startup
+
+Record the confirmed 0.9 device local lifecycle. Add a schema-2 HTTPS
+probe using authenticated loopback SOCKS, verified target TLS and a
+bounded HTTP status line. Keep the local-only test and fail closed before
+descriptor acquisition on a failed remote probe. Reuse unchanged Gecko
+AAR. Real device probe and negative outer identity tests are outstanding.

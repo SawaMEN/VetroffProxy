@@ -12,6 +12,13 @@ public final class IntegratedApiSmoke {
         return new ExperimentalNeckoSession(context, config, factory, mtu, dns4, dns6, false);
     }
 
+    public static ExperimentalNeckoSession createWithHttpsProbe(Context context,
+            NeckoTransportConfig config, AndroidSessionController.DescriptorFactory factory,
+            String target) {
+        return new ExperimentalNeckoSession(context, config, factory, 1500, "", "", true,
+                (stage, phase) -> {}, target);
+    }
+
     public static String lifecycle(ExperimentalNeckoSession session) {
         try {
             return session.start() + ":" + session.state() + ":" + session.vpnTransportAvailable();
