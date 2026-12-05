@@ -12,6 +12,11 @@ if (!(transportExpected in ['true', 'false']) || (transportExpected == 'true' &&
     throw new GradleException('Invalid transport diagnostic build configuration')
 }
 
+def integrationExpected = providers.gradleProperty('integrationExpected').orElse('false').get()
+if (!(integrationExpected in ['true', 'false']) || (integrationExpected == 'true' && transportExpected != 'true')) {
+    throw new GradleException('Integration diagnostic requires transport module')
+}
+
 android {
     namespace 'com.vetroff.neckosmoke'
     compileSdk {
@@ -21,8 +26,11 @@ android {
         applicationId 'com.vetroff.neckosmoke'
         minSdk 26
         targetSdk 37
-        versionCode 4
-        versionName transportExpected == 'true' ? '0.4-transport-experimental' : '0.4-local-experimental'
+        if (integrationExpected == 'true') {
+            applicationIdSuffix '.integration'
+        }
+        versionCode 5
+        versionName integrationExpected == 'true' ? '0.5-integration-experimental' : (transportExpected == 'true' ? '0.5-transport-experimental' : '0.5-local-experimental')
         buildConfigField 'boolean', 'MODULE_EXPECTED', moduleExpected
         buildConfigField 'boolean', 'TRANSPORT_EXPECTED', transportExpected
         ndk { abiFilters 'arm64-v8a' }
@@ -34,6 +42,12 @@ android {
     }
     sourceSets {
         main.java.srcDir '../necko-host/src/main/java'
+        if (integrationExpected == 'true') {
+            main.java.srcDir '../necko-integration/src/main/java'
+            main.java.srcDir '../../host/tun/android-host/src/main/java'
+            main.java.srcDir 'src/integration/java'
+            main.manifest.srcFile 'src/integration/AndroidManifest.xml'
+        }
     }
     buildTypes {
         debug { minifyEnabled false }
@@ -44,6 +58,9 @@ android {
 // not convey its Maven transitive dependency graph.
 dependencies {
     implementation files('libs/geckoview-android-arm64.aar')
+    if (integrationExpected == 'true') {
+        implementation files('libs/vetroff-tun-android-arm64.aar')
+    }
     implementation 'androidx.annotation:annotation:1.11.0'
     implementation 'androidx.annotation:annotation-experimental:1.6.0'
     implementation 'androidx.collection:collection:1.7.0'

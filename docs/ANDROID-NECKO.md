@@ -489,3 +489,20 @@ checksums, and packages an experimental integration JAR. Use this JAR
 instead of the two separate Java host JARs to avoid duplicate classes;
 native AARs remain separate. The pinned temporary build artifacts must be
 refreshed before expiry. This is not a real-device integration test.
+
+## Local integrated lifecycle APK
+
+The packaged integration API compiled successfully at 3edcff1. An optional
+0.5 integration diagnostic build uses a separate application ID and launcher
+in the dedicated Gecko process. It passes a local AF_UNIX datagram socket
+pair through the same resource coordinator and native TUN descriptor API,
+then stops all four stages. No VpnService, VPN routes, packets, or remote
+connection test are involved. A successful local-lifecycle-ok result is
+limited to local initialization and confirmed cleanup on the device.
+The APK retains both required ARM64 native libraries, verifies the TUN
+artifact checksums and reuses the native Gecko module validation. The
+workflow builds the integration diagnostic on PRs and retains the older
+diagnostic variants for manual dispatch. The device needs Android 28+
+and a non-VPN active network for the listener. One run per process;
+force-stop before another run. Native socketpair compatibility remains
+unconfirmed until this diagnostic actually runs on a device.
