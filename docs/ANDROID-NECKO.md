@@ -459,3 +459,17 @@ Five JVM dispatch cases and a native-confirmation lifecycle case are added.
 The worker adapter can supply runtime start/stop callbacks to a host
 coordinator. It does not own listener setup, VPN permission, or routing.
 Device execution and integration remain required.
+
+## Worker-side listener lifecycle adapter
+
+All six checks at 50045fe passed. Add NeckoListenerWorker as a one-shot
+worker adapter over the existing main-thread listener API. Validate the
+native schema, state, port, and explicit false VPN capability flag before
+reporting local readiness. Use a 20-second start and 10-second stop
+deadline, with a five-second maximum dispatch wait within either deadline.
+Clear local port access immediately on stop or failure. Only an exact
+schema-1 stopped reply confirms listener shutdown. Ambiguity is terminal
+and requires the host to stop the dedicated runtime; no automatic retry
+or fallback is added. Nine pure JVM lifecycle cases cover malformed
+replies, failed start cleanup and idempotent shutdown. These tests do
+not execute Gecko or qualify VPN traffic on a device.
