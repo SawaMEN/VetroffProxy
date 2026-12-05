@@ -767,3 +767,13 @@ the separate fresh Gecko source experiment failed. The tested 0.14 APK
 was built successfully from 45b6b1cd. Preserve this working diagnostic
 baseline and keep further native UDP investigations separate from claims
 of production readiness.
+
+## Fresh native build diagnostics
+
+Run 47580532509 failed during JNI generation (mach android export).
+Optional PyYAML installation warnings were nonfatal in this run. The
+source workflow now isolates Gradle's user home, caches dependency and
+wrapper downloads by locked Gecko revision, and archives daemon logs and
+basic resource diagnostics on failure. The source lock, module digest,
+archive validation and runtime remain unchanged. Successful recompilation
+is still required; this is not a UDP fix.

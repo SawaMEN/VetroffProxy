@@ -369,3 +369,13 @@ with no relayed UDP/443 bytes; root cause and browser fallback are not
 confirmed. Keep working APK behavior unchanged; further qualification
 requires controlled UDP evidence, sustained device tests, dual-stack
 checks, and review of the independent Gecko source build failure.
+
+## Thirty-ninth increment: reproducible Android source-build diagnostics
+
+The fresh Gecko build at 0095e76e failed in the Gradle JNI-wrapper export
+step. Earlier optional PyYAML installation warnings did not stop bootstrap;
+the actual Gradle failure cause remains unconfirmed. Use a workspace-local
+Gradle home, cache only revision-keyed dependency downloads and wrapper
+distributions, and retain daemon logs and build-environment diagnostics on
+failure. Do not cache native object directories, bypass integrity checks,
+or change the tested 0.14 runtime. A new source build must verify the result.

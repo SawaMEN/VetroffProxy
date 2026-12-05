@@ -38,6 +38,7 @@ jobs:
       MOZBUILD_STATE_PATH: ${{ github.workspace }}/mozbuild-android
       MACH_BUILD_PYTHON_NATIVE_PACKAGE_SOURCE: pip
       GRADLE_FLAGS: '--stacktrace --console=plain'
+      GRADLE_USER_HOME: ${{ github.workspace }}/gradle-necko
     steps:
       - uses: actions/checkout@v4
         with:
@@ -79,6 +80,13 @@ jobs:
             android-necko/provenance.json
             android-necko/mozconfig
           if-no-files-found: error
+      - name: Restore pinned Gecko Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            gradle-necko/caches/modules-2
+            gradle-necko/wrapper/dists
+          key: necko-android-gradle-${{ runner.os }}-${{ steps.lock.outputs.revision }}-${{ hashFiles('gecko/gradle/wrapper/gradle-wrapper.properties', 'gecko/mobile/android/gradle/libs.versions.toml', 'gecko/gradle/libs.versions.toml') }}
       - name: Bootstrap native GeckoView toolchain
         working-directory: gecko
         run: python3 mach --no-interactive bootstrap --application-choice=mobile_android --no-agentic-tools
@@ -88,6 +96,19 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/build_necko_android.py --source ../gecko --out ../android-necko --jobs 3 --include-runtime-module 2>&1 | tee ../android-necko/native-build.log
+      - name: Collect native build environment on failure
+        if: failure()
+        shell: bash
+        run: |
+          mkdir -p android-necko
+          {
+            df -h .
+            free -h
+            java -version
+            python3 --version
+            printf '\nGradle log files:\n'
+            find "$GRADLE_USER_HOME/daemon" -type f -name 'daemon-*.out.log' -print 2>/dev/null || true
+          } > android-necko/build-environment.txt 2>&1
       - name: Preserve Gradle failure diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
@@ -95,6 +116,8 @@ jobs:
           name: android-necko-native-build-diagnostics
           path: |
             android-necko/native-build.log
+            android-necko/build-environment.txt
+            gradle-necko/daemon/*/daemon-*.out.log
             ~/.gradle/daemon/*/daemon-*.out.log
           if-no-files-found: ignore
           retention-days: 7
