@@ -23,7 +23,6 @@ type TrafficStats struct {
 type udpFlowStats struct {
 	openResults [6]atomic.Uint64
 
-
 	attempts, rejected, openFailed, sendFailed, receiveEnded atomic.Uint64
 	payload                                                  trafficPair
 }
