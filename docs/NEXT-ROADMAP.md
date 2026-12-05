@@ -347,3 +347,8 @@ payload, partial or malformed counters and missing observations. Report a failed
 final snapshot even if an earlier live snapshot was available. Local lifecycle
 classification remains separate. These checks do not qualify DNS, IPv6 or leaks;
 0.13 device comparison remains outstanding.
+
+The regression fixture now uses actual line delimiters and checks that
+complete and zero snapshots preserve local lifecycle classification. Publish
+all five final counter lines in a single atomic report write rather than
+five separate fsync/rename operations. Device routing remains unqualified.

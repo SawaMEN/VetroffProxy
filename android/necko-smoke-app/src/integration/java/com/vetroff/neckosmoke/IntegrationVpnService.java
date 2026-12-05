@@ -256,7 +256,8 @@ public final class IntegrationVpnService extends VpnService {
             }
             trafficDisplay = output.toString().trim();
             if (persist) {
-                for (String line : trafficDisplay.split("\\n")) checkpoint("traffic:" + line);
+                // Publish the full snapshot in one atomic report write.
+                checkpoint("traffic:" + trafficDisplay.replace("\n", "\ntraffic:"));
             }
         } catch (Exception | LinkageError failure) {
             if (persist) checkpoint("traffic:unavailable");

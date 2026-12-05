@@ -18,16 +18,20 @@ public final class VpnReportSummaryTest {
                 || !"not measured".equals(VpnReportSummary.trafficEvidence("traffic:unavailable"))) {
             throw new AssertionError("Wrong traffic evidence summary");
         }
-        String complete = measured.replace("traffic:dns53", "traffic:tcp6:tx=0,rx=0\\ntraffic:udp6:tx=0,rx=0\\ntraffic:dns53");
+        String complete = measured.replace("traffic:dns53", "traffic:tcp6:tx=0,rx=0\ntraffic:udp6:tx=0,rx=0\ntraffic:dns53");
         String zero = complete.replaceAll("tx=[0-9]+,rx=[0-9]+", "tx=0,rx=0");
         expectEvidence(complete, "relay payload counters recorded");
         expectEvidence(zero, "relay payload counters all zero");
         expectEvidence(measured, "incomplete or invalid relay payload counters");
-        expectEvidence(complete + "\\ntraffic:tcp4:tx=1,rx=2", "incomplete or invalid relay payload counters");
-        expectEvidence(complete + "\\ntraffic:unavailable", "incomplete or invalid relay payload counters");
+        expectEvidence(complete + "\ntraffic:tcp4:tx=1,rx=2", "incomplete or invalid relay payload counters");
+        expectEvidence(complete + "\ntraffic:unavailable", "incomplete or invalid relay payload counters");
         expectEvidence(complete.replace("tx=123", "tx=9223372036854775808"), "incomplete or invalid relay payload counters");
         expectEvidence(complete.replace("tx=123", "tx=-1"), "incomplete or invalid relay payload counters");
         expectEvidence(null, "not measured");
+        if (!VpnReportSummary.cleanLocalVpnExit(complete, true)
+                || !VpnReportSummary.cleanLocalVpnExit(zero, true)) {
+            throw new AssertionError("Complete traffic snapshots must preserve local lifecycle evidence");
+        }
         if (!VpnReportSummary.cleanLocalVpnExit(measured, true)) throw new AssertionError("Traffic summary rejected");
         if (VpnReportSummary.cleanLocalVpnExit(measured.replace("tx=123", "tx=-1"), true)) {
             throw new AssertionError("Malformed traffic summary accepted");
