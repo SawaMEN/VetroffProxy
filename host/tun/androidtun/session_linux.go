@@ -19,11 +19,11 @@ import (
 type Session struct {
 	traffic *engine.TrafficStats
 	client  *vetroff.Client
-	ctx    context.Context
-	cancel context.CancelFunc
-	done   chan struct{}
-	mu     sync.Mutex
-	failed bool
+	ctx     context.Context
+	cancel  context.CancelFunc
+	done    chan struct{}
+	mu      sync.Mutex
+	failed  bool
 }
 
 func duplicateFD(fd int32) (int, error) {

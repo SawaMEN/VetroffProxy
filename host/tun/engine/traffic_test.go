@@ -34,8 +34,11 @@ func TestTrafficStats(t *testing.T) {
 		t.Fatal(err)
 	}
 	for k, want := range map[string]trafficTotals{
-		"tcp4": {TX: 3, RX: 2}, "tcp6": {RX: 5}, "udp4": {TX: 7},
-		"udp6": {RX: 10}, "dns53": {TX: 10, RX: 12},
+		"tcp4":  {TX: 3, RX: 2},
+		"tcp6":  {RX: 5},
+		"udp4":  {TX: 7},
+		"udp6":  {RX: 10},
+		"dns53": {TX: 10, RX: 12},
 	} {
 		if got[k] != want {
 			t.Fatalf("%s: got %+v want %+v", k, got[k], want)

@@ -11,6 +11,12 @@ public final class VpnReportSummaryTest {
 
     public static void main(String[] args) {
         if (!VpnReportSummary.cleanLocalVpnExit(REPORT, true)) throw new AssertionError("Valid lifecycle rejected");
+        String measured = REPORT.replace("vpn-stop-reason:user",
+                "traffic:tcp4:tx=123,rx=456\ntraffic:udp4:tx=12,rx=34\ntraffic:dns53:tx=12,rx=34\nvpn-stop-reason:user");
+        if (!VpnReportSummary.cleanLocalVpnExit(measured, true)) throw new AssertionError("Traffic summary rejected");
+        if (VpnReportSummary.cleanLocalVpnExit(measured.replace("tx=123", "tx=-1"), true)) {
+            throw new AssertionError("Malformed traffic summary accepted");
+        }
         if (VpnReportSummary.cleanLocalVpnExit(REPORT, false)) throw new AssertionError("Abnormal exit accepted");
         for (String invalid : new String[]{
                 REPORT.replace("system-vpn", "remote-https"),
@@ -26,6 +32,6 @@ public final class VpnReportSummaryTest {
         }) {
             if (VpnReportSummary.cleanLocalVpnExit(invalid, true)) throw new AssertionError("Invalid lifecycle accepted");
         }
-        System.out.println("VPN report tests passed (12 cases)");
+        System.out.println("VPN report tests passed (14 cases)");
     }
 }
