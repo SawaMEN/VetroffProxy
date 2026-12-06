@@ -171,6 +171,19 @@ type managedUDPStream interface {
 	OpenUDPStream(context.Context) (io.ReadWriteCloser, error)
 }
 
+// A managed bridge owns one duplex channel, unlike separate HTTP request
+// and response bodies. Cancellation and either direction share one Close.
+type ownedManagedUDPStream struct {
+	io.ReadWriteCloser
+	once sync.Once
+	err  error
+}
+
+func (s *ownedManagedUDPStream) Close() error {
+	s.once.Do(func() { s.err = s.ReadWriteCloser.Close() })
+	return s.err
+}
+
 func (c *Client) openManagedUDPStream(ctx context.Context, endpoint *url.URL) (*udpStream, error) {
 	if c.managed == nil || endpoint == nil || endpoint.Scheme != "https" ||
 		endpoint.Host != c.ServerURL.Host || c.nativeTransport != "h2-connect" {
@@ -196,13 +209,11 @@ func (c *Client) openManagedUDPStream(ctx context.Context, endpoint *url.URL) (*
 	if stream == nil {
 		return nil, errors.New("native Necko UDP streaming channel is absent")
 	}
-	stop := context.AfterFunc(ctx, func() { _ = stream.Close() })
+	owned := &ownedManagedUDPStream{ReadWriteCloser: stream}
+	stop := context.AfterFunc(ctx, func() { _ = owned.Close() })
 	return &udpStream{
-		response: stream,
-		writer:   stream,
-		cancel: func() {
-			stop()
-			_ = stream.Close()
-		},
+		response: owned,
+		writer:   owned,
+		cancel:   func() { stop() },
 	}, nil
 }

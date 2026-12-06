@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
@@ -103,5 +104,22 @@ func TestStage4UDPIncomingQueueIsBounded(t *testing.T) {
 	}
 	if got := c.TransportStatus().Operations.Rejections.UDPReceiveDropped; got != 100-udpStreamQueued {
 		t.Fatal("dropped UDP datagrams were not recorded", got)
+	}
+	var closing sync.WaitGroup
+	for range 8 {
+		closing.Add(1)
+		go func() {
+			defer closing.Done()
+			if err := flow.Close(); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	closing.Wait()
+	if len(flow.queue) != 0 {
+		t.Fatal("closed association retained unread payloads")
+	}
+	if _, err := flow.Receive(context.Background()); err == nil {
+		t.Fatal("closed association delivered discarded payload")
 	}
 }

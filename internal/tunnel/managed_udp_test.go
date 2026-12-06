@@ -7,6 +7,9 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"sync"
+	"sync/atomic"
+	"time"
 	"testing"
 
 	"github.com/SawaMEN/VetroffProxy/internal/udpproto"
@@ -141,5 +144,63 @@ func TestManagedUDPStreamingWithoutNativeChannelFailsClosed(t *testing.T) {
 	c.SetManagedTransport("h2-connect", func() (ManagedTransport, error) { return &udpManagedFixture{}, nil })
 	if _, err := c.openManagedUDPStream(context.Background(), c.ServerURL); err == nil {
 		t.Fatal("unsupported Necko streaming must fail, not use Go transport")
+	}
+}
+
+type countedManagedUDPStream struct {
+	io.ReadWriteCloser
+	closes atomic.Int32
+}
+
+func (s *countedManagedUDPStream) Close() error {
+	s.closes.Add(1)
+	return s.ReadWriteCloser.Close()
+}
+
+func TestManagedUDPStreamCloseOnce(t *testing.T) {
+	for _, order := range []string{"explicit-first", "cancel-first", "concurrent"} {
+		t.Run(order, func(t *testing.T) {
+			client, err := NewClient("https://127.0.0.1:8443", "u", "p", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			local, remote := net.Pipe()
+			defer local.Close()
+			defer remote.Close()
+			counted := &countedManagedUDPStream{ReadWriteCloser: local}
+			bridge := &mockManagedStream{stream: counted}
+			client.SetManagedTransport("h2-connect", func() (ManagedTransport, error) { return bridge, nil })
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			stream, err := client.openManagedUDPStream(ctx, client.ServerURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stream.close()
+			switch order {
+			case "explicit-first":
+				stream.close()
+				cancel()
+			case "cancel-first":
+				cancel()
+				_ = remote.SetReadDeadline(time.Now().Add(time.Second))
+				var b [1]byte
+				if _, err := remote.Read(b[:]); !errors.Is(err, io.EOF) {
+					t.Fatalf("cancel did not close bridge: %v", err)
+				}
+			case "concurrent":
+				var wg sync.WaitGroup
+				wg.Add(2)
+				go func() { defer wg.Done(); cancel() }()
+				go func() { defer wg.Done(); stream.close() }()
+				wg.Wait()
+			}
+			stream.close()
+			stream.close()
+			if got := counted.closes.Load(); got != 1 {
+				t.Fatalf("underlying channel closed %d times", got)
+			}
+		})
 	}
 }

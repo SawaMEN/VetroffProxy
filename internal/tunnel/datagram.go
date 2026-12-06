@@ -192,5 +192,14 @@ func (u *UDPConn) Receive(ctx context.Context) (Datagram, error) {
 func (u *UDPConn) Close() error {
 	u.fail(net.ErrClosed)
 	<-u.done
-	return nil
+	// The reader has exited, so no more datagrams can be enqueued.
+	// Discard unread payloads even if the caller retains this closed handle.
+	// Concurrent Close/Receive calls may consume the same channel safely.
+	for {
+		select {
+		case <-u.queue:
+		default:
+			return nil
+		}
+	}
 }

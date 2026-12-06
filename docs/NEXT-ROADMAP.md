@@ -556,3 +556,16 @@ and throughput differences require measurement. Add small/large transition,
 raw-phase release, adaptive truncation and allocation benchmark tests.
 No change to the encoder, TLS, transport or wire format. Compact Necko
 native build is still independent of this change.
+
+## Connection ownership and close cleanup
+
+A native managed UDP bridge uses a single duplex channel as both writer and
+reader. Wrap its Close with shared once ownership so cancellation and
+normal teardown cannot close the underlying channel repeatedly. Test
+explicit-first, cancellation-first and concurrent close order. Explicit
+SDK UDP Close now waits for the reader, then drains unread bounded queue
+entries so a retained closed handle does not keep application payloads.
+Extend the existing 100-datagram queue test with eight concurrent Close
+calls and post-close receive validation. Do not change remote EOF behavior,
+framing, routing, retries, or queue limits. CI/race validation remains
+required; this is not proof of leak-free operation across all transports.
