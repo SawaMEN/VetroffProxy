@@ -88,3 +88,26 @@ jobs:
           for scenario in success invalid init-fail activate-fail loop-fail deactivate-fail shutdown-fail reentrant concurrent; do
             "$RUNNER_TEMP/necko-entry/test" "$scenario"
           done
+
+  jni-preflight-fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Validate owner thread and exceptions on a real JVM
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd experiments/necko-bootstrap
+          c++ -std=c++17 -Wall -Wextra -Werror -pedantic -pthread \
+            -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
+            jni_preflight_test.cpp -L"$JAVA_HOME/lib/server" \
+            -Wl,-rpath,"$JAVA_HOME/lib/server" -ljvm \
+            -o "$RUNNER_TEMP/jni-preflight"
+          "$RUNNER_TEMP/jni-preflight"
