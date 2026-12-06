@@ -357,7 +357,6 @@ func TestStage4UDPNoResponseIsDistinctFromEmptyPayload(t *testing.T) {
 	}
 }
 
-
 // Repeated bursts must release every server admission slot and client reader.
 // The fixture uses local authenticated H2/H3, not an external network.
 func TestStage4UDPAssociationChurnReleasesResources(t *testing.T) {

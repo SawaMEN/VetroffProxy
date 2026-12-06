@@ -580,3 +580,28 @@ reader completion, queue release and server admission count returning to
 zero after each batch. Use a bounded test deadline and join the echo
 fixture. This is a local resource-lifecycle regression, not a public
 network throughput benchmark or proof of production leak freedom.
+
+## Optimization acceptance checkpoint
+
+At 1efd628, UDP/H3 workflow 47618542072 passed both Go and NSS matrix
+jobs: TestStage4 repeated five times under race detection per job,
+including the new 64-association churn test (640 associations across
+both jobs). External UDP SDK ownership checks also passed. The general
+Tests workflow 47618542073 stopped at gofmt because of one extra blank
+line; correct that line without altering test or runtime logic.
+TCP fast-path workflow 47617242047 passed its eight jobs, including
+loopback profiling, fuzzing and NSS callback checks. The general Tests
+workflow 47617468508 previously passed dependency hygiene, race, fuzz,
+consumer and vulnerability checks. These are revision-specific results,
+not confirmation that all checks for the current HEAD have passed.
+
+For this optimization milestone, close the scoped diagnostic removal,
+TCP/UDP hot-path implementation and bounded memory/resource changes,
+and dependency audit work packages; final whole-revision qualification
+remains a separate gate. No justified runtime dependency removal was
+identified. Keep broad legacy/unused-code review, native size experiment,
+and final test/release work open. Do not equate implementation closure
+with a measured overall speedup, production leak freedom or external IPv6
+qualification. Freeze unrelated changes while the current general CI and
+compact native experiment are evaluated. Do not promote compact artifacts
+or publish a release before the applicable gates are satisfied.
