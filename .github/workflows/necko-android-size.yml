@@ -1,6 +1,10 @@
 name: Android Necko size comparison
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/necko-android-size.yml'
   workflow_run:
     workflows: ["Android Necko source experiment"]
     types: [completed]
@@ -12,7 +16,7 @@ on:
         required: true
         type: string
       baseline_run_id:
-        description: Successful matching baseline source experiment run on main
+        description: Successful matching baseline on main or the pinned historical baseline
         required: false
         default: '47553833180'
         type: string
@@ -23,11 +27,11 @@ permissions:
 
 jobs:
   compare:
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository)
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      CANDIDATE_RUN: ${{ inputs.candidate_run_id || github.event.workflow_run.id }}
+      CANDIDATE_RUN: ${{ inputs.candidate_run_id || github.event.workflow_run.id || '47627292201' }}
       BASELINE_RUN: ${{ inputs.baseline_run_id || '47553833180' }}
     steps:
       - uses: actions/checkout@v4
@@ -43,10 +47,13 @@ jobs:
           for run in "$CANDIDATE_RUN" "$BASELINE_RUN"; do
             [[ "$run" =~ ^[0-9]+$ ]]
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" |
-              jq -e --arg repo "$GITHUB_REPOSITORY" '
+              jq -e --arg repo "$GITHUB_REPOSITORY" --arg run "$run" --arg baseline "$BASELINE_RUN" '
                 .path == ".github/workflows/necko-android-experiment.yml"
                 and .head_repository.full_name == $repo
-                and .head_branch == "main"
+                and (.head_branch == "main" or
+                  ($run == $baseline and $run == "47553833180"
+                   and .head_sha == "7e79a5eb7b493de6550c46b2a692be97166ef47d"
+                   and .event == "pull_request"))
                 and .status == "completed" and .conclusion == "success"
               ' >/dev/null
           done
@@ -61,7 +68,7 @@ jobs:
             fi
           done
           if [[ -z "$profile" ]]; then
-            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            if [[ "$GITHUB_EVENT_NAME" != workflow_run ]]; then
               echo "No live Compact or Lite candidate archive" >&2
               exit 1
             fi

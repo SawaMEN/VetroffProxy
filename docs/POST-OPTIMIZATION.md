@@ -313,3 +313,27 @@ and deltas (NOBITS counts zero file bytes), retaining the existing
 readelf dependency analysis. Add fixture coverage and delta tests.
 All five CI workflows at 7513cd9 passed. Compact and Lite still compile;
 no source-builder changes or additional builds in this checkpoint.
+
+### Compact archive measured: first size milestone
+
+Corrected Compact run 47627292201 succeeded. Downloaded AAR artifact
+15980169897 and provenance 15981246451, and independently checked AAR
+and mozconfig SHA-256, CRCs, unique entries, embedded module bytes,
+all eleven ELF AArch64 headers and matching source/module digests with
+the exact baseline. Measured AAR 85,260,583 versus 97,925,371 bytes:
+12,664,788 bytes saved (12.933%). libxul 183,795,408 versus
+210,142,256 bytes; .text 114,055,500 versus 140,149,184 bytes.
+Compact libxul no longer lists libGLESv2.so in DT_NEEDED, but retains
+all eleven packaged native libraries and other graphics/media links.
+This is the combined -Os and disabled-WebRTC profile with the packaging
+adjustment, not an isolated single-option experiment or a speed result.
+See [compact measurement](NECKO-COMPACT-SIZE.json).
+
+The automatic size workflow run 47634357021 failed before download:
+the historical baseline was built on an integration PR branch rather
+than main. Permit only that exact historical baseline run and head SHA
+as an exception; all other source runs must be successful and on main.
+Changing the size workflow on main replays the known Compact candidate
+47627292201, without recompiling Gecko. This replay is bounded by the
+artifact retention period. The runtime and Java compatibility gates
+remain open; Lite is still compiling. No release promotion.

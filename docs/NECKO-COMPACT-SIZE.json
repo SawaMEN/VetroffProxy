@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "runtime_qualified": false,
+  "baseline": {
+    "run": 47553833180,
+    "aar_bytes": 97925371,
+    "libxul_bytes": 210142256,
+    "text_bytes": 140149184,
+    "classes_jar_bytes": 1841061,
+    "omni_bytes": 13196110,
+    "omni_entries": 2328,
+    "sha256": "e6d2f881c49a6fda02efc28674abeb9fccc4c62a8cce25c3a0af3231989298fe"
+  },
+  "compact": {
+    "run": 47627292201,
+    "artifact": 15980169897,
+    "provenance_artifact": 15981246451,
+    "aar_bytes": 85260583,
+    "libxul_bytes": 183795408,
+    "text_bytes": 114055500,
+    "classes_jar_bytes": 1448080,
+    "omni_bytes": 13181201,
+    "omni_entries": 2327,
+    "sha256": "ed74379fdaed2d8d97d2c72d28d202fcc34217e04042c0247b5406dfc2c70713"
+  },
+  "aar_bytes_saved": 12664788,
+  "aar_percent_saved": 12.933,
+  "source_revision": "0f76fed7aea1f77db85afbf5a895754d8ad971d7",
+  "source_lock_sha256": "0baa2c24a54fde5d94015b502a97bde9b492714ddd6f580079380750eb820b80",
+  "module_sha256": "82266f7e3dc84df9a1b3bc1099767cfdd03c6cda5693c991c400780bc2887b1e",
+  "native_libraries_each": 11,
+  "libxul_needed_removed": [
+    "libGLESv2.so"
+  ],
+  "libxul_needed_added": []
+}
