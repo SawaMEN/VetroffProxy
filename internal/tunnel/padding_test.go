@@ -2,12 +2,23 @@ package tunnel
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"io"
 	"net/http"
 	"testing"
+	"time"
 )
+
+// Convenience constructors for test fixtures use the production implementation.
+func newAdaptivePaddingWriter(w io.Writer) *paddingWriter {
+	return newShapedAdaptivePaddingWriter(w, context.Background(), 0, false, false)
+}
+
+func newTimedAdaptivePaddingWriter(w io.Writer, ctx context.Context, maxDelay time.Duration) *paddingWriter {
+	return newShapedAdaptivePaddingWriter(w, ctx, maxDelay, false, false)
+}
 
 func TestPaddingRoundTripAndBoundedOverhead(t *testing.T) {
 	for _, size := range []int{0, 1, 64, 16384, 16385, 131072, 300000} {
@@ -144,11 +155,29 @@ func TestPaddingNegotiationValues(t *testing.T) {
 		for _, v := range values {
 			header.Add(paddingHeader, v)
 		}
-		if _, err := paddingRequested(header); err == nil {
+		if _, err := paddingModeRequested(header); err == nil {
 			t.Errorf("accepted ambiguous mode %q", values)
 		}
 	}
 }
+func TestPaddingNegotiationAcceptedModes(t *testing.T) {
+	for _, want := range []string{"", paddingVersion, adaptivePaddingVersion} {
+		header := http.Header{}
+		if want != "" {
+			header.Set(paddingHeader, want)
+		}
+		if got, err := paddingModeRequested(header); err != nil || got != want {
+			t.Fatalf("mode %q: got %q, err=%v", want, got, err)
+		}
+	}
+	header := http.Header{}
+	header.Set(paddingHeader, paddingVersion)
+	header["x-vetroff-padding"] = []string{adaptivePaddingVersion}
+	if _, err := paddingModeRequested(header); err == nil {
+		t.Fatal("duplicate case aliases accepted")
+	}
+}
+
 func FuzzPaddingDecoder(f *testing.F) {
 	f.Add([]byte{0, 1, 0, 'a'})
 	f.Add([]byte{0, 0, 0})

@@ -605,3 +605,16 @@ with a measured overall speedup, production leak freedom or external IPv6
 qualification. Freeze unrelated changes while the current general CI and
 compact native experiment are evaluated. Do not promote compact artifacts
 or publish a release before the applicable gates are satisfied.
+
+## Scoped legacy padding cleanup
+
+Inspect all 33 non-test Go files directly in internal/tunnel at 7627d03.
+The old paddingRequested parser and two convenience adaptive writer
+constructors have no production references; server and setup use the
+strict paddingModeRequested parser and the shared shaped constructor.
+Remove the obsolete parser and test the actual negotiation implementation
+(including both valid modes and duplicate case aliases). Move convenience
+constructors into test-only code, using the production constructor. Keep
+initial-v1 and adaptive-v1 compatibility. This is a package-scoped source
+audit, not a whole-repository dead-code proof. CI remains the build and
+regression gate.

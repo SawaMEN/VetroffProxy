@@ -24,21 +24,9 @@ const (
 	paddingBufferSize      = 3 + maxPaddingPayload + maxPaddingBytes
 )
 
-// Negotiation is inside authenticated HTTPS. This is Vetroff's own versioned
-// experiment, not wire-level compatibility with NaiveProxy or a Firefox profile.
-func paddingRequested(header http.Header) (bool, error) {
-	values := header.Values(paddingHeader)
-	if len(values) == 0 {
-		return false, nil
-	}
-	if len(values) != 1 || values[0] != paddingVersion {
-		return false, errors.New(i18n.Text("unsupported padding mode"))
-	}
-	return true, nil
-}
-
 // paddingModeRequested refuses duplicates, unknown modes and mixed-case header aliases.
 // Mode selection is authenticated by the HTTPS transport and must be echoed.
+// These are Vetroff's own versioned modes, not NaiveProxy wire compatibility.
 func paddingModeRequested(h http.Header) (string, error) {
 	mode, present, valid := protocolValue(h, paddingHeader)
 	if !valid {
@@ -65,17 +53,6 @@ func (c *Client) paddingMode() string {
 
 func adaptivePaddingLimit(payloadLength int) int {
 	return min(maxPaddingBytes, 24+payloadLength/8)
-}
-
-func newAdaptivePaddingWriter(w io.Writer) *paddingWriter {
-	return &paddingWriter{writer: w, adaptive: true}
-}
-
-// newTimedAdaptivePaddingWriter applies optional, cancellable delays only to
-// small application frames. Large records, disabled mode and both half-closes
-// retain their existing behavior. Jitter is local and does not alter the wire.
-func newTimedAdaptivePaddingWriter(w io.Writer, ctx context.Context, maxDelay time.Duration) *paddingWriter {
-	return newShapedAdaptivePaddingWriter(w, ctx, maxDelay, false, false)
 }
 
 // Fragmentation changes only inner adaptive-v1 record boundaries. A peer
