@@ -110,3 +110,17 @@ python3 scripts/compare_necko_android.py \
 
 The existing native build workflow remains unchanged so the compact run
 can continue without cancellation.
+
+### Isolated Lite build profile
+
+The native builder now accepts `lite`, defined as the existing compact
+configuration plus only `--enable-geckoview-lite`. Baseline and compact
+mozconfig text are unchanged. The source experiment uses per-profile
+concurrency groups, so the existing compact run under the former group
+is not superseded by this change. Main pushes affecting the source-builder
+paths now test Lite; PRs still use baseline, and manual dispatch can select
+any of the three. Lite uses distinct artifact and provenance names and is
+not consumed by the baseline integration gate, which rejects non-baseline
+provenance. No HLS, rendering or network feature flags are changed in this
+step. The experimental build must compile and pass archive verification;
+measure it against Compact before evaluating any further size options.

@@ -28,16 +28,17 @@ on:
   workflow_dispatch:
     inputs:
       profile:
-        description: Native build profile (compact is experimental)
+        description: Native build profile (compact and lite are experimental)
         type: choice
-        options: [baseline, compact]
+        options: [baseline, compact, lite]
         default: baseline
 
 permissions:
   contents: read
 
 concurrency:
-  group: necko-android-${{ github.ref }}
+  # Profile-specific groups keep the running compact experiment independent.
+  group: necko-android-${{ github.ref }}-${{ inputs.profile || (github.event_name == 'push' && 'lite' || 'baseline') }}
   cancel-in-progress: true
 
 jobs:
@@ -45,7 +46,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
-      BUILD_PROFILE: ${{ inputs.profile || (github.event_name == 'push' && 'compact' || 'baseline') }}
+      BUILD_PROFILE: ${{ inputs.profile || (github.event_name == 'push' && 'lite' || 'baseline') }}
       MOZBUILD_STATE_PATH: ${{ github.workspace }}/mozbuild-android
       MACH_BUILD_PYTHON_NATIVE_PACKAGE_SOURCE: pip
       GRADLE_FLAGS: '--stacktrace --console=plain'
@@ -135,7 +136,7 @@ jobs:
       - name: Preserve experimental AAR (not an Android Vetroff runtime)
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.BUILD_PROFILE == 'compact' && 'android-necko-geckoview-compact-unqualified' || 'android-necko-geckoview-module-unqualified' }}
+          name: ${{ env.BUILD_PROFILE == 'lite' && 'android-necko-geckoview-lite-unqualified' || (env.BUILD_PROFILE == 'compact' && 'android-necko-geckoview-compact-unqualified' || 'android-necko-geckoview-module-unqualified') }}
           path: android-necko/geckoview-android-arm64.aar
           if-no-files-found: error
           retention-days: 7
@@ -143,7 +144,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.BUILD_PROFILE == 'compact' && 'android-necko-compact-provenance' || 'android-necko-build-provenance' }}
+          name: ${{ env.BUILD_PROFILE == 'lite' && 'android-necko-lite-provenance' || (env.BUILD_PROFILE == 'compact' && 'android-necko-compact-provenance' || 'android-necko-build-provenance') }}
           path: |
             android-necko/provenance.json
             android-necko/mozconfig

@@ -14,7 +14,7 @@ import stage_necko_android_module as runtime_module
 
 
 TARGET = "android-arm64"
-BUILD_PROFILES = ("baseline", "compact")
+BUILD_PROFILES = ("baseline", "compact", "lite")
 
 
 def mozconfig(objdir, jobs, profile="baseline"):
@@ -25,10 +25,14 @@ def mozconfig(objdir, jobs, profile="baseline"):
     if not 1 <= jobs <= 16:
         raise ValueError("Gecko jobs must be between 1 and 16")
     extra = ""
-    if profile == "compact":
+    if profile in ("compact", "lite"):
         # Experimental: trade compiler optimization level and unused browser
         # WebRTC functionality for size, not transport security or features.
         extra = "ac_add_options --enable-optimize=-Os\nac_add_options --disable-webrtc\n"
+    if profile == "lite":
+        # One additional upstream option relative to compact. It remains
+        # a GeckoView build, not a standalone Necko runtime.
+        extra += "ac_add_options --enable-geckoview-lite\n"
     return f"""mk_add_options MOZ_OBJDIR={objdir}
 mk_add_options MOZ_MAKE_FLAGS=-j{jobs}
 ac_add_options --enable-project=mobile/android

@@ -41,6 +41,15 @@ class AndroidNeckoBuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown"):
             android.mozconfig(path, 4, "invalid")
 
+    def test_lite_profile_is_one_additional_option(self):
+        path = Path("/tmp/gecko-android")
+        compact = android.mozconfig(path, 4, "compact")
+        lite = android.mozconfig(path, 4, "lite")
+        self.assertEqual(lite, compact +
+                         "ac_add_options --enable-geckoview-lite\n")
+        self.assertNotIn("--enable-geckoview-lite",
+                         android.mozconfig(path, 4, "baseline"))
+
     def test_archive_size_report(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "gecko.aar"
