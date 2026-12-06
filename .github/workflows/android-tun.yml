@@ -6,6 +6,8 @@ on:
     paths:
       - 'android/necko-host/**'
       - 'android/necko-integration/**'
+      - 'scripts/check_android_aar.py'
+      - 'scripts/test_check_android_aar.py'
       - 'scripts/check_necko_smoke_module.py'
       - 'scripts/test_check_necko_smoke_module.py'
       - 'scripts/export_necko_module.py'
@@ -23,6 +25,8 @@ on:
       - 'android/necko-host/**'
       - 'android/necko-integration/**'
       - 'scripts/select_necko_android_input.sh'
+      - 'scripts/check_android_aar.py'
+      - 'scripts/test_check_android_aar.py'
       - 'scripts/check_necko_smoke_module.py'
       - 'scripts/test_check_necko_smoke_module.py'
       - 'scripts/export_necko_module.py'
@@ -85,6 +89,8 @@ jobs:
         run: |
           go test -race -mod=readonly ./androidtun ./engine -count=1
           go vet -mod=readonly ./androidtun ./engine
+      - name: Test Android archive verifier
+        run: python3 -m unittest discover -s scripts -p test_check_android_aar.py -v
       - name: Test Java session resource ownership
         working-directory: host/tun
         run: |
@@ -126,8 +132,7 @@ jobs:
           trap 'rm -rf "$API_TEST"' EXIT
           javac -proc:none -cp "dist/classes.jar:$ANDROID_HOME/platforms/android-28/android.jar" \
             -d "$API_TEST" consumer-smoke/TunApiSmoke.java
-          printf 'Optional TUN AAR bytes: %s\n' "$(wc -c < dist/vetroff-tun-android-arm64.aar)"
-          unzip -l dist/vetroff-tun-android-arm64.aar | grep 'jni/arm64-v8a/libgojni.so'
+          python3 ../../scripts/check_android_aar.py dist/vetroff-tun-android-arm64.aar --kind tun --report dist/size-tun.json
           mkdir -p "$API_TEST/owner"
           javac --release 8 -proc:none -cp "dist/classes.jar:$ANDROID_HOME/platforms/android-28/android.jar" \
             -d "$API_TEST/owner" android-host/src/main/java/com/vetroff/androidhost/*.java
@@ -144,5 +149,6 @@ jobs:
             host/tun/dist/*-sources.jar
             host/tun/dist/vetroff-tun-host.jar
             host/tun/dist/SHA256SUMS
+            host/tun/dist/size-tun.json
           if-no-files-found: error
           retention-days: 30

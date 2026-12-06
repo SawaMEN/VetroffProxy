@@ -10,17 +10,19 @@ import check_android_aar
 
 
 def make_aar(path, machine=183, include_class=True, extra_abi=False,
-             include_module=True, truncated_elf=False):
+             include_module=True, truncated_elf=False, kind="sdk"):
     elf = bytearray(64)
     elf[:4] = bytes([127, 69, 76, 70])
     elf[4:6] = bytes([2, 1])
     struct.pack_into("<H", elf, 18, machine)
+    package, module = check_android_aar.MODULE_BINDINGS[kind]
+    prefix = "com/vetroff/" + package + "/"
     java = io.BytesIO()
     with zipfile.ZipFile(java, "w") as jar:
         if include_module:
-            jar.writestr("com/vetroff/androidsdk/Androidsdk.class", b"dummy")
+            jar.writestr(prefix + module + ".class", b"dummy")
         if include_class:
-            jar.writestr("com/vetroff/androidsdk/Session.class", b"dummy")
+            jar.writestr(prefix + "Session.class", b"dummy")
     with zipfile.ZipFile(path, "w") as aar:
         aar.writestr("classes.jar", java.getvalue())
         aar.writestr("jni/arm64-v8a/libgojni.so", bytes(elf[:5] if truncated_elf else elf))
@@ -34,6 +36,20 @@ class AndroidAARTests(unittest.TestCase):
             path = Path(folder) / "valid.aar"
             make_aar(path)
             check_android_aar.check(path)
+
+    def test_size_report_and_tun_binding(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "tun.aar"
+            make_aar(path, kind="tun")
+            report = check_android_aar.check(path, "tun")
+            self.assertEqual(report["component"], "tun")
+            self.assertEqual(report["aar_bytes"], path.stat().st_size)
+            self.assertEqual(report["native_bytes"], 64)
+            self.assertEqual(report["native_compressed_bytes"], 64)
+            self.assertEqual(report["java_class_count"], 2)
+            self.assertGreater(report["classes_jar_bytes"], 0)
+            with self.assertRaisesRegex(ValueError, "Session"):
+                check_android_aar.check(path)
 
     def test_rejects_wrong_elf_architecture(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -507,3 +507,19 @@ half-close, cancellation, flushing, padding and native transport ownership;
 no API, routing, wire-format or transport-selection changes. Existing TCP,
 Bond, managed and fastCopy regression suites cover these paths. Allocation
 and throughput gains must be measured, not inferred from code alone.
+
+## Android size measurement and dependency audit
+
+The root runtime graph declares four direct Go dependencies and three
+indirect dependencies; the native TUN module separately adds platform
+and gVisor dependencies. Keep module boundaries and existing tidy checks.
+Verified historical artifact ZIP sizes (ecfcbaab): SDK 6976921 bytes,
+TUN 8847282 bytes; 21b6f77: SDK 3716401 bytes, TUN 4736843 bytes.
+TUN native ELF: 18082208 -> 12817008 bytes. Latest exact AAR sizes from
+CI logs at 21b6f77: SDK 3725512, TUN 4745140; SDK ELF 9689424 bytes.
+Archive ZIP and native ELF are distinct metrics. Stripping was enabled
+in the earlier cleanup; no claim that the latest UDP changes caused
+these savings. Reuse a single ABI/binding verifier for both AARs and
+publish JSON size manifests with every build. Retain archive CRC checks,
+consumer compilation and release checksums. No dependency or public
+API is removed without evidence that it is unnecessary.
