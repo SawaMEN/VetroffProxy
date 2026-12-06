@@ -35,3 +35,13 @@ workflow stages these files into xpcom/build of a clean pinned checkout.
 It checks the two native objects, but does not execute this entry, expose
 JNI, qualify live networking or produce a standalone AAR. Existing
 GeckoView initialization is untouched.
+
+## JNI owner-thread preflight
+
+`jni_preflight.h` validates the host-supplied live JavaVM, the intended
+owner thread and the current thread's JNIEnv before any future Gecko
+initialization. It rejects detached threads, foreign environments and
+pending exceptions without attaching threads or clearing exceptions.
+The real JVM fixture runs on desktop JDK 21 in contract CI; Android ART,
+Gecko-specific JNI setup and the actual native entry wiring are not
+validated by it. The adapter and existing build profiles are unchanged.
