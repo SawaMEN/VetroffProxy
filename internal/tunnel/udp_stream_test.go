@@ -196,3 +196,56 @@ func TestUDPStreamIPv6LoopbackRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+// Repeated datagrams to one destination must reuse the same server-side UDP
+// socket. The tuple-key change must not alter destination-flow identity.
+func TestUDPStreamReusesDestinationSocket(t *testing.T) {
+	target, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.Close()
+	client, _ := udpFixture(t, &Server{Username: "alice", Password: "secret", EnableUDP: true, AllowPrivate: true})
+	client.EnableUDP, client.UDPStreaming = true, true
+	control, bind, status := udpAssociation(t, client)
+	defer control.Close()
+	if status != 0 {
+		t.Fatalf("SOCKS UDP denied: %d", status)
+	}
+	socket, err := net.DialUDP("udp4", nil, bind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer socket.Close()
+	_ = socket.SetDeadline(time.Now().Add(5 * time.Second))
+	_ = target.SetDeadline(time.Now().Add(5 * time.Second))
+	port := target.LocalAddr().(*net.UDPAddr).Port
+	var first string
+	for i := 0; i < 12; i++ {
+		sendStreamTestPacket(t, socket, port, "query")
+		var buf [udpproto.MaxDatagram + 1]byte
+		n, peer, err := target.ReadFromUDP(buf[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			first = peer.String()
+		} else if peer.String() != first {
+			t.Fatal("destination socket changed during association")
+		}
+		if string(buf[:n]) != "query" {
+			t.Fatal("request payload corrupted")
+		}
+		if _, err := target.WriteToUDP(buf[:n], peer); err != nil {
+			t.Fatal(err)
+		}
+		n, err = socket.Read(buf[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		packet, err := udpproto.Parse(buf[:n])
+		if err != nil || packet.Host != "127.0.0.1" || packet.Port != uint16(port) || string(packet.Data) != "query" {
+			t.Fatalf("invalid reply: %v", err)
+		}
+	}
+}

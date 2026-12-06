@@ -532,3 +532,14 @@ build profile and archive component sizes; isolate experimental artifacts
 and reject compact provenance in the existing integration build. This is
 an experimental candidate, not an accepted size reduction or device-tested
 runtime. Review actual compile results before further native pruning.
+
+## Server UDP hot-path cleanup
+
+Use a comparable host/port tuple for UDP stream destination lookup instead
+of formatting an address string for every datagram. Keep the 16-flow limit,
+least-recently-used eviction and exact hostname spelling. Numeric UDP
+resolution takes a direct branch with the existing address filter; hostname
+resolution and DNS pinning remain unchanged. A local H2 round-trip test
+checks that 12 repeated datagrams retain one server UDP socket. Compact
+GeckoView offline builder tests passed; the native build remains separate.
+No measured performance or size claim yet.

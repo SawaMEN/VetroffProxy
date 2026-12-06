@@ -25,6 +25,13 @@ const (
 	udpStreamQueued   = 32
 )
 
+// Use a comparable host/port tuple rather than allocating a formatted
+// address on every datagram. Host spelling remains significant as before.
+type udpStreamKey struct {
+	host string
+	port uint16
+}
+
 type udpStreamFlow struct {
 	conn net.Conn
 	ip   string
@@ -97,7 +104,7 @@ func (s *Server) serveUDPStream(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	flows := make(map[string]*udpStreamFlow)
+	flows := make(map[udpStreamKey]*udpStreamFlow)
 	var readers sync.WaitGroup
 	var frameError error
 	defer func() {
@@ -130,7 +137,7 @@ func (s *Server) serveUDPStream(w http.ResponseWriter, r *http.Request) {
 			frameError = err
 			return
 		}
-		key := net.JoinHostPort(packet.Host, strconv.Itoa(int(packet.Port)))
+		key := udpStreamKey{host: packet.Host, port: packet.Port}
 		now := time.Now()
 		f := flows[key]
 		if f != nil && (f.dead.Load() || now.Sub(f.last) >= udpFlowIdle) {
@@ -145,11 +152,13 @@ func (s *Server) serveUDPStream(w http.ResponseWriter, r *http.Request) {
 			}
 			// Evict the least recently used destination before admitting one more.
 			if len(flows) >= udpStreamFlows {
-				var oldestKey string
+				var oldestKey udpStreamKey
 				var oldest time.Time
+				found := false
 				for k, candidate := range flows {
-					if oldestKey == "" || candidate.last.Before(oldest) {
+					if !found || candidate.last.Before(oldest) {
 						oldestKey, oldest = k, candidate.last
+						found = true
 					}
 				}
 				_ = flows[oldestKey].conn.Close()

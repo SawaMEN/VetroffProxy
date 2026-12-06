@@ -94,20 +94,23 @@ func (s *Server) serveUDP(w http.ResponseWriter, r *http.Request) {
 func (s *Server) resolveUDP(ctx context.Context, host string) (netip.Addr, error) {
 	var addrs []netip.Addr
 	if ip, err := netip.ParseAddr(host); err == nil {
-		addrs = []netip.Addr{ip}
-	} else {
-		if host == "" || strings.ContainsAny(host, "/\\\x00\r\n\t @?#") {
-			return netip.Addr{}, errors.New("invalid UDP target")
+		ip = ip.Unmap()
+		if s.AllowPrivate || safePublicIP(ip) {
+			return ip, nil
 		}
-		resolver := s.destinationResolver()
-		if resolver == nil {
-			resolver = net.DefaultResolver
-		}
-		var err error
-		addrs, err = resolver.LookupNetIP(ctx, "ip", host)
-		if err != nil {
-			return netip.Addr{}, err
-		}
+		return netip.Addr{}, errors.New("UDP destination prohibited")
+	}
+	if host == "" || strings.ContainsAny(host, "/\\\x00\r\n\t @?#") {
+		return netip.Addr{}, errors.New("invalid UDP target")
+	}
+	resolver := s.destinationResolver()
+	if resolver == nil {
+		resolver = net.DefaultResolver
+	}
+	var err error
+	addrs, err = resolver.LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		return netip.Addr{}, err
 	}
 	for _, ip := range addrs {
 		ip = ip.Unmap()
