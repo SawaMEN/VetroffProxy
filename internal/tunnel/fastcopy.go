@@ -9,6 +9,7 @@ import (
 // the H2/H3 carrier and the local SOCKS connection. Share scratch space across
 // completed transfers to avoid retaining a fresh 32 KiB allocation per pump.
 // Never share a checked-out buffer between simultaneous directions.
+// SOCKS, direct SDK, managed native and Bond relay paths use this helper.
 const fastCopyBufferSize = 32 << 10
 
 var fastCopyBuffers = sync.Pool{

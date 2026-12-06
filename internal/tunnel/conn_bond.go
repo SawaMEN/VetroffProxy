@@ -3,7 +3,6 @@ package tunnel
 import (
 	"context"
 	"errors"
-	"io"
 	"net"
 	"sync"
 	"time"
@@ -47,7 +46,7 @@ func (c *Client) dialBond(ctx context.Context, address string) (net.Conn, error)
 		stream: stream, cancel: cancel, remote: virtualAddr(address),
 	}
 	go func() {
-		_, err := io.Copy(stream, upPeer)
+		_, err := fastCopy(stream, upPeer)
 		if err == nil {
 			_ = stream.CloseWrite()
 			_ = upPeer.Close()
@@ -55,7 +54,7 @@ func (c *Client) dialBond(ctx context.Context, address string) (net.Conn, error)
 		conn.finished(err)
 	}()
 	go func() {
-		_, err := io.Copy(downPeer, stream)
+		_, err := fastCopy(downPeer, stream)
 		if err == nil {
 			_ = downPeer.Close()
 		}

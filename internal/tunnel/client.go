@@ -406,13 +406,13 @@ func (c *Client) handleContext(ctx context.Context, conn net.Conn) {
 	uploadDone := make(chan struct{})
 	go func() {
 		defer close(uploadDone)
-		_, err := io.Copy(upload, conn)
+		_, err := fastCopy(upload, conn)
 		_ = writer.CloseWithError(err)
 		if err != nil {
 			cancel()
 		}
 	}()
-	_, downloadErr := io.Copy(conn, download)
+	_, downloadErr := fastCopy(conn, download)
 	if downloadErr != nil {
 		// The SOCKS-facing TCP stream has no error frame after CONNECT.
 		// Reset on a failed carrier rather than report a graceful EOF.

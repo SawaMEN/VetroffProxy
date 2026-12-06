@@ -495,3 +495,15 @@ coverage comparing the guard against the previous matching predicate,
 malformed frames, duplicate requests and bounded eviction. No change to
 wire format, public API, trust or capacity policy. Benchmark actual gains
 before reporting performance or memory savings.
+
+## TCP copy-path unification
+
+Route the SOCKS TCP upload/download, Bond SDK upload/download, and managed
+native TCP relay through the existing tested fastCopy helper instead of
+separate io.Copy calls. The helper preserves WriterTo/ReaderFrom priority,
+short-write and error behavior, and only pools 32 KiB scratch where neither
+specialization is available. Buffers are wiped before reuse. Preserve
+half-close, cancellation, flushing, padding and native transport ownership;
+no API, routing, wire-format or transport-selection changes. Existing TCP,
+Bond, managed and fastCopy regression suites cover these paths. Allocation
+and throughput gains must be measured, not inferred from code alone.

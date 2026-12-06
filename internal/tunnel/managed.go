@@ -125,7 +125,7 @@ func (c *Client) relayManaged(ctx context.Context, local net.Conn, target string
 		remote.Close()
 	}
 	copyHalf := func(dst, src net.Conn) {
-		if _, err := io.Copy(dst, src); err != nil {
+		if _, err := fastCopy(dst, src); err != nil {
 			abort()
 			return
 		}
