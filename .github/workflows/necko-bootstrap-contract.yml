@@ -123,3 +123,21 @@ jobs:
             -fsanitize=undefined -fno-sanitize-recover=all \
             runtime_paths_test.cpp -o "$RUNNER_TEMP/runtime-paths"
           "$RUNNER_TEMP/runtime-paths" "$fixture"
+
+      - name: Validate combined host preflight and lifecycle
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd experiments/necko-bootstrap
+          fixture=$(mktemp -d)
+          trap 'rm -rf "$fixture"' EXIT
+          c++ -std=c++17 -Wall -Wextra -Werror -pedantic -pthread \
+            -fsanitize=undefined -fno-sanitize-recover=all \
+            -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
+            entry.cpp host_entry_test.cpp -L"$JAVA_HOME/lib/server" \
+            -Wl,-rpath,"$JAVA_HOME/lib/server" -ljvm \
+            -o "$RUNNER_TEMP/host-entry"
+          for scenario in success init-fail; do
+            mkdir "$fixture/$scenario"
+            "$RUNNER_TEMP/host-entry" "$scenario" "$fixture/$scenario"
+          done
