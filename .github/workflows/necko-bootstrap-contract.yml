@@ -111,3 +111,15 @@ jobs:
             -Wl,-rpath,"$JAVA_HOME/lib/server" -ljvm \
             -o "$RUNNER_TEMP/jni-preflight"
           "$RUNNER_TEMP/jni-preflight"
+
+      - name: Validate extracted runtime paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd experiments/necko-bootstrap
+          fixture=$(mktemp -d)
+          trap 'rm -rf "$fixture"' EXIT
+          c++ -std=c++17 -Wall -Wextra -Werror -pedantic \
+            -fsanitize=undefined -fno-sanitize-recover=all \
+            runtime_paths_test.cpp -o "$RUNNER_TEMP/runtime-paths"
+          "$RUNNER_TEMP/runtime-paths" "$fixture"
