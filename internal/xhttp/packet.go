@@ -27,7 +27,6 @@ type packet struct {
 	delivered chan struct{}
 }
 
-func parsePath(r *http.Request) (id string, seq *uint64, ok bool) { return parsePathAt(r, Path) }
 func parsePathAt(r *http.Request, prefix string) (id string, seq *uint64, ok bool) {
 	if !strings.HasPrefix(r.URL.Path, prefix) || r.URL.RawPath != "" || r.URL.RawQuery != "" || r.URL.ForceQuery {
 		return "", nil, false
@@ -185,9 +184,6 @@ func (s *Server) deliverPackets(id string, p *session) {
 	}
 }
 
-func sendRequest(ctx context.Context, rt http.RoundTripper, u *url.URL, method string, body io.Reader, auth, host string, streaming bool) (*http.Response, error) {
-	return sendRequestAt(ctx, rt, u, method, body, auth, host, streaming, Path)
-}
 func sendRequestAt(ctx context.Context, rt http.RoundTripper, u *url.URL, method string, body io.Reader, auth, host string, streaming bool, prefix string) (*http.Response, error) {
 	r, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {

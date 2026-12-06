@@ -151,7 +151,7 @@ func TestPacketAckFailureDoesNotReplay(t *testing.T) {
 		received <- append(b, rest...)
 	}}
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, seq, _ := parsePath(r)
+		_, seq, _ := parsePathAt(r, Path)
 		if seq != nil {
 			requests.Add(1)
 			recorder := httptest.NewRecorder()
@@ -230,7 +230,7 @@ func TestPacketLengthWithoutAutomaticReplay(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(""))}, nil
 	})
-	resp, err := sendRequest(context.Background(), transport, dest, "POST", packetBody{bytes.NewReader([]byte("abc"))}, "token", "", false)
+	resp, err := sendRequestAt(context.Background(), transport, dest, "POST", packetBody{bytes.NewReader([]byte("abc"))}, "token", "", false, Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +255,7 @@ func FuzzCarrierPath(f *testing.F) {
 	f.Add(Path+testID, "%2f")
 	f.Fuzz(func(t *testing.T, path, rawPath string) {
 		r := &http.Request{URL: &url.URL{Path: path, RawPath: rawPath}}
-		id, seq, ok := parsePath(r)
+		id, seq, ok := parsePathAt(r, Path)
 		if !ok {
 			return
 		}

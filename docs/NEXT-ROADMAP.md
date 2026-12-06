@@ -618,3 +618,14 @@ constructors into test-only code, using the production constructor. Keep
 initial-v1 and adaptive-v1 compatibility. This is a package-scoped source
 audit, not a whole-repository dead-code proof. CI remains the build and
 regression gate.
+
+## XHTTP legacy wrapper cleanup
+
+Review all eight Go files in internal/xhttp at 553fbf1. The private
+parsePath and sendRequest wrappers are only called by tests; production
+uses the explicit-prefix parsePathAt and sendRequestAt implementations.
+Remove both wrappers and update their test callers to exercise the actual
+implementation with the default Path. No public API or runtime behavior
+change; custom paths remain supported. Other reviewed packages include
+udpproto, authheader, safejson, h2profile, nodeperf and tlsidentity; no
+removal is claimed there. Whole-tree unused-code analysis remains open.

@@ -24,7 +24,7 @@ func TestPacketWindowWaitsForContiguousACK(t *testing.T) {
 	release := make(chan struct{})
 	starts := make(chan uint64, 32)
 	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		_, seq, _ := parsePath(r)
+		_, seq, _ := parsePathAt(r, Path)
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
 			return nil, err
