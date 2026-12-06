@@ -477,3 +477,25 @@ No native compiler or modified Mozilla build is needed for this gate.
 A native entry point is not implemented yet; establish its initialization
 and shutdown contract before introducing an alternative engine. Existing
 Compact and Baseline paths are unchanged.
+
+### Experimental native entry ABI (fixture backend only)
+
+All six workflows at ea68ea0 passed, including the real pinned-source
+contract audit 47679483284. Review nsXPCOM.h, XPCOMInit.cpp,
+XPCShellImpl.cpp and Android nsAppShell.cpp: full NS_InitXPCOM takes a
+directory provider and initializes UI loop, threads, resources and JS;
+NS_InitMinimalXPCOM is not a verified network runtime. Android shell
+startup still depends on JNI, AndroidBridge and UI-thread bindings.
+
+Add isolated experiments/necko-bootstrap C/C++ entry contract v1.
+A backend must supply initialize, activate, run_loop, deactivate and
+shutdown. The native entry claims the process once, runs steps on the
+caller owner thread, prevents reentry/concurrent initialization, and
+never retries an ambiguous initialization or failed deactivation.
+Cleanup is required after partial activation; deactivation failure
+prevents unsafe runtime shutdown. This is a private lifecycle fixture,
+not a real XPCOM adapter, stop dispatcher or standalone library.
+The contract workflow compiles a C ABI consumer and C++17 fixture with
+UBSan and runs nine scenarios in separate processes. Native Mozilla
+linking, Android ARM64 compilation and device tests remain open.
+No production code or existing native build profiles changed.

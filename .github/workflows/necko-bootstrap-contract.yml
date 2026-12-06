@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'experiments/necko-bootstrap/**'
       - 'scripts/audit_necko_bootstrap.py'
       - 'scripts/test_audit_necko_bootstrap.py'
       - 'scripts/build_necko.py'
@@ -65,3 +66,25 @@ jobs:
           path: bootstrap-contract.json
           if-no-files-found: error
           retention-days: 30
+
+  native-entry-fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile C ABI and test one-shot lifecycle
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd experiments/necko-bootstrap
+          mkdir -p "$RUNNER_TEMP/necko-entry"
+          cc -std=c11 -Wall -Wextra -Werror -pedantic -c abi_test.c -o "$RUNNER_TEMP/necko-entry/abi.o"
+          c++ -std=c++17 -Wall -Wextra -Werror -pedantic -pthread \
+            -fsanitize=undefined -fno-sanitize-recover=all \
+            entry.cpp entry_test.cpp "$RUNNER_TEMP/necko-entry/abi.o" \
+            -o "$RUNNER_TEMP/necko-entry/test"
+          for scenario in success invalid init-fail activate-fail loop-fail deactivate-fail shutdown-fail reentrant concurrent; do
+            "$RUNNER_TEMP/necko-entry/test" "$scenario"
+          done
