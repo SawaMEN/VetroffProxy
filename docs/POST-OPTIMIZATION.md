@@ -137,3 +137,17 @@ before start, failed initialization, startup timeout, shutdown timeout and
 interruption. The integrated API workflow compiles and runs the fixture.
 This separates worker lifecycle policy only; listener control, GeckoView
 host initialization and the native runtime still require separate work.
+
+### Embedding-independent listener worker
+
+At cb850fc all six workflows passed, including the runtime worker JVM
+fixture and integrated consumer compile. Extract listener control into
+ListenerWorkerControl with generic configuration, bounded asynchronous
+reply interface and immutable start/stop replies. GeckoBundle and
+GeckoResult remain confined to the Android adapter; native identity-bridge
+checks remain strict. Preserve dispatch/start/stop deadlines, diagnostics,
+thread ownership, one-shot lifecycle, schema 2 acknowledgement and no
+retry after ambiguous shutdown. Seven pure JVM scenarios exercise the
+new boundary. No native build profile, wire protocol or public constructor
+changes. GeckoRuntime startup and the native Gecko embedding remain
+coupled; this is not a standalone native library.

@@ -98,6 +98,16 @@ jobs:
             android/necko-host/src/main/java/com/vetroff/necko/RuntimeWorkerControl.java \
             android/necko-host/src/test/java/com/vetroff/necko/RuntimeWorkerControlTest.java
           java -cp build/runtime-worker-test com.vetroff.necko.RuntimeWorkerControlTest
+      - name: Test embedding-independent listener worker
+        run: |
+          set -euo pipefail
+          mkdir -p build/listener-worker-test
+          javac --release 8 -d build/listener-worker-test \
+            android/necko-host/src/main/java/com/vetroff/necko/BoundedDispatch.java \
+            android/necko-host/src/main/java/com/vetroff/necko/ListenerLifecycle.java \
+            android/necko-host/src/main/java/com/vetroff/necko/ListenerWorkerControl.java \
+            android/necko-host/src/test/java/com/vetroff/necko/ListenerWorkerControlTest.java
+          java -cp build/listener-worker-test com.vetroff.necko.ListenerWorkerControlTest
       - name: Test experimental dual-stack route plan
         run: |
           set -euo pipefail
