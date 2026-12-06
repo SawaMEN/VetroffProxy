@@ -643,3 +643,29 @@ error propagation, TLS validation and the production session cache path.
 No FFI ABI, public API or carrier change. Bond functions reviewed were
 retained where used. NSS and Neqo native CI gates remain required; source
 inspection does not establish a successful native build.
+
+## Scoped legacy and unused-code audit completion
+
+At fb21e17, inspect the remaining 30 production Go files in internal
+packages, 25 Go files in the SDK/process and platform TUN adapters, and
+23 Java production files in the Android host/integration adapters.
+Together with the earlier package audits, this covers all 96 non-test
+Go files in internal and the selected host entry points. Screen private
+free functions and Java private methods for unreferenced identifiers;
+no additional obvious removal candidate was found in the last pass.
+This is a lexical/source review, not exhaustive whole-program reachability
+analysis (methods, reflection, FFI and build variants require separate
+validation). Preserve public compatibility APIs, explicit transport modes,
+platform-specific implementations and externally consumed bindings.
+Close the scoped legacy and unused-code cleanup work packages; do not
+claim every unused symbol in the repository has been eliminated.
+
+At fb21e17, ten of thirteen workflows completed successfully, including
+Tests (47619362996), TCP fast path, TCP stability, UDP/H3, native TUN host,
+both Android AARs, security, external integration and core bundles.
+NSS, Neqo and XHTTP/Bond were still running at inspection. The compact
+Android GeckoView experiment (47617721942) reached native compilation;
+its resulting size and runtime compatibility are unknown. The remaining
+milestones are native size evaluation and final qualification/release.
+Keep the verified baseline, do not cut required features just to reduce
+size, and avoid unrelated code changes while the gates run.
