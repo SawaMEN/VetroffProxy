@@ -320,10 +320,15 @@ func (r *paddingReader) Read(p []byte) (int, error) {
 		r.buffer = nil
 		return 0, r.err
 	}
-	if r.buffer == nil {
-		r.buffer = make([]byte, maxPaddingPayload+maxPaddingBytes)
+	// Small interactive records need not retain the maximum record buffer.
+	// Grow geometrically for larger records, bounded by the validated limit.
+	// No pending payload remains here, so growth needs no copy.
+	needed := n + pad
+	if cap(r.buffer) < needed {
+		size := min(maxPaddingPayload+maxPaddingBytes, max(512, needed, 2*cap(r.buffer)))
+		r.buffer = make([]byte, size)
 	}
-	if _, err := io.ReadFull(r.reader, r.buffer[:n+pad]); err != nil {
+	if _, err := io.ReadFull(r.reader, r.buffer[:needed]); err != nil {
 		if errors.Is(err, io.EOF) {
 			err = io.ErrUnexpectedEOF
 		}

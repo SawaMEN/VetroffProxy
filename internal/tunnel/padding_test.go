@@ -214,3 +214,88 @@ func BenchmarkInitialPaddingEncoder(b *testing.B) {
 		})
 	}
 }
+
+func TestPaddingReaderBufferGrowthAndRelease(t *testing.T) {
+	var wire bytes.Buffer
+	sizes := []int{32, 64, 900, 2048, maxPaddingPayload, 64, 32, 1}
+	for i, size := range sizes {
+		var header [3]byte
+		binary.BigEndian.PutUint16(header[:2], uint16(size))
+		header[2] = 24
+		wire.Write(header[:])
+		wire.Write(bytes.Repeat([]byte{byte(i + 1)}, size))
+		wire.Write(make([]byte, 24))
+	}
+	wire.WriteString("raw tail")
+	r := newPaddingReader(&wire)
+	previous := 0
+	for i, size := range sizes {
+		got := make([]byte, size)
+		// Read in two pieces to exercise pending bytes across Read calls.
+		n, err := r.Read(got[:1])
+		if n != 1 || err != nil {
+			t.Fatalf("record %d: first read %d %v", i, n, err)
+		}
+		if _, err := io.ReadFull(r, got[1:]); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, bytes.Repeat([]byte{byte(i + 1)}, size)) {
+			t.Fatal("payload changed during buffer growth")
+		}
+		capacity := cap(r.buffer)
+		if i == 0 && capacity != 512 {
+			t.Fatalf("small record retained %d bytes", capacity)
+		}
+		if i == 1 && capacity != previous {
+			t.Fatal("small record caused unnecessary growth")
+		}
+		if i == len(sizes)-1 {
+			if r.buffer != nil || r.pending != nil {
+				t.Fatal("initial framing buffer not released")
+			}
+		} else if capacity < size+24 || capacity < previous || capacity > maxPaddingPayload+maxPaddingBytes {
+			t.Fatalf("record %d: invalid capacity %d", i, capacity)
+		}
+		previous = capacity
+	}
+	tail, err := io.ReadAll(r)
+	if err != nil || string(tail) != "raw tail" {
+		t.Fatalf("raw phase: %q %v", tail, err)
+	}
+}
+
+func TestAdaptivePaddingReaderSmallBufferAndTruncation(t *testing.T) {
+	wire := append([]byte{0, 3, 1}, []byte("abc")...)
+	wire = append(wire, 0)
+	// The second record is missing its padding. Do not return its payload.
+	wire = append(wire, 0, 3, 1, 'd', 'e', 'f')
+	r := newAdaptivePaddingReader(bytes.NewReader(wire))
+	var got [3]byte
+	if n, err := r.Read(got[:]); n != 3 || err != nil || string(got[:]) != "abc" || cap(r.buffer) != 512 {
+		t.Fatalf("small adaptive record: %d %q %v", n, got, err)
+	}
+	if n, err := r.Read(got[:]); n != 0 || !errors.Is(err, io.ErrUnexpectedEOF) || r.buffer != nil {
+		t.Fatalf("truncated record: %d %v", n, err)
+	}
+}
+
+func BenchmarkPaddingReaderSmallRecords(b *testing.B) {
+	var encoded bytes.Buffer
+	for i := 0; i < initialPaddingRecords; i++ {
+		encoded.Write([]byte{0, 32, 24})
+		encoded.Write(make([]byte, 32+24))
+	}
+	wire := encoded.Bytes()
+	var scratch [32]byte
+	b.SetBytes(32 * initialPaddingRecords)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		r := newPaddingReader(bytes.NewReader(wire))
+		for j := 0; j < initialPaddingRecords; j++ {
+			if _, err := io.ReadFull(r, scratch[:]); err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+}

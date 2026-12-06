@@ -543,3 +543,16 @@ resolution and DNS pinning remain unchanged. A local H2 round-trip test
 checks that 12 repeated datagrams retain one server UDP socket. Compact
 GeckoView offline builder tests passed; the native build remains separate.
 No measured performance or size claim yet.
+
+## Demand-sized TCP record decoder buffers
+
+The framed TCP reader previously reserved 16639 bytes even for a tiny
+record. Allocate at least 512 bytes, grow geometrically only as needed,
+and cap at the existing maximum payload plus padding size. Retain the
+complete-record validation, partial read ownership, error behavior and
+release after initial-v1 framing. A stream that only needs 512 bytes now
+retains 16127 fewer bytes of requested decoder capacity; allocator/RSS
+and throughput differences require measurement. Add small/large transition,
+raw-phase release, adaptive truncation and allocation benchmark tests.
+No change to the encoder, TLS, transport or wire format. Compact Necko
+native build is still independent of this change.
