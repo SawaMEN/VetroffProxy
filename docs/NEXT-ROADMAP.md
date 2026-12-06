@@ -569,3 +569,14 @@ Extend the existing 100-datagram queue test with eight concurrent Close
 calls and post-close receive validation. Do not change remote EOF behavior,
 framing, routing, retries, or queue limits. CI/race validation remains
 required; this is not proof of leak-free operation across all transports.
+
+## Repeated association resource regression
+
+Correct the import-order gofmt failure reported by Tests run 47618389570
+for c46b711; that job stopped before its race suite. Add an authenticated
+local H2/H3 regression with four batches of eight concurrent associations
+per carrier (64 total), 1200-byte round trips, concurrent repeated Close,
+reader completion, queue release and server admission count returning to
+zero after each batch. Use a bounded test deadline and join the echo
+fixture. This is a local resource-lifecycle regression, not a public
+network throughput benchmark or proof of production leak freedom.

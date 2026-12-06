@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -353,5 +354,105 @@ func TestStage4UDPNoResponseIsDistinctFromEmptyPayload(t *testing.T) {
 	defer cancel()
 	if _, err = c.ExchangeUDP(ctx, Datagram{Address: target.LocalAddr().String(), Payload: []byte("silent")}); !errors.Is(err, ErrUDPNoResponse) {
 		t.Fatal("remote timeout lost HTTP 204 semantics", err)
+	}
+}
+
+
+// Repeated bursts must release every server admission slot and client reader.
+// The fixture uses local authenticated H2/H3, not an external network.
+func TestStage4UDPAssociationChurnReleasesResources(t *testing.T) {
+	for _, mode := range []string{"h2-connect", "h3-post"} {
+		t.Run(mode, func(t *testing.T) {
+			target, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			echoDone := make(chan struct{})
+			go func() {
+				defer close(echoDone)
+				var buf [2048]byte
+				for {
+					n, peer, err := target.ReadFromUDP(buf[:])
+					if err != nil {
+						return
+					}
+					_, _ = target.WriteToUDP(buf[:n], peer)
+				}
+			}()
+			defer func() {
+				target.Close()
+				<-echoDone
+			}()
+			client, server := datagramFixture(t, mode, "go")
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			address := target.LocalAddr().String()
+			const batch = 8
+			for round := 0; round < 4; round++ {
+				func() {
+					var streams [batch]*UDPConn
+					defer func() {
+						for _, stream := range streams {
+							if stream != nil {
+								_ = stream.Close()
+							}
+						}
+					}()
+					for i := range streams {
+						stream, err := client.OpenUDP(ctx)
+						if err != nil {
+							t.Fatalf("round %d open %d: %v", round, i, err)
+						}
+						streams[i] = stream
+					}
+					if got := server.activeTunnels.Load(); got != batch {
+						t.Fatalf("round %d active tunnels: %d", round, got)
+					}
+					var workers sync.WaitGroup
+					for i, stream := range streams {
+						workers.Add(1)
+						go func() {
+							defer workers.Done()
+							want := bytes.Repeat([]byte{byte(round), byte(i)}, 600)
+							if err := stream.Send(ctx, Datagram{Address: address, Payload: want}); err != nil {
+								t.Errorf("round %d send %d: %v", round, i, err)
+								return
+							}
+							got, err := stream.Receive(ctx)
+							if err != nil || got.Address != address || !bytes.Equal(got.Payload, want) {
+								t.Errorf("round %d receive %d: %v", round, i, err)
+							}
+						}()
+					}
+					workers.Wait()
+					for _, stream := range streams {
+						workers.Add(1)
+						go func() {
+							defer workers.Done()
+							_ = stream.Close()
+							_ = stream.Close()
+						}()
+					}
+					workers.Wait()
+					for _, stream := range streams {
+						select {
+						case <-stream.done:
+						default:
+							t.Fatal("reader not joined")
+						}
+						if len(stream.queue) != 0 {
+							t.Fatal("closed stream retained queued data")
+						}
+					}
+				}()
+				deadline := time.Now().Add(3 * time.Second)
+				for server.activeTunnels.Load() != 0 && time.Now().Before(deadline) {
+					time.Sleep(5 * time.Millisecond)
+				}
+				if got := server.activeTunnels.Load(); got != 0 {
+					t.Fatalf("round %d retained %d server slots", round, got)
+				}
+			}
+		})
 	}
 }

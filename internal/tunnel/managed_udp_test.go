@@ -9,8 +9,8 @@ import (
 	"net/url"
 	"sync"
 	"sync/atomic"
-	"time"
 	"testing"
+	"time"
 
 	"github.com/SawaMEN/VetroffProxy/internal/udpproto"
 )
