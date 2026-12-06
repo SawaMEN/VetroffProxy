@@ -253,3 +253,20 @@ runtime-loaded components or proof that other libraries can be removed.
 No APK or installed storage measurement is implied. Baseline inventory
 is preserved even after CI artifact expiration. Candidate comparison and
 runtime qualification remain open.
+
+### Lite retry and candidate host API compile gate
+
+The original Lite run 47620508066 failed at the same WebRTC-dependent
+VideoCaptureTest.kt instrumentation compilation as the original Compact
+run. It predates the library-only packaging adjustment in 04d8d10.
+Trigger a new Lite build from the current source with that adjustment;
+main source-builder pushes select Lite, in a different concurrency group
+from the already-running corrected Compact run 47627292201. Do not retry
+the old revision. The size comparison workflow now also compiles all
+Android Necko host Java sources against the verified candidate classes.jar
+and Android platform API using Java 8 source compatibility. Preserve the
+size report even when the API compile fails, and leave the workflow failed
+in that case. This gate checks Java API compatibility only, not Android
+runtime, JNI linkage, transport interoperability or external IPv6.
+The last baseline inventory checkpoint 34f0c78 passed all three regular
+CI workflows; its size workflow was skipped because the old Lite failed.

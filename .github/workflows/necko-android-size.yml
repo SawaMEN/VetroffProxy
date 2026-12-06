@@ -118,8 +118,26 @@ jobs:
           print(f"Bytes saved: {report['aar_bytes_saved']:,}")
           print(f"Percent saved: {report['aar_percent_saved']}%")
           PY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/setup-java@v4
         if: steps.resolve.outputs.profile != ''
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Compile host adapter against verified candidate Java API
+        if: steps.resolve.outputs.profile != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          PLATFORM="$(find "$SDK/platforms" -name android.jar -type f | sort -V | tail -n 1)"
+          test -f "$PLATFORM"
+          mkdir -p build/size/host-classes
+          unzip -p build/size/candidate-aar/geckoview-android-arm64.aar classes.jar > build/size/candidate-api.jar
+          javac -proc:none --release 8 -cp "build/size/candidate-api.jar:$PLATFORM" \
+            -d build/size/host-classes android/necko-host/src/main/java/com/vetroff/necko/*.java
+          printf '\nCandidate host Java API compile: passed (not device/runtime qualification)\n' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.resolve.outputs.profile != '' && hashFiles('build/size/comparison.json') != ''
         with:
           name: necko-size-comparison-${{ steps.resolve.outputs.profile }}-${{ env.CANDIDATE_RUN }}
           path: |

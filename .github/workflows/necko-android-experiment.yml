@@ -38,7 +38,7 @@ permissions:
 
 concurrency:
   # Profile-specific groups keep the running compact experiment independent.
-  group: necko-android-${{ github.ref }}-${{ inputs.profile || (github.event_name == 'push' && 'compact' || 'baseline') }}
+  group: necko-android-${{ github.ref }}-${{ inputs.profile || (github.event_name == 'push' && 'lite' || 'baseline') }}
   cancel-in-progress: true
 
 jobs:
@@ -46,7 +46,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
-      BUILD_PROFILE: ${{ inputs.profile || (github.event_name == 'push' && 'compact' || 'baseline') }}
+      BUILD_PROFILE: ${{ inputs.profile || (github.event_name == 'push' && 'lite' || 'baseline') }}
       MOZBUILD_STATE_PATH: ${{ github.workspace }}/mozbuild-android
       MACH_BUILD_PYTHON_NATIVE_PACKAGE_SOURCE: pip
       GRADLE_FLAGS: '--stacktrace --console=plain'
