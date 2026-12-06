@@ -148,12 +148,6 @@ type conn struct {
 	verified              bool
 }
 
-func wrap(ctx context.Context, raw net.Conn, name string, roots *x509.CertPool) (*conn, error) {
-	return wrapConfig(ctx, raw, name, &tls.Config{RootCAs: roots})
-}
-func wrapConfig(ctx context.Context, raw net.Conn, name string, config *tls.Config) (*conn, error) {
-	return wrapConfigWithProfile(ctx, raw, name, config, "")
-}
 func wrapConfigWithProfile(ctx context.Context, raw net.Conn, name string, config *tls.Config, profile string) (*conn, error) {
 	return wrapSession(ctx, raw, name, config, profile, nil, "")
 }

@@ -105,19 +105,12 @@ func NewTransport(config Config) (Transport, error) {
 	go func() {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
-		_, err := newEngineCheck()
-		checked <- err
+		checked <- checkABI()
 	}()
 	if err := <-checked; err != nil {
 		return nil, err
 	}
 	return &transport{config: config.TLS.Clone(), timeout: timeout, origins: make(map[string]*connection), live: make(map[*connection]struct{})}, nil
-}
-func newEngineCheck() (bool, error) {
-	if err := checkABI(); err != nil {
-		return false, err
-	}
-	return true, nil
 }
 
 // acquire never reuses a draining or expired native engine. A retired engine

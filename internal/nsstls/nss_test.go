@@ -36,7 +36,7 @@ func TestHandshakeCancellation(t *testing.T) {
 	defer peer.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	if _, err := wrap(ctx, raw, "localhost", x509.NewCertPool()); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := wrapConfigWithProfile(ctx, raw, "localhost", &tls.Config{RootCAs: x509.NewCertPool()}, ""); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("handshake cancellation: %v", err)
 	}
 }
@@ -56,7 +56,7 @@ func TestConcurrentCloseUnblocksRead(t *testing.T) {
 	roots.AddCert(server.Certificate())
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	c, err := wrap(ctx, raw, "example.com", roots)
+	c, err := wrapConfigWithProfile(ctx, raw, "example.com", &tls.Config{RootCAs: roots}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestALPNRequired(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if c, err := wrap(ctx, raw, "example.com", roots); err == nil {
+	if c, err := wrapConfigWithProfile(ctx, raw, "example.com", &tls.Config{RootCAs: roots}, ""); err == nil {
 		c.Close()
 		t.Fatal("accepted peer without h2 ALPN")
 	}

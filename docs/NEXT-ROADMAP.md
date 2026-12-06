@@ -629,3 +629,17 @@ implementation with the default Path. No public API or runtime behavior
 change; custom paths remain supported. Other reviewed packages include
 udpproto, authheader, safejson, h2profile, nodeperf and tlsidentity; no
 removal is claimed there. Whole-tree unused-code analysis remains open.
+
+## Native TLS and QUIC adapter cleanup
+
+Review the eight production Go files each in Bond and Neqo, and four in
+NSS at 4ee8539. Preserve native build-tag implementations and unavailable
+backend stubs. The NSS wrap and wrapConfig helpers are only reached by
+three native test calls; call wrapConfigWithProfile directly with the
+same TLS root configuration. Neqo newEngine and transport initialization
+now share checkABI; remove newEngineCheck, whose boolean result was never
+used. Preserve the exact pinned ABI/runtime guard, OS thread locking,
+error propagation, TLS validation and the production session cache path.
+No FFI ABI, public API or carrier change. Bond functions reviewed were
+retained where used. NSS and Neqo native CI gates remain required; source
+inspection does not establish a successful native build.

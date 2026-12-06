@@ -42,8 +42,8 @@ func checkABI() error {
 	return nil
 }
 func newEngine(settings []byte) (*engine, error) {
-	if C.ftn_abi() != 2 || C.ftn_init() != 0 {
-		return nil, errors.New("Neqo ABI or pinned NSS 3.130 runtime mismatch")
+	if err := checkABI(); err != nil {
+		return nil, err
 	}
 	p := C.ftn_new(ptr(settings), C.size_t(len(settings)))
 	if p == nil {
