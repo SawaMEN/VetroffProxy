@@ -210,3 +210,17 @@ python3 scripts/compare_necko_android.py \
 At this checkpoint both native builds were still running. No native
 loader change is made before the packaging result. This comparison
 change does not touch the native build trigger paths or running jobs.
+
+### Automated archive measurement
+
+The separate Android Necko size comparison workflow triggers after a
+successful main-branch source experiment, or by manual dispatch with
+explicit run IDs. It resolves only successful source-experiment runs
+from this repository's main branch, downloads named baseline/candidate
+artifacts, verifies archive provenance via the comparator, and publishes
+exact AAR bytes, savings and ELF dependency inventory. No native library
+is loaded or executed. The baseline default is run 47553833180; its AAR
+artifact expires 2026-12-12 19:54 UTC, so a newer matching baseline may
+be needed. Reports and provenance are retained for 30 days, not the
+native AAR itself. Existing Compact/Lite jobs are not modified or
+cancelled. A successful size report is not runtime qualification.

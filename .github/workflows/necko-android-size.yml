@@ -1,0 +1,130 @@
+name: Android Necko size comparison
+
+on:
+  workflow_run:
+    workflows: ["Android Necko source experiment"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      candidate_run_id:
+        description: Successful Compact or Lite source experiment run on main
+        required: true
+        type: string
+      baseline_run_id:
+        description: Successful matching baseline source experiment run on main
+        required: false
+        default: '47553833180'
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  compare:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CANDIDATE_RUN: ${{ inputs.candidate_run_id || github.event.workflow_run.id }}
+      BASELINE_RUN: ${{ inputs.baseline_run_id || '47553833180' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Resolve successful native builds
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for run in "$CANDIDATE_RUN" "$BASELINE_RUN"; do
+            [[ "$run" =~ ^[0-9]+$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" |
+              jq -e --arg repo "$GITHUB_REPOSITORY" '
+                .path == ".github/workflows/necko-android-experiment.yml"
+                and .head_repository.full_name == $repo
+                and .head_branch == "main"
+                and .status == "completed" and .conclusion == "success"
+              ' >/dev/null
+          done
+          artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN/artifacts?per_page=100")
+          profile=""
+          for candidate in compact lite; do
+            if jq -e --arg name "android-necko-geckoview-$candidate-unqualified" '
+              [.artifacts[] | select(.name == $name and .expired == false)] | length == 1
+            ' <<<"$artifacts" >/dev/null; then
+              [[ -z "$profile" ]]
+              profile="$candidate"
+            fi
+          done
+          if [[ -z "$profile" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+              echo "No live Compact or Lite candidate archive" >&2
+              exit 1
+            fi
+            echo "No experimental candidate archive; skipping size comparison"
+            echo "profile=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [[ "$CANDIDATE_RUN" != "$BASELINE_RUN" ]]
+          echo "profile=$profile" >> "$GITHUB_OUTPUT"
+      - name: Test comparator
+        if: steps.resolve.outputs.profile != ''
+        run: python3 -m unittest discover -s scripts -p 'test_compare_necko_android.py' -v
+      - name: Download exact native artifacts
+        if: steps.resolve.outputs.profile != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROFILE: ${{ steps.resolve.outputs.profile }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download "$BASELINE_RUN" --repo "$GITHUB_REPOSITORY" \
+            --name android-necko-geckoview-module-unqualified --dir build/size/baseline-aar
+          gh run download "$BASELINE_RUN" --repo "$GITHUB_REPOSITORY" \
+            --name android-necko-build-provenance --dir build/size/baseline-provenance
+          gh run download "$CANDIDATE_RUN" --repo "$GITHUB_REPOSITORY" \
+            --name "android-necko-geckoview-$PROFILE-unqualified" --dir build/size/candidate-aar
+          gh run download "$CANDIDATE_RUN" --repo "$GITHUB_REPOSITORY" \
+            --name "android-necko-$PROFILE-provenance" --dir build/size/candidate-provenance
+      - name: Verify and compare archives without executing native code
+        if: steps.resolve.outputs.profile != ''
+        env:
+          PROFILE: ${{ steps.resolve.outputs.profile }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v readelf
+          python3 scripts/compare_necko_android.py \
+            --reference-profile baseline --candidate-profile "$PROFILE" \
+            --reference-aar build/size/baseline-aar/geckoview-android-arm64.aar \
+            --reference-provenance build/size/baseline-provenance/provenance.json \
+            --candidate-aar build/size/candidate-aar/geckoview-android-arm64.aar \
+            --candidate-provenance build/size/candidate-provenance/provenance.json \
+            --out build/size/comparison.json
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, os
+          with open("build/size/comparison.json") as source:
+              report = json.load(source)
+          profile = report["candidate_profile"]
+          print("## Android Necko archive size (not runtime qualification)")
+          print(f"Baseline run: {os.environ['BASELINE_RUN']}")
+          print(f"Candidate run: {os.environ['CANDIDATE_RUN']}")
+          print(f"Baseline AAR: {report['baseline']['size']['aar_bytes']:,} bytes")
+          print(f"{profile} AAR: {report[profile]['size']['aar_bytes']:,} bytes")
+          print(f"Bytes saved: {report['aar_bytes_saved']:,}")
+          print(f"Percent saved: {report['aar_percent_saved']}%")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: steps.resolve.outputs.profile != ''
+        with:
+          name: necko-size-comparison-${{ steps.resolve.outputs.profile }}-${{ env.CANDIDATE_RUN }}
+          path: |
+            build/size/comparison.json
+            build/size/baseline-provenance/
+            build/size/candidate-provenance/
+          if-no-files-found: error
+          retention-days: 30
