@@ -25,3 +25,13 @@ Next: validate an actual pinned Gecko embedding target with directory
 provider, omnijar, JNI/main-thread initialization and owned module
 activation. Do not use the xpcshell test-app path as a production loader.
 No additional build flags or changes to Baseline/Compact.
+
+## Real XPCOM adapter (compile experiment)
+
+xpcom_adapter.cpp uses the actual Gecko APIs, not replacement headers.
+The caller must supply prepared native context, directory provider,
+module callbacks and stop dispatch. The separate Android source compile
+workflow stages these files into xpcom/build of a clean pinned checkout.
+It checks the two native objects, but does not execute this entry, expose
+JNI, qualify live networking or produce a standalone AAR. Existing
+GeckoView initialization is untouched.

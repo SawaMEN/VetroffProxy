@@ -499,3 +499,24 @@ The contract workflow compiles a C ABI consumer and C++17 fixture with
 UBSan and runs nine scenarios in separate processes. Native Mozilla
 linking, Android ARM64 compilation and device tests remain open.
 No production code or existing native build profiles changed.
+
+### Real XPCOM adapter, isolated compile gate
+
+All six workflows at 3a7c3fe passed, including nine native C/C++ fixture
+scenarios in 47681038993. Add a private Gecko-side adapter that calls
+full NS_InitXPCOM with a supplied binary directory and directory provider,
+checks NS_IsMainThread and the Necko IO service, invokes the provided
+module/loop callbacks, and calls NS_ShutdownXPCOM after deactivation.
+Local XPCOM references are scoped before shutdown. The host still needs
+real JNI/process preparation, directory provider, module activation,
+stop dispatch and process retirement; no existing Java host calls this.
+
+Stage only in a clean, locked Mozilla checkout using a separate build
+manifest addition and source directory. Use the existing compact compiler
+configuration but do not package or publish a GeckoView AAR. Dedicated
+necko-xpcom-compile.yml compiles the full Gecko target to verify against
+real generated headers and checks that both adapter objects are AArch64
+relocatable ELF files. Save compile evidence only. Four verifier fixture
+tests cover object evidence, missing objects, wrong architecture and
+changed configuration. The actual ARM64 result is pending. This is not a
+standalone engine, not a runtime test, and no existing profile is changed.
