@@ -337,3 +337,18 @@ Changing the size workflow on main replays the known Compact candidate
 47627292201, without recompiling Gecko. This replay is bounded by the
 artifact retention period. The runtime and Java compatibility gates
 remain open; Lite is still compiling. No release promotion.
+
+### Compact Java API verified; full consumer compile gate
+
+All four workflows at 683f266 passed, including size comparison run
+47635172320 (artifact 15981009325) and compilation of the Android Necko
+host against the Compact classes.jar. Extend that isolated analysis
+workflow with a successful main-branch TUN API input (default run
+47624768034), SHA256SUMS verification, current exported module digest
+check, full integration JAR compilation and external consumer fixture
+compilation. The TUN input is an explicit compatible historical build,
+not asserted to be built from the current revision. Record the input run
+IDs and compile-only result separately. Do not publish the temporary
+candidate integration JAR or modify the baseline integration workflow.
+This does not test native JNI execution or live traffic. The Lite native
+build remains in progress; no native compilation is restarted.

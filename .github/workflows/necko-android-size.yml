@@ -20,6 +20,11 @@ on:
         required: false
         default: '47553833180'
         type: string
+      tun_run_id:
+        description: Successful compatible TUN AAR build on main (compile-only check)
+        required: false
+        default: '47624768034'
+        type: string
 
 permissions:
   contents: read
@@ -33,6 +38,7 @@ jobs:
     env:
       CANDIDATE_RUN: ${{ inputs.candidate_run_id || github.event.workflow_run.id || '47627292201' }}
       BASELINE_RUN: ${{ inputs.baseline_run_id || '47553833180' }}
+      TUN_RUN: ${{ inputs.tun_run_id || '47624768034' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -143,12 +149,57 @@ jobs:
           javac -proc:none --release 8 -cp "build/size/candidate-api.jar:$PLATFORM" \
             -d build/size/host-classes android/necko-host/src/main/java/com/vetroff/necko/*.java
           printf '\nCandidate host Java API compile: passed (not device/runtime qualification)\n' >> "$GITHUB_STEP_SUMMARY"
+      - name: Resolve verified TUN API for candidate integration
+        if: steps.resolve.outputs.profile != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TUN_RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TUN_RUN" |
+            jq -e --arg repo "$GITHUB_REPOSITORY" '
+              .path == ".github/workflows/android-tun.yml"
+              and .head_repository.full_name == $repo
+              and .head_branch == "main"
+              and .status == "completed" and .conclusion == "success"
+            ' >/dev/null
+          gh run download "$TUN_RUN" --repo "$GITHUB_REPOSITORY" \
+            --name vetroff-native-tun-android-arm64 --dir build/size/tun
+          (cd build/size/tun && sha256sum --check SHA256SUMS)
+      - name: Compile integrated candidate and external consumer
+        if: steps.resolve.outputs.profile != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROOT="$PWD/build/size"
+          python3 scripts/export_necko_module.py --out "$ROOT/expected-module.mjs"
+          expected=$(sha256sum "$ROOT/expected-module.mjs" | cut -d' ' -f1)
+          jq -e --arg digest "$expected" '.embedded_module.sha256 == $digest' \
+            "$ROOT/candidate-provenance/provenance.json"
+          unzip -p "$ROOT/tun/vetroff-tun-android-arm64.aar" classes.jar > "$ROOT/tun-api.jar"
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          PLATFORM="$(find "$SDK/platforms" -name android.jar -type f | sort -V | tail -n 1)"
+          test -f "$PLATFORM"
+          CP="$ROOT/candidate-api.jar:$ROOT/tun-api.jar:$PLATFORM"
+          mkdir -p "$ROOT/integrated-classes" "$ROOT/consumer"
+          javac -proc:none --release 8 -cp "$CP" -d "$ROOT/integrated-classes" \
+            android/necko-host/src/main/java/com/vetroff/necko/*.java \
+            host/tun/android-host/src/main/java/com/vetroff/androidhost/*.java \
+            android/necko-integration/src/main/java/com/vetroff/necko/integration/*.java
+          jar --create --file "$ROOT/candidate-integration.jar" -C "$ROOT/integrated-classes" com
+          javac -proc:none --release 8 -cp "$CP:$ROOT/candidate-integration.jar" \
+            -d "$ROOT/consumer" android/necko-integration/consumer-smoke/IntegratedApiSmoke.java
+          printf '\nCandidate integration and external consumer compile: passed (TUN run %s; not runtime qualification)\n' "$TUN_RUN" >> "$GITHUB_STEP_SUMMARY"
+          printf '{"schema":1,"candidate_run":"%s","tun_run":"%s","integration_compile":true,"consumer_compile":true,"runtime_qualified":false}\n' \
+            "$CANDIDATE_RUN" "$TUN_RUN" > "$ROOT/integration-compile.json"
       - uses: actions/upload-artifact@v4
         if: always() && steps.resolve.outputs.profile != '' && hashFiles('build/size/comparison.json') != ''
         with:
           name: necko-size-comparison-${{ steps.resolve.outputs.profile }}-${{ env.CANDIDATE_RUN }}
           path: |
             build/size/comparison.json
+            build/size/integration-compile.json
             build/size/baseline-provenance/
             build/size/candidate-provenance/
           if-no-files-found: error
