@@ -407,3 +407,40 @@ checksums. Run with Python 3.11+:
 ```sh
 python3 scripts/verify_necko_test_kit.py /path/to/unpacked-kit
 ```
+
+### Native bootstrap source contract
+
+All six workflows at 04ed8cc passed, including independent test-kit
+verification (47666961657). Compact remains the selected experimental
+candidate, not a production replacement. Source feasibility work can
+continue without the outstanding device qualification.
+
+Review the exact locked Mozilla revision. GeckoRuntime.init constructs
+InitInfo, calls GeckoThread.init/launch, and permits xpcshell only in the
+Mozilla test app. GeckoThread prepares its Looper/message queue and
+ThreadUtils owner context; loads mozglue, sets up Gecko environment,
+loads SQLite/NSS/XUL, and enters GeckoLoader.nativeRun. APKOpen.cpp
+GetBootstrap loads libxul, initializes the JNI thread environment,
+requires two parent-process crash helper descriptor entries, and calls
+XRE_main with BootstrapConfig. On exit GeckoThread sets EXITED and
+emits Gecko:Exited. Bootstrap.cpp enforces a one-shot XRE_GetBootstrap.
+XPCOM/Necko still link to xul; xpcshell is a dependent executable.
+Do not substitute dlopen for runtime initialization, bypass the test-app
+restriction, unload XUL after ambiguous stop or remove JNI/event-loop
+ownership. No standalone binary has been produced.
+
+Add scripts/audit_necko_bootstrap.py: verify the source checkout revision,
+read committed pinned sources, check ten ordered dependency anchor sets,
+and record hashes and line numbers. Run offline with
+
+```sh
+python3 scripts/audit_necko_bootstrap.py --source /path/to/gecko --out /tmp/bootstrap.json
+```
+
+Four fixture tests cover evidence, missing/reordered anchors and wrong
+revision. This is a source contract, not a complete linker closure or
+runtime test. Next experimental target must provide explicit JNI and
+owner-thread initialization, profile/resource discovery, event-loop
+ownership, transport-module activation and bounded terminal shutdown.
+Keep this target separate from current GeckoView integration; no new
+native compilation or consumer release change in this checkpoint.
