@@ -372,3 +372,38 @@ not a stable release or APK. It does not include transitive Maven/Gradle
 dependencies or establish APK assembly, JNI loading or live traffic.
 Use a separate test variant of a consumer app; device qualification
 remains a separate owner test. No native build profiles changed.
+
+### Compact versus Lite: choose Compact for device evaluation
+
+Both corrected native builds and both complete integration test kits passed.
+Lite source run 47631035488; comparison/kit run 47639410496, report
+15982619319, kit 15983895069. Compact comparison/kit run 47639206685,
+report 15983541559, kit 15983650982. All five workflows at 8ed50d7
+succeeded. Read the downloaded CI reports and verify the archived
+mozconfig hashes: the only configuration difference is
+--enable-geckoview-lite; source lock, embedded module and packaging
+adjustment match, and both reports contain identical baseline analysis.
+
+| Metric | Baseline | Compact | Lite |
+| --- | ---: | ---: | ---: |
+| AAR bytes | 97,925,371 | 85,260,583 | 85,260,587 |
+| libxul bytes | 210,142,256 | 183,795,408 | 183,795,408 |
+| classes.jar bytes | 1,841,061 | 1,448,080 | 1,448,080 |
+
+All 11 native entry sizes, section inventories and DT_NEEDED lists
+match between Compact and Lite, but binary identity is not established.
+Lite is 4 bytes larger and offers no measured AAR advantage. Select
+Compact (fewer build flags) for separate device/consumer testing; keep
+Baseline unchanged and retain Lite as experimental evidence. Neither
+candidate is runtime-qualified. No new native build is needed.
+
+Add a standalone unpacked-kit verifier and three regression tests.
+It checks the fixed file set, rejects symlinks, verifies checksums,
+manifest file sizes, experiment-only status and cross-report identity.
+Run it before CI publishes future kits. It detects corruption or
+inconsistent metadata, not malicious replacement of all files and
+checksums. Run with Python 3.11+:
+
+```sh
+python3 scripts/verify_necko_test_kit.py /path/to/unpacked-kit
+```

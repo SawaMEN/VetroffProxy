@@ -259,6 +259,11 @@ jobs:
           Do not distribute as a stable runtime.
           EOF
           (cd "$KIT" && sha256sum -- * > SHA256SUMS && sha256sum --check SHA256SUMS)
+      - name: Independently verify assembled test kit
+        if: steps.resolve.outputs.profile != ''
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_verify_necko_test_kit.py' -v
+          python3 scripts/verify_necko_test_kit.py build/size/test-kit
       - uses: actions/upload-artifact@v4
         if: steps.resolve.outputs.profile != ''
         with:

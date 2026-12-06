@@ -687,3 +687,13 @@ AAR; the 97,668,702-byte outer ZIP was a different measurement. See
 [baseline native inventory](NECKO-BASELINE-SIZE.json). libxul accounts
 for about 78.1% of the AAR. No candidate size or runtime improvement
 is claimed.
+
+## Compact/Lite evaluation
+
+Both candidates compiled and passed Java host, TUN integration and
+external consumer compilation. Compact 85,260,583 bytes, Lite
+85,260,587 bytes (both 12.933% smaller than Baseline). Select Compact
+for device evaluation; no stable promotion or runtime qualification.
+See [post-optimization plan](POST-OPTIMIZATION.md). Seven of fifteen
+combined work packages are accepted; final device/release gate and
+seven optional work packages remain open.
