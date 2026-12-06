@@ -124,3 +124,16 @@ not consumed by the baseline integration gate, which rejects non-baseline
 provenance. No HLS, rendering or network feature flags are changed in this
 step. The experimental build must compile and pass archive verification;
 measure it against Compact before evaluating any further size options.
+
+### Embedding-independent runtime worker
+
+Extract the one-shot worker lifecycle into RuntimeWorkerControl, a plain
+Java owner interface with injected bounded dispatch, monotonic clock and
+sleep. The Android NeckoRuntimeWorker keeps its existing public API and
+adapts NeckoRuntimeHost, Handler and SystemClock. Preserve the 5s dispatch,
+35s startup, 15s shutdown and 100ms polling limits; no retry on ambiguous
+stop. Add six deterministic JVM scenarios covering normal lifecycle, stop
+before start, failed initialization, startup timeout, shutdown timeout and
+interruption. The integrated API workflow compiles and runs the fixture.
+This separates worker lifecycle policy only; listener control, GeckoView
+host initialization and the native runtime still require separate work.

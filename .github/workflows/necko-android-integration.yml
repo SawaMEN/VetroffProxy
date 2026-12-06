@@ -89,6 +89,15 @@ jobs:
           repository: ${{ github.repository }}
           github-token: ${{ github.token }}
           path: build/integration/tun
+      - name: Test embedding-independent runtime worker
+        run: |
+          set -euo pipefail
+          mkdir -p build/runtime-worker-test
+          javac --release 8 -d build/runtime-worker-test \
+            android/necko-host/src/main/java/com/vetroff/necko/BoundedDispatch.java \
+            android/necko-host/src/main/java/com/vetroff/necko/RuntimeWorkerControl.java \
+            android/necko-host/src/test/java/com/vetroff/necko/RuntimeWorkerControlTest.java
+          java -cp build/runtime-worker-test com.vetroff.necko.RuntimeWorkerControlTest
       - name: Test experimental dual-stack route plan
         run: |
           set -euo pipefail
