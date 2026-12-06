@@ -669,3 +669,12 @@ its resulting size and runtime compatibility are unknown. The remaining
 milestones are native size evaluation and final qualification/release.
 Keep the verified baseline, do not cut required features just to reduce
 size, and avoid unrelated code changes while the gates run.
+
+## Additional development after optimization
+
+All 13 workflows at fb21e17 and all three at 5da7f9d completed successfully.
+Compact native compilation remains in progress. Record the seven optional
+work packages separately in [post-optimization plan](POST-OPTIMIZATION.md).
+The first source feasibility inventory is recorded there; no new native
+runtime or size reduction has been demonstrated. Keep the two open gates
+of the current optimization milestone separate from the new work.

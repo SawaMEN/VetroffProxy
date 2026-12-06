@@ -1,0 +1,76 @@
+# Post-optimization development plan
+
+The protocol is a library/runtime, not a standalone VPN application.
+The eight-work-package optimization milestone remains separate. Do not
+replace the qualified baseline or publish an unqualified native artifact.
+The following seven work packages start after its release gate, with
+source feasibility work permitted while the existing compact build runs.
+
+| Work package | Priority | Acceptance criterion |
+| --- | --- | --- |
+| 1. Minimal Necko embedding | High | Build a native network-only candidate, verify actual size and runtime equivalence |
+| 2. TCP/UDP copy path | Medium | Reproducible CPU, allocation and throughput comparison; no regressions |
+| 3. Native thread and event-loop ownership | Medium | Measured idle/active thread and memory counts, deterministic teardown |
+| 4. Public compatibility API retirement | Low | Consumer migration and versioned deprecation; no unannounced API breaks |
+| 5. Repository architecture | Low | Clear protocol, optional hosts, test fixtures and research boundaries |
+| 6. LTO/PGO build experiments | Medium | Same-source comparative size, throughput and resource metrics |
+| 7. Historical research storage | Low | Preserve evidence and reproducibility; exclude history from release bundles |
+
+Status: 0/7 accepted, 7 remain. Package 1 source feasibility inventory
+started; no network-only binary or runtime compatibility result yet.
+
+## Minimal Necko embedding: feasibility inventory
+
+Pinned Mozilla revision: 0f76fed7aea1f77db85afbf5a895754d8ad971d7.
+Source review at Vetroff revision 5da7f9d5b9bf455545601c764c5662f2c9cd8293.
+
+* Mozilla netwerk/build/moz.build and xpcom/build/moz.build declare
+  FINAL_LIBRARY = "xul". toolkit/library/moz.build combines that static
+  target into xul-real. A standalone netwerk library is not supplied by
+  this build graph. xpcshell is also a dependent Gecko executable, not an
+  isolated Necko library.
+* experiments/firefox-necko/client.js uses XPCOM (server sockets, async
+  input/output, pipes, HTTP channel/internal/upload APIs, proxy service,
+  certificate database), SpiderMonkey/privileged JS, ChromeUtils,
+  NetUtil.sys.mjs, Timer.sys.mjs, and Services (prefs, io, obs, tm, env,
+  dirsvc, appinfo). Removing rendering functionality does not remove
+  these dependencies.
+* The Android host NeckoRuntimeHost.java starts GeckoRuntime and
+  observes GeckoThread; EventDispatcher/GeckoBundle/GeckoResult carry
+  ModuleInfo and TransportStart/Stop. stage_necko_android_module.py
+  registers VetroffRuntime.sys.mjs in GeckoViewStartup and verifies its
+  bytes in omni.ja. This coupling must be replaced or retained in an
+  explicitly supported minimal embedder, not broken by ZIP pruning.
+* On Linux, scripts/build_necko.py currently builds browser/xpcshell
+  and stages libxul, NSS and runtime resources. It is not evidence that
+  Necko already builds independently on Android.
+
+### Staged engineering gates for package 1
+
+1. Measure the baseline and compact AARs with their exact provenance
+   (same source lock, module digest and ABI); inventory native link and
+   resource dependencies. Source inventory above is complete for the
+   identified entry points; compiled dependency inventory remains open.
+2. Create an experimental minimal Gecko application/embedding target at
+   the pinned source revision. Establish the linker closure of XPCOM,
+   JS runtime, event loop, HTTP, DNS, sockets, NSS/NSPR and Neqo before
+   removing optional browser subsystems. Record the exact source changes
+   and build options; keep the baseline target unchanged.
+3. Isolate lifecycle and configuration control from GeckoView-specific
+   event dispatch. Preserve process isolation, main-thread requirements,
+   one-shot start/stop, bounded timeouts, authenticated IPC and strict
+   identity/PKI verification. Preserve Android host-owned VPN routing.
+4. Compile and test a standalone Android ARM64 candidate. Compare
+   exact AAR and ELF sizes and run local TCP/UDP, H2/H3, cancellation,
+   half-close, capacity, identity, teardown and consumer compatibility
+   gates. Test remote device behavior separately; external IPv6 remains
+   deferred under the existing owner decision.
+5. Promote only after measurable benefit and compatibility evidence.
+   If a separate target is impractical, retain compact GeckoView and
+   keep source-build experiments isolated. No target size promise.
+
+At the source review, the compact experiment 47617721942 was still
+compiling. The previous known GeckoView artifact ZIP is 97,668,702
+bytes, not an exact AAR measurement. The completed core-change revision
+fb21e17 passed 13/13 CI workflows, and documentation-only 5da7f9d
+passed 3/3. These do not qualify a new minimal native runtime.
