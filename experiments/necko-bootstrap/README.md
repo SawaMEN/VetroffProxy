@@ -57,3 +57,16 @@ APK-internal archive paths. The host must keep resources stable through
 initialization; this is not protection against concurrent file replacement.
 The C++17 fixture exercises successful normalization and error cases
 under UBSan. No real directory provider or Gecko entry wiring is added.
+
+## Combined host preflight and lifecycle
+
+`host_entry.h` combines the JNI and extracted-resource checks with the
+one-shot native C ABI. It preserves independent diagnostics for invalid
+backend, JNI, resources and entry failures. Preflight rejection does not
+claim the process. A successful preflight passes canonical resource paths
+to the supplied initialization callback; the callback table and paths
+remain local to the synchronous entry. The fixture uses a real desktop JVM
+and synthetic lifecycle callbacks in separate success and failure processes.
+It is not a Gecko-specific JNI implementation, a real directory provider,
+an Android runtime or a production transport. The private XPCOM compile
+experiment is intentionally unchanged.
