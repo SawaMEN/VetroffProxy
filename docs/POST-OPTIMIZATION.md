@@ -185,3 +185,28 @@ remain enabled. Main builder pushes retry Compact in its separate group;
 the existing Lite run is not cancelled. No AAR size or runtime result
 was produced by the failed run. New native loader work is deferred until
 the packaging blocker is addressed. At db7c86f all six CI workflows passed.
+
+### Compact/Lite comparison gate
+
+Extend the existing archive comparator to accept baseline/compact,
+baseline/lite and compact/lite pairs. The latter requires matching
+recorded experimental packaging adjustments (same path and SHA-256,
+instrumentation archive omitted) as well as the existing source-lock,
+module and archive integrity checks. Report common-library DT_NEEDED
+additions/removals as well as archive sizes. The original CLI and Python
+baseline/compact entry remain supported. Profile identity and source
+provenance checks are not a proof of runtime equivalence or fully
+identical build environments. For the compact/lite comparison, also
+check the archived mozconfig files differ only by the Lite option.
+
+```sh
+python3 scripts/compare_necko_android.py \
+  --reference-profile compact --candidate-profile lite \
+  --reference-aar compact.aar --reference-provenance compact.json \
+  --candidate-aar lite.aar --candidate-provenance lite.json \
+  --out compact-lite.json
+```
+
+At this checkpoint both native builds were still running. No native
+loader change is made before the packaging result. This comparison
+change does not touch the native build trigger paths or running jobs.

@@ -16,6 +16,7 @@ import stage_necko_android_module as module
 
 
 MAX_LIBRARY_BYTES = 512 * 1024 * 1024
+PROFILE_PAIRS = (("baseline", "compact"), ("baseline", "lite"), ("compact", "lite"))
 NEEDED = re.compile(r"\(NEEDED\)\s+Shared library: \[([^\]\r\n]+)\]")
 
 
@@ -69,44 +70,83 @@ def inspect(aar, provenance, profile):
         "source_lock_sha256": record["source_lock_sha256"],
         "module_sha256": embedded["sha256"],
         "aar_sha256": record["aar"]["sha256"],
+        "packaging_adjustment": record.get("packaging_adjustment"),
+        "mozconfig_sha256": record.get("mozconfig_sha256"),
         "size": android.archive_size_report(aar),
         "native_libraries": inspect_dependencies(aar, libraries),
     }
 
 
-def compare(baseline_aar, baseline_provenance, compact_aar, compact_provenance):
-    baseline = inspect(baseline_aar, baseline_provenance, "baseline")
-    compact = inspect(compact_aar, compact_provenance, "compact")
+def compare_profiles(reference_aar, reference_provenance, candidate_aar,
+                     candidate_provenance, reference_profile, candidate_profile):
+    if (reference_profile, candidate_profile) not in PROFILE_PAIRS:
+        raise ValueError("unsupported comparison profile pair")
+    reference = inspect(reference_aar, reference_provenance, reference_profile)
+    candidate = inspect(candidate_aar, candidate_provenance, candidate_profile)
     for field in ("source_revision", "source_lock_sha256", "module_sha256"):
-        if baseline[field] != compact[field]:
+        if reference[field] != candidate[field]:
             raise ValueError("incomparable archives: " + field)
-    before = baseline["size"]["aar_bytes"]
-    after = compact["size"]["aar_bytes"]
+    if reference_profile == "compact":
+        # Isolate the Lite flag only when both builds used the same
+        # recorded experimental packaging transformation.
+        adjustment = reference.get("packaging_adjustment")
+        if (not isinstance(adjustment, dict)
+                or adjustment.get("path") != android.PACKAGING_FILE
+                or adjustment.get("android_instrumentation_archive") is not False
+                or not re.fullmatch(r"[a-f0-9]{64}", adjustment.get("sha256", ""))
+                or adjustment != candidate.get("packaging_adjustment")):
+            raise ValueError("incomparable archives: packaging adjustment")
+    before = reference["size"]["aar_bytes"]
+    after = candidate["size"]["aar_bytes"]
+    old_libs, new_libs = reference["native_libraries"], candidate["native_libraries"]
     return {
         "schema": 1,
         "runtime_qualified": False,
-        "baseline": baseline,
-        "compact": compact,
+        "reference_profile": reference_profile,
+        "candidate_profile": candidate_profile,
+        reference_profile: reference,
+        candidate_profile: candidate,
         "aar_bytes_saved": before - after,
         "aar_percent_saved": round(100 * (before - after) / before, 3),
-        "native_entries_removed": sorted(set(baseline["native_libraries"]) -
-                                         set(compact["native_libraries"])),
-        "native_entries_added": sorted(set(compact["native_libraries"]) -
-                                       set(baseline["native_libraries"])),
+        "native_entries_removed": sorted(set(old_libs) - set(new_libs)),
+        "native_entries_added": sorted(set(new_libs) - set(old_libs)),
+        "native_dependency_changes": {
+            name: {
+                "removed": sorted(set(old_libs[name].get("needed", [])) -
+                                  set(new_libs[name].get("needed", []))),
+                "added": sorted(set(new_libs[name].get("needed", [])) -
+                                set(old_libs[name].get("needed", []))),
+            }
+            for name in sorted(set(old_libs) & set(new_libs))
+            if old_libs[name].get("needed", []) != new_libs[name].get("needed", [])
+        },
     }
+
+
+def compare(baseline_aar, baseline_provenance, compact_aar, compact_provenance):
+    return compare_profiles(baseline_aar, baseline_provenance, compact_aar,
+                            compact_provenance, "baseline", "compact")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("baseline-aar", "baseline-provenance",
-                 "compact-aar", "compact-provenance", "out"):
-        parser.add_argument("--" + name, required=True, type=Path)
+    parser.add_argument("--reference-aar", "--baseline-aar", required=True, type=Path)
+    parser.add_argument("--reference-provenance", "--baseline-provenance",
+                        required=True, type=Path)
+    parser.add_argument("--candidate-aar", "--compact-aar", required=True, type=Path)
+    parser.add_argument("--candidate-provenance", "--compact-provenance",
+                        required=True, type=Path)
+    parser.add_argument("--reference-profile", choices=("baseline", "compact"),
+                        default="baseline")
+    parser.add_argument("--candidate-profile", choices=("compact", "lite"),
+                        default="compact")
+    parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
-    inputs = (args.baseline_aar, args.baseline_provenance,
-              args.compact_aar, args.compact_provenance)
+    inputs = (args.reference_aar, args.reference_provenance,
+              args.candidate_aar, args.candidate_provenance)
     if args.out.resolve() in {path.resolve() for path in inputs}:
         parser.error("output must not overwrite an input")
-    report = compare(*inputs)
+    report = compare_profiles(*inputs, args.reference_profile, args.candidate_profile)
     args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
 

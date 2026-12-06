@@ -35,6 +35,42 @@ class NeckoArchiveComparisonTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "module_sha256"):
                 compare.compare(None, None, None, None)
 
+    def test_lite_comparison_requires_matching_packaging(self):
+        adjustment = {
+            "path": compare.android.PACKAGING_FILE,
+            "sha256": "d" * 64,
+            "android_instrumentation_archive": False,
+        }
+        compact = {
+            "source_revision": "a" * 40,
+            "source_lock_sha256": "b" * 64,
+            "module_sha256": "c" * 64,
+            "packaging_adjustment": adjustment,
+            "size": {"aar_bytes": 800},
+            "native_libraries": {"libxul": {"needed": ["liba", "libb"]}},
+        }
+        lite = {
+            **compact,
+            "size": {"aar_bytes": 600},
+            "native_libraries": {"libxul": {"needed": ["libb", "libc"]}},
+        }
+        with patch.object(compare, "inspect", side_effect=[compact, lite]) as inspect:
+            report = compare.compare_profiles(None, None, None, None, "compact", "lite")
+        self.assertEqual(inspect.call_args_list[0].args[2], "compact")
+        self.assertEqual(inspect.call_args_list[1].args[2], "lite")
+        self.assertEqual(report["aar_percent_saved"], 25)
+        self.assertEqual(report["native_dependency_changes"]["libxul"],
+                         {"removed": ["liba"], "added": ["libc"]})
+        self.assertEqual(report["reference_profile"], "compact")
+        self.assertEqual(report["candidate_profile"], "lite")
+        for invalid in (None, {**adjustment, "sha256": "e" * 64}):
+            lite["packaging_adjustment"] = invalid
+            with patch.object(compare, "inspect", side_effect=[compact, lite]):
+                with self.assertRaisesRegex(ValueError, "packaging adjustment"):
+                    compare.compare_profiles(None, None, None, None, "compact", "lite")
+        with self.assertRaisesRegex(ValueError, "profile pair"):
+            compare.compare_profiles(None, None, None, None, "lite", "compact")
+
     def test_dependency_inventory(self):
         with tempfile.TemporaryDirectory() as folder:
             aar = Path(folder) / "fixture.aar"
