@@ -50,6 +50,65 @@ class AndroidNeckoBuildTests(unittest.TestCase):
         self.assertNotIn("--enable-geckoview-lite",
                          android.mozconfig(path, 4, "baseline"))
 
+    def test_experimental_packaging_omits_only_instrumentation_archive(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder)
+            path = source / android.PACKAGING_FILE
+            path.parent.mkdir(parents=True)
+            original = (
+                android.ARCHIVE_FUNCTION + "\n    tasks = [\n"
+                + '        "geckoview:assembleDebug",\n'
+                + android.ANDROID_TEST_TASK
+                + '        "geckoview:publishDebugPublicationToMavenRepository",\n'
+                + "    ]\n    return tasks"
+                + android.ARCHIVE_END
+                + " gradle_android_archive_geckoview_tasks\n)\n"
+                + "def example_tasks():\n    return [\n"
+                + android.ANDROID_TEST_TASK + "    ]\n"
+            )
+            path.write_text(original, encoding="utf-8")
+            with patch.object(android.build_necko, "git",
+                              return_value=original.rstrip()):
+                selected, expected = android.planned_packaging(source)
+                self.assertEqual(selected, path)
+                self.assertEqual(expected, original.replace(android.ANDROID_TEST_TASK, "", 1))
+                self.assertIn("geckoview:assembleDebug", expected)
+                self.assertIn("publishDebugPublication", expected)
+                self.assertEqual(expected.count(android.ANDROID_TEST_TASK), 1)
+                path.write_text(expected, encoding="utf-8")
+                self.assertEqual(android.planned_packaging(source), (path, expected))
+                path.write_text(expected + "# unrelated change\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "modification"):
+                    android.planned_packaging(source)
+
+    def test_experimental_prepare_records_packaging_adjustment(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "source"
+            source.mkdir()
+            out = Path(folder) / "out"
+            path = source / android.PACKAGING_FILE
+            path.parent.mkdir(parents=True)
+            path.write_text("original")
+            with patch.object(android.build_necko, "load_lock",
+                              return_value={"revision": "a" * 40}), \
+                 patch.object(android.build_necko, "git", return_value="a" * 40), \
+                 patch.object(android, "planned_packaging",
+                              return_value=(path, "adjusted")), \
+                 patch.object(android.build_necko, "prepare") as prepare, \
+                 patch.object(android.build_necko, "run") as run:
+                android.build(source, out, 2, True, profile="compact")
+                prepare.assert_called_once_with(
+                    source, {"revision": "a" * 40},
+                    additional_allowed=(android.PACKAGING_FILE,))
+                run.assert_not_called()
+            import json
+            report = json.loads((out / "provenance.json").read_text())
+            self.assertEqual(path.read_text(), "adjusted")
+            self.assertEqual(report["packaging_adjustment"]["sha256"],
+                             android.build_necko.sha256(path))
+            self.assertFalse(report["packaging_adjustment"]["android_instrumentation_archive"])
+            self.assertFalse(report["proxy_runtime_qualified"])
+
     def test_archive_size_report(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "gecko.aar"

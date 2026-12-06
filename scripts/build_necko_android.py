@@ -15,6 +15,29 @@ import stage_necko_android_module as runtime_module
 
 TARGET = "android-arm64"
 BUILD_PROFILES = ("baseline", "compact", "lite")
+PACKAGING_FILE = "mobile/android/gradle.configure"
+ARCHIVE_FUNCTION = "def gradle_android_archive_geckoview_tasks(build_config, appservices_in_tree):"
+ARCHIVE_END = '\n\nset_config(\n    "GRADLE_ANDROID_ARCHIVE_GECKOVIEW_TASKS",'
+ANDROID_TEST_TASK = """        "geckoview:assemble{geckoview.variant.name}AndroidTest".format(
+            geckoview=build_config.geckoview
+        ),
+"""
+
+
+def planned_packaging(source):
+    """Omit the browser instrumentation APK from experimental AAR packaging."""
+    def transform(original):
+        if original.count(ARCHIVE_FUNCTION) != 1 or original.count(ARCHIVE_END) != 1:
+            raise ValueError("unexpected Android archive task definition")
+        start = original.index(ARCHIVE_FUNCTION)
+        end = original.index(ARCHIVE_END, start)
+        tasks = original[start:end]
+        if tasks.count(ANDROID_TEST_TASK) != 1:
+            raise ValueError("unexpected Android instrumentation archive task")
+        return original[:start] + tasks.replace(ANDROID_TEST_TASK, "", 1) + original[end:]
+
+    return runtime_module.checked_change(source, PACKAGING_FILE, transform)
+
 
 
 def mozconfig(objdir, jobs, profile="baseline"):
@@ -98,16 +121,31 @@ def build(source, out, jobs, prepare_only, include_runtime_module=False,
     lock = build_necko.load_lock()
     # Reuse the pinned source/patch integrity contract, not the Linux
     # executable or its platform qualification. Android remains experimental.
-    if include_runtime_module:
+    allowed = []
+    packaging = None
+    if include_runtime_module or profile != "baseline":
         if build_necko.git(source, "rev-parse", "HEAD") != lock["revision"]:
             raise ValueError("Gecko checkout revision differs from source lock")
+    if include_runtime_module:
         # Validate permitted Android changes before accepting them in prepare.
         runtime_module.planned_files(source)
-        build_necko.prepare(source, lock, additional_allowed=(runtime_module.BUILD_FILE, runtime_module.STARTUP_FILE))
-        module_record = runtime_module.stage(source)
-    else:
-        build_necko.prepare(source, lock)
-        module_record = None
+        allowed.extend((runtime_module.BUILD_FILE, runtime_module.STARTUP_FILE))
+    if profile != "baseline":
+        # Upstream archives include an instrumentation APK whose camera tests
+        # require WebRTC. Do not compile that APK in our library-only experiment.
+        packaging = planned_packaging(source)
+        allowed.append(PACKAGING_FILE)
+    build_necko.prepare(source, lock, additional_allowed=tuple(allowed))
+    module_record = runtime_module.stage(source) if include_runtime_module else None
+    packaging_record = None
+    if packaging is not None:
+        path, expected = packaging
+        path.write_text(expected, encoding="utf-8")
+        packaging_record = {
+            "path": PACKAGING_FILE,
+            "sha256": build_necko.sha256(path),
+            "android_instrumentation_archive": False,
+        }
     out.mkdir(parents=True, exist_ok=True)
     config = out / "mozconfig"
     config.write_text(config_text)
@@ -123,6 +161,8 @@ def build(source, out, jobs, prepare_only, include_runtime_module=False,
     }
     if module_record is not None:
         provenance["embedded_module"] = module_record
+    if packaging_record is not None:
+        provenance["packaging_adjustment"] = packaging_record
     manifest = out / "provenance.json"
 
     def record():

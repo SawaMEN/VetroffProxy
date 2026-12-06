@@ -167,3 +167,21 @@ startup/stop, partial startup failure, startup timeout, unexpected exit,
 shutdown timeout and shutdown failure. This provides a replaceable engine
 boundary but still ships GeckoView and libxul; no standalone native
 backend or measured size gain is claimed.
+
+### Compact packaging failure and retry
+
+Compact run 47617721942 failed in `:geckoview:compileDebugAndroidTestKotlin`:
+VideoCaptureTest.kt imports org.webrtc classes omitted by --disable-webrtc.
+Pinned Mozilla mobile/android/gradle.configure unconditionally includes
+geckoview:assemble<variant>AndroidTest in archive-geckoview. The native
+builder now applies a narrowly scoped, verified transformation of that
+task list for compact/lite only. It preserves library assembly and Maven
+publication, leaves example task definitions untouched, and records the
+modified build file digest and omitted instrumentation archive in
+provenance. Baseline is unchanged. This omits the upstream browser
+instrumentation APK from experimental library packaging; it is not a
+successful browser test run or a native qualification. Vetroff tests
+remain enabled. Main builder pushes retry Compact in its separate group;
+the existing Lite run is not cancelled. No AAR size or runtime result
+was produced by the failed run. New native loader work is deferred until
+the packaging blocker is addressed. At db7c86f all six CI workflows passed.
