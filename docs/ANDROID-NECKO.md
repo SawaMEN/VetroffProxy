@@ -854,3 +854,15 @@ local IPC regression exercising 24 sequential UDP associations, capacity
 rejection while occupied, repeated close and full slot release, and exact
 1200-byte IPv4 and IPv6 datagram echo. This checks local backend framing
 and ownership, not actual Gecko, remote routing or QUIC delivery.
+
+## IPv6 qualification scope decision
+
+The owner reports that no IPv6-capable server is available for device
+qualification and requests proceeding on the assumption that IPv6 works.
+Accept this as a development planning assumption, not a passed device test.
+Keep IPv4-only as the diagnostic default and preserve explicit dual-stack
+support. Add a local H2 UDP stream regression with a real IPv6 loopback
+socket and eight 1200-byte request/reply exchanges. Private destinations
+are enabled only in the isolated test fixture. This covers the Go server
+and client path, not Necko on a public IPv6 network. Public IPv6 validation
+is deferred; no production guarantee or leak qualification is implied.

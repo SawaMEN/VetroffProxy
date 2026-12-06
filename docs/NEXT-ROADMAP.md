@@ -447,3 +447,13 @@ unspecified. Extend existing local Necko IPC tests to cover repeated slot
 reuse and IPv4/IPv6 payload integrity (24 associations, 48 datagrams).
 Preserve runtime and wire behavior. Remaining device qualification still
 requires the selected dual-stack mode and actual remote UDP replies.
+
+## Scope decision: defer public IPv6 qualification
+
+No compatible IPv6 server is available to the owner. Proceed with IPv6
+implementation retained and public-server validation deferred rather than
+blocking the current milestone. Do not mark the device test as passed.
+Add a local H2 IPv6 UDP echo regression independent of external networking.
+Continue with remaining automated core checks and final stability review,
+then protocol-only cleanup. Preserve the IPv4 default and document the
+unverified IPv6 deployment assumption in future release notes.

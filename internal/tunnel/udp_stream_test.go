@@ -143,3 +143,56 @@ func TestUDPStreamAuthorizationAndOptIn(t *testing.T) {
 		}
 	}
 }
+
+// Exercise real IPv6 UDP sockets behind the authenticated local H2 server.
+// This does not depend on a public IPv6-capable VPS or external network.
+func TestUDPStreamIPv6LoopbackRoundTrip(t *testing.T) {
+	target, err := net.ListenUDP("udp6", &net.UDPAddr{IP: net.IPv6loopback})
+	if err != nil {
+		t.Skipf("IPv6 loopback unavailable: %v", err)
+	}
+	defer target.Close()
+	go func() {
+		var buf [udpproto.MaxDatagram + 1]byte
+		for {
+			n, peer, err := target.ReadFromUDP(buf[:])
+			if err != nil {
+				return
+			}
+			_, _ = target.WriteToUDP(buf[:n], peer)
+		}
+	}()
+	client, _ := udpFixture(t, &Server{Username: "alice", Password: "secret", EnableUDP: true, AllowPrivate: true})
+	client.EnableUDP, client.UDPStreaming = true, true
+	control, bind, status := udpAssociation(t, client)
+	defer control.Close()
+	if status != 0 {
+		t.Fatalf("SOCKS UDP denied: %d", status)
+	}
+	udp, err := net.DialUDP("udp4", nil, bind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer udp.Close()
+	_ = udp.SetDeadline(time.Now().Add(5 * time.Second))
+	port := uint16(target.LocalAddr().(*net.UDPAddr).Port)
+	for i := 0; i < 8; i++ {
+		payload := bytes.Repeat([]byte{byte(i), 0xff}, 600)
+		wire, err := udpproto.Encode(udpproto.Packet{Host: "::1", Port: port, Data: payload})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := udp.Write(wire); err != nil {
+			t.Fatal(err)
+		}
+		var buf [udpproto.MaxDatagram + 1]byte
+		n, err := udp.Read(buf[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply, err := udpproto.Parse(buf[:n])
+		if err != nil || reply.Host != "::1" || reply.Port != port || !bytes.Equal(reply.Data, payload) {
+			t.Fatalf("IPv6 UDP reply %d mismatch: %v", i, err)
+		}
+	}
+}
