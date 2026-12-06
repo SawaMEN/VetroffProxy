@@ -1,5 +1,14 @@
 # Android Necko source-build experiment
 
+**Current scope:** the standalone diagnostic APK and its application-specific
+lifecycle/report tests have been retired from main after the preliminary
+integration milestone. The historical device instructions below describe
+older revisions, not a current build target. The last APK source is
+[`bab4eed`](https://github.com/SawaMEN/VetroffProxy/tree/bab4eed8654e453501ed8a46f0815c89b74a32ed/android/necko-smoke-app).
+The Android SDK, native AAR, Necko host/integration adapters, module provenance
+checks and route-plan tests remain. Public IPv6, actual QUIC over Necko and
+production leak qualification remain deferred/unverified.
+
 Status: experimental Android ARM64 GeckoView source compilation and archive validation passed. The Android SDK currently uses Go, and the
 Linux xpcshell runtime cannot be treated as an Android library. GeckoView is
 Mozilla's Android embedding library, not an existing raw Vetroff transport.

@@ -25,6 +25,11 @@ class BoundariesTests(unittest.TestCase):
             self.assertIn(path, boundaries.REMOVED_PATHS)
             self.assertFalse((boundaries.ROOT / path).exists())
 
+    def test_retired_android_application_is_absent(self):
+        for path in ('android/necko-smoke-app', '.github/workflows/necko-android-smoke-apk.yml'):
+            self.assertIn(path, boundaries.REMOVED_PATHS)
+            self.assertFalse((boundaries.ROOT / path).exists())
+
     def test_host_vpn_dependencies_still_fail(self):
         for module in boundaries.HOST_MODULES:
             with self.subTest(module=module), self.assertRaises(SystemExit):

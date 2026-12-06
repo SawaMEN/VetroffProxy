@@ -457,3 +457,16 @@ Add a local H2 IPv6 UDP echo regression independent of external networking.
 Continue with remaining automated core checks and final stability review,
 then protocol-only cleanup. Preserve the IPv4 default and document the
 unverified IPv6 deployment assumption in future release notes.
+
+## Protocol-only cleanup: retire diagnostic application
+
+The shortened integration milestone is closed by agreement; all 15 CI
+workflows for bab4eed passed. Public IPv6 validation was deferred, and
+production leak/long-duration/remote QUIC qualification is not claimed.
+Remove the temporary Android application and its APK workflow and app-only
+report/guard tests. Historical sources and results remain accessible in Git.
+Keep Android SDK, native TUN AAR, Necko runtime and integration adapters,
+route-plan tests and provenance verification. Run the integrated JAR build
+on main using the existing verified module input and exact-revision TUN
+build; the native input artifact must still be available. Do not remove
+core or host adapter APIs in this cleanup.

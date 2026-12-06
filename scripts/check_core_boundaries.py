@@ -13,6 +13,8 @@ MODULE = "github.com/SawaMEN/VetroffProxy"
 REMOVED_PATHS = (
     "internal/nativetun",
     "undefined",
+    "android/necko-smoke-app",
+    ".github/workflows/necko-android-smoke-apk.yml",
     ".github/workflows/vetroff-integration-format.yml",
     "scripts/linux_native_vpn.py",
     "scripts/linux_tun_companion.py",

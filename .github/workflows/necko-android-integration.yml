@@ -1,6 +1,18 @@
 name: Android Necko integrated API
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/select_necko_android_input.sh'
+      - 'host/tun/**'
+      - 'scripts/export_necko_module.py'
+      - 'experiments/firefox-necko/client.js'
+      - 'android/necko-integration/**'
+      - 'android/necko-host/**'
+      - 'scripts/check_necko_smoke_module.py'
+      - 'scripts/test_check_necko_smoke_module.py'
+      - '.github/workflows/necko-android-integration.yml'
   pull_request:
     paths:
       - 'scripts/select_necko_android_input.sh'
@@ -10,6 +22,7 @@ on:
       - 'android/necko-integration/**'
       - 'android/necko-host/**'
       - 'scripts/check_necko_smoke_module.py'
+      - 'scripts/test_check_necko_smoke_module.py'
       - '.github/workflows/necko-android-integration.yml'
   workflow_dispatch:
     inputs:
@@ -33,7 +46,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 210
     env:
-      PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+      NATIVE_INPUT_EVENT: ${{ github.event_name == 'pull_request' && 'pull_request' || 'push' }}
       # Verified schema-2 native build. Exact source/module digest checks
       # remain mandatory; choose auto when rebuilding the module.
       MODULE_RUN_ID: ${{ inputs.module_run_id || '47553833180' }}
@@ -46,6 +60,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Test native module provenance verification
+        run: python3 -m unittest discover -s scripts -p 'test_check_necko_smoke_module.py' -v
       - name: Resolve verified native inputs
         env:
           GH_TOKEN: ${{ github.token }}

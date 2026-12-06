@@ -1,4 +1,4 @@
-"""Check provenance and module bytes before assembling the diagnostic APK."""
+"""Check provenance and module bytes before consuming the Android native module."""
 import json
 from pathlib import Path
 import sys
@@ -22,7 +22,7 @@ def verify(aar, provenance):
     if record.get("aar", {}).get("sha256") != build_necko.sha256(aar):
         raise ValueError("AAR digest mismatch")
     module.verify_packaged_module(aar, embedded.get("sha256"))
-    print("Module artifact verified for diagnostic assembly")
+    print("Module artifact verified for Android integration")
 
 
 if __name__ == "__main__":

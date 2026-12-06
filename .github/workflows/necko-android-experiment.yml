@@ -3,7 +3,6 @@ name: Android Necko source experiment
 on:
   pull_request:
     paths:
-      - 'android/necko-smoke-app/**'
       - 'android/necko-host/**'
       - 'android/necko-integration/**'
       - 'host/tun/**'
@@ -12,7 +11,6 @@ on:
       - 'scripts/test_check_necko_smoke_module.py'
       - 'experiments/firefox-necko/client.js'
       - '.github/workflows/necko-android-integration.yml'
-      - '.github/workflows/necko-android-smoke-apk.yml'
       - 'scripts/build_necko_android.py'
       - 'scripts/stage_necko_android_module.py'
       - 'scripts/export_necko_module.py'

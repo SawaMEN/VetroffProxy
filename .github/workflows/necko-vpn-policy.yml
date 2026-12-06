@@ -1,19 +1,13 @@
-name: Android VPN lifecycle policy
+name: Android VPN route policy
 
 on:
   push:
-    branches:
-      - main
-      - vetroff-next/vpn-lifecycle-hardening
+    branches: [main]
     paths:
-      - 'android/necko-smoke-app/src/integration/java/com/vetroff/neckosmoke/**'
-      - 'android/necko-smoke-app/src/test/java/com/vetroff/neckosmoke/**'
       - 'android/necko-integration/src/**'
       - '.github/workflows/necko-vpn-policy.yml'
   pull_request:
     paths:
-      - 'android/necko-smoke-app/src/integration/java/com/vetroff/neckosmoke/**'
-      - 'android/necko-smoke-app/src/test/java/com/vetroff/neckosmoke/**'
       - 'android/necko-integration/src/**'
       - '.github/workflows/necko-vpn-policy.yml'
 
@@ -32,18 +26,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Run pure JVM lifecycle and report tests
+      - name: Run pure JVM route plan tests
         run: |
           set -euo pipefail
-          root=android/necko-smoke-app/src
           mkdir -p build/vpn-policy
-          javac --release 8 -d build/vpn-policy \
-            "$root/integration/java/com/vetroff/neckosmoke/VpnRunGuard.java" \
-            "$root/integration/java/com/vetroff/neckosmoke/VpnReportSummary.java" \
-            "$root/test/java/com/vetroff/neckosmoke/VpnRunGuardTest.java" \
-            "$root/test/java/com/vetroff/neckosmoke/VpnReportSummaryTest.java"
-          java -cp build/vpn-policy com.vetroff.neckosmoke.VpnRunGuardTest
-          java -cp build/vpn-policy com.vetroff.neckosmoke.VpnReportSummaryTest
           javac --release 8 -d build/vpn-policy \
             android/necko-integration/src/main/java/com/vetroff/necko/integration/VpnRoutePlan.java \
             android/necko-integration/src/test/java/com/vetroff/necko/integration/VpnRoutePlanTest.java

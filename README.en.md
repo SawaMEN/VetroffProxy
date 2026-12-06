@@ -5,8 +5,8 @@
 TCP and UDP over HTTPS. The client exposes SOCKS5; the server forwards traffic.
 VetroffProxy is an embeddable protocol core, not a standalone VPN client.
 The Go SDK is the primary interface; the `vetroff` CLI is a process adapter.
-The host owns TUN, routing, DNS, UI and VPN permissions. The Android APK
-in this repository is a diagnostic fixture, not a product.
+The host owns TUN, routing, DNS, UI and VPN permissions. The standalone
+diagnostic APK has been retired; Android libraries and experimental Necko adapters remain.
 
 ## Quick start
 

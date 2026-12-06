@@ -4,8 +4,13 @@ on:
   workflow_call:
   push:
     paths:
-      - 'android/necko-smoke-app/**'
-      - '.github/workflows/necko-android-smoke-apk.yml'
+      - 'android/necko-host/**'
+      - 'android/necko-integration/**'
+      - 'scripts/check_necko_smoke_module.py'
+      - 'scripts/test_check_necko_smoke_module.py'
+      - 'scripts/export_necko_module.py'
+      - 'experiments/firefox-necko/client.js'
+      - '.github/workflows/necko-android-integration.yml'
       - 'scripts/select_necko_android_input.sh'
       - 'host/tun/**'
       - 'vetroff*.go'
@@ -15,7 +20,6 @@ on:
       - '.github/workflows/android-tun.yml'
   pull_request:
     paths:
-      - 'android/necko-smoke-app/**'
       - 'android/necko-host/**'
       - 'android/necko-integration/**'
       - 'scripts/select_necko_android_input.sh'
@@ -24,7 +28,6 @@ on:
       - 'scripts/export_necko_module.py'
       - 'experiments/firefox-necko/client.js'
       - '.github/workflows/necko-android-integration.yml'
-      - '.github/workflows/necko-android-smoke-apk.yml'
       - 'host/tun/**'
       - 'vetroff*.go'
       - 'internal/**'
