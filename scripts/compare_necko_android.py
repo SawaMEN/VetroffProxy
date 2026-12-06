@@ -23,6 +23,34 @@ PROFILE_PAIRS = (("baseline", "compact"), ("baseline", "lite"), ("compact", "lit
 NEEDED = re.compile(r"\(NEEDED\)\s+Shared library: \[([^\]\r\n]+)\]")
 
 
+# GNU readelf -SW, under the C locale. Section zero has no name.
+SECTION = re.compile(
+    r"^\s*\[\s*\d+\]\s+(\S+)\s+(\S+)\s+"
+    r"[0-9a-fA-F]+\s+[0-9a-fA-F]+\s+([0-9a-fA-F]+)\s+",
+    re.MULTILINE,
+)
+
+
+def inspect_sections(path):
+    output = subprocess.run(
+        ["readelf", "-SW", str(path)], check=True,
+        capture_output=True, text=True, timeout=30,
+        env={**os.environ, "LC_ALL": "C"},
+    ).stdout
+    sections = {}
+    for name, kind, size_hex in SECTION.findall(output):
+        if name in sections:
+            raise ValueError("duplicate ELF section name: " + name)
+        size = int(size_hex, 16)
+        sections[name] = {
+            "type": kind, "bytes": size,
+            "file_bytes": 0 if kind == "NOBITS" else size,
+        }
+    if ".text" not in sections:
+        raise ValueError("missing ELF text section")
+    return sections
+
+
 def inspect_dependencies(aar, libraries):
     result = {}
     with tempfile.TemporaryDirectory() as folder, zipfile.ZipFile(aar) as archive:
@@ -45,6 +73,7 @@ def inspect_dependencies(aar, libraries):
                 "bytes": info.file_size,
                 "compressed_bytes": info.compress_size,
                 "needed": sorted(set(NEEDED.findall(output))),
+                "sections": inspect_sections(path),
             }
     return result
 
@@ -162,6 +191,17 @@ def compare_profiles(reference_aar, reference_provenance, candidate_aar,
             }
             for name in sorted(set(old_groups) | set(new_groups))
             if old_groups.get(name) != new_groups.get(name)
+        },
+        "native_section_changes": {
+            name: {
+                section: old_libs[name].get("sections", {}).get(section, {}).get("file_bytes", 0)
+                         - new_libs[name].get("sections", {}).get(section, {}).get("file_bytes", 0)
+                for section in sorted(set(old_libs[name].get("sections", {})) |
+                                      set(new_libs[name].get("sections", {})))
+                if old_libs[name].get("sections", {}).get(section, {}).get("file_bytes", 0)
+                != new_libs[name].get("sections", {}).get(section, {}).get("file_bytes", 0)
+            }
+            for name in sorted(set(old_libs) & set(new_libs))
         },
         "native_dependency_changes": {
             name: {

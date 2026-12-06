@@ -126,15 +126,45 @@ class NeckoArchiveComparisonTests(unittest.TestCase):
             output = ("Dynamic section at offset 0x100 contains 2 entries:\n"
                       " 0x1 (NEEDED) Shared library: [libc.so]\n"
                       " 0x1 (NEEDED) Shared library: [libm.so]\n")
-            with patch.object(compare.subprocess, "run",
-                              return_value=subprocess.CompletedProcess([], 0, output, "")) as run:
+            sections = (
+                "  [ 0]                   NULL            00000000 000000 000000 00 0 0 0\n"
+                "  [ 1] .text PROGBITS 0000000000001000 001000 000100 00 AX 0 0 16\n"
+                "  [ 2] .bss NOBITS 0000000000002000 002000 000040 00 WA 0 0 8\n"
+            )
+            with patch.object(compare.subprocess, "run", side_effect=[
+                subprocess.CompletedProcess([], 0, output, ""),
+                subprocess.CompletedProcess([], 0, sections, ""),
+            ]) as run:
                 result = compare.inspect_dependencies(aar, [name])
             self.assertEqual(result[name]["needed"], ["libc.so", "libm.so"])
             self.assertEqual(result[name]["bytes"], 7)
-            self.assertEqual(run.call_args.args[0][:2], ["readelf", "-dW"])
+            self.assertEqual(run.call_args_list[0].args[0][:2], ["readelf", "-dW"])
+            self.assertEqual(run.call_args_list[1].args[0][:2], ["readelf", "-SW"])
+            self.assertEqual(result[name]["sections"][".text"]["file_bytes"], 256)
+            self.assertEqual(result[name]["sections"][".bss"]["file_bytes"], 0)
+            self.assertEqual(result[name]["sections"][".bss"]["bytes"], 64)
             with patch.object(compare, "MAX_LIBRARY_BYTES", 1):
                 with self.assertRaisesRegex(ValueError, "inspection limit"):
                     compare.inspect_dependencies(aar, [name])
+
+    def test_native_section_deltas(self):
+        old = {
+            "source_revision": "a" * 40, "source_lock_sha256": "b" * 64,
+            "module_sha256": "c" * 64, "size": {"aar_bytes": 1000},
+            "native_libraries": {"libxul": {"sections": {
+                ".text": {"file_bytes": 400}, ".rodata": {"file_bytes": 100},
+                ".bss": {"file_bytes": 0}}}},
+        }
+        new = {
+            **old, "size": {"aar_bytes": 850},
+            "native_libraries": {"libxul": {"sections": {
+                ".text": {"file_bytes": 300}, ".rodata": {"file_bytes": 100},
+                ".data": {"file_bytes": 20}}}},
+        }
+        with patch.object(compare, "inspect", side_effect=[old, new]):
+            report = compare.compare(None, None, None, None)
+        self.assertEqual(report["native_section_changes"]["libxul"],
+                         {".text": 100, ".data": -20})
 
     def test_rejects_unqualified_provenance(self):
         with tempfile.TemporaryDirectory() as folder:

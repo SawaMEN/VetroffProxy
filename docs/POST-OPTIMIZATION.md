@@ -285,3 +285,31 @@ inspection and no resource extraction or modification. Add tests for
 inventory, limits and group deltas. Both corrected native builds were
 still compiling at inspection, and all three regular CI workflows at
 00e7560 passed. No source-builder changes or additional builds.
+
+### Native ELF section measurements
+
+Reopened the exact baseline AAR locally and ran GNU readelf -SW on libxul.so.
+The 210,142,256-byte ELF contains 31 section headers, with no .debug_* or
+.symtab section. Largest measured file-backed sections:
+
+| Section | Bytes | Share of ELF |
+| --- | ---: | ---: |
+| .text | 140,149,184 | 66.69% |
+| .rodata | 32,520,955 | 15.48% |
+| .eh_frame | 24,318,532 | 11.57% |
+| .eh_frame_hdr | 4,180,084 | 1.99% |
+| .data.rel.ro | 7,242,656 | 3.45% |
+
+Unwind tables are not disposable debug information; removing them could
+break unwinding and exception handling. Keep them intact. Prioritize
+source-level code reduction and measured compiler optimization, not another
+strip pass. At the pinned revision toolkit/library/moz.build links JS,
+gkcodecs and lgpllibs into the XUL build graph; toolkit/moz.configure
+supports webspeech/accessibility flags and PDF.js minification, not a
+verified standalone network-only profile. The Android package manifest
+includes PDF.js unconditionally. These are investigation candidates, not
+approved removals. The comparator now collects file-backed ELF sections
+and deltas (NOBITS counts zero file bytes), retaining the existing
+readelf dependency analysis. Add fixture coverage and delta tests.
+All five CI workflows at 7513cd9 passed. Compact and Lite still compile;
+no source-builder changes or additional builds in this checkpoint.
