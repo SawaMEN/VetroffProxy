@@ -11,12 +11,9 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.system.ErrnoException;
 import android.system.Os;
-import org.mozilla.gecko.GeckoThread;
 import org.mozilla.gecko.EventDispatcher;
 import org.mozilla.gecko.util.GeckoBundle;
 import org.mozilla.geckoview.GeckoResult;
-import org.mozilla.geckoview.GeckoRuntime;
-import org.mozilla.geckoview.GeckoRuntimeSettings;
 
 /**
  * Experimental process-lifetime owner of the pinned GeckoView runtime.
@@ -25,45 +22,22 @@ import org.mozilla.geckoview.GeckoRuntimeSettings;
  */
 public final class NeckoRuntimeHost {
     private static boolean claimed;
-    private GeckoRuntime runtime;
     private Context applicationContext;
     private boolean transportClaimed;
     private volatile String transportCheckpoint = "not-dispatched";
-    private boolean shutdownRequested;
-    private final RuntimeLifecycle lifecycle = new RuntimeLifecycle();
+    private final GeckoRuntimeEngine engine = new GeckoRuntimeEngine(
+            NeckoRuntimeHost::requireMainThread);
     private final Handler lifecycleHandler = new Handler(Looper.getMainLooper());
-    private static final long LIFECYCLE_POLL_MS = 250;
+    private final RuntimeHostControl<Context> control = new RuntimeHostControl<>(
+            engine, new RuntimeHostControl.Scheduler() {
+                @Override public void cancel(Runnable action) {
+                    lifecycleHandler.removeCallbacks(action);
+                }
 
-    // Observe transitional states even when the Activity is stopped or no
-    // host code polls state(). No periodic work remains in stable states.
-    private final Runnable lifecycleTick = new Runnable() {
-        @Override public void run() {
-            try {
-                state();
-            } catch (RuntimeException | LinkageError failure) {
-                lifecycle.fail();
-                requestFailureCleanup();
-            }
-            scheduleLifecycleTick();
-        }
-    };
-
-    private void scheduleLifecycleTick() {
-        lifecycleHandler.removeCallbacks(lifecycleTick);
-        if (lifecycle.needsMonitoring()) {
-            lifecycleHandler.postDelayed(lifecycleTick, LIFECYCLE_POLL_MS);
-        }
-    }
-
-    private void requestFailureCleanup() {
-        if (runtime != null && !shutdownRequested) {
-            try {
-                stop();
-            } catch (IllegalStateException failure) {
-                // stop() records failure. Never retry ambiguous shutdown.
-            }
-        }
-    }
+                @Override public void postDelayed(Runnable action, long delayMs) {
+                    lifecycleHandler.postDelayed(action, delayMs);
+                }
+            }, SystemClock::elapsedRealtime, NeckoRuntimeHost::requireMainThread);
 
     private static void requireMainThread() {
         if (Looper.myLooper() != Looper.getMainLooper()) {
@@ -77,7 +51,7 @@ public final class NeckoRuntimeHost {
      */
     public void start(Context context) {
         requireMainThread();
-        if (claimed || !lifecycle.state().equals("idle")) {
+        if (claimed || !control.state().equals("idle")) {
             throw new IllegalStateException("Gecko runtime already claimed");
         }
         Context application = context.getApplicationContext();
@@ -86,67 +60,17 @@ public final class NeckoRuntimeHost {
         }
         claimed = true;
         applicationContext = application;
-        lifecycle.start(SystemClock.elapsedRealtime());
-        try {
-            GeckoRuntimeSettings settings = new GeckoRuntimeSettings.Builder()
-                    .remoteDebuggingEnabled(false)
-                    .consoleOutput(false)
-                    .build();
-            runtime = GeckoRuntime.create(application, settings);
-            runtime.setDelegate(() -> {
-                requireMainThread();
-                runtime = null;
-                lifecycle.shutdown();
-                scheduleLifecycleTick();
-            });
-            scheduleLifecycleTick();
-        } catch (RuntimeException | LinkageError failure) {
-            lifecycle.fail();
-            requestFailureCleanup();
-            scheduleLifecycleTick();
-            throw new IllegalStateException("Gecko runtime initialization failed");
-        }
+        control.start(application);
     }
 
     /** Native JNI and frontend readiness, not readiness to relay VPN traffic. */
     public String state() {
-        requireMainThread();
-        if (lifecycle.state().equals("idle")) {
-            return "idle";
-        }
-        lifecycle.observe(GeckoThread.isState(GeckoThread.State.RUNNING),
-                GeckoThread.isState(GeckoThread.State.CORRUPT_APK)
-                        || GeckoThread.isState(GeckoThread.State.EXITED)
-                        || GeckoThread.isState(GeckoThread.State.EXITING)
-                        || GeckoThread.isState(GeckoThread.State.RESTARTING),
-                SystemClock.elapsedRealtime());
-        // A polled startup timeout or terminal native failure must not
-        // leave a live runtime awaiting another manual stop request.
-        if (lifecycle.state().equals("failed")) {
-            requestFailureCleanup();
-        }
-        if (!lifecycle.needsMonitoring()) {
-            lifecycleHandler.removeCallbacks(lifecycleTick);
-        }
-        return lifecycle.state();
+        return control.state();
     }
 
     /** No new runtime or tunnel may be created after this request. */
     public void stop() {
-        requireMainThread();
-        if (runtime == null || shutdownRequested
-                || !lifecycle.requestStop(SystemClock.elapsedRealtime())) {
-            return;
-        }
-        shutdownRequested = true;
-        try {
-            runtime.shutdown();
-        } catch (RuntimeException | LinkageError failure) {
-            lifecycle.fail();
-            throw new IllegalStateException("Gecko runtime shutdown failed");
-        } finally {
-            scheduleLifecycleTick();
-        }
+        control.stop();
     }
 
     /**
@@ -155,19 +79,19 @@ public final class NeckoRuntimeHost {
      */
     public NeckoLoopbackSmoke newLoopbackSmoke() {
         requireMainThread();
-        if (!state().equals("runtime-ready") || runtime == null) {
+        if (!state().equals("runtime-ready") || !engine.exists()) {
             throw new IllegalStateException("Gecko runtime not ready");
         }
-        return new NeckoLoopbackSmoke(runtime);
+        return new NeckoLoopbackSmoke(engine.runtime());
     }
 
     /** Create a finite local streaming diagnostic on the main thread. */
     public NeckoStreamSmoke newStreamSmoke() {
         requireMainThread();
-        if (!state().equals("runtime-ready") || runtime == null) {
+        if (!state().equals("runtime-ready") || !engine.exists()) {
             throw new IllegalStateException("Gecko runtime not ready");
         }
-        return new NeckoStreamSmoke(runtime);
+        return new NeckoStreamSmoke(engine.runtime());
     }
 
     /**
@@ -177,7 +101,7 @@ public final class NeckoRuntimeHost {
      */
     public GeckoResult<GeckoBundle> queryModuleInfo() {
         requireMainThread();
-        if (!state().equals("runtime-ready") || runtime == null) {
+        if (!state().equals("runtime-ready") || !engine.exists()) {
             throw new IllegalStateException("Gecko runtime not ready");
         }
         return EventDispatcher.getInstance().queryBundle("Vetroff:ModuleInfo");
@@ -193,7 +117,7 @@ public final class NeckoRuntimeHost {
         requireMainThread();
         transportCheckpoint = "checking-host";
         if (config == null || transportClaimed || !state().equals("runtime-ready")
-                || runtime == null || Build.VERSION.SDK_INT < 28
+                || !engine.exists() || Build.VERSION.SDK_INT < 28
                 || !Application.getProcessName().equals(
                         applicationContext.getPackageName() + ":vetroff_necko")) {
             transportCheckpoint = "host-rejected";
@@ -242,7 +166,7 @@ public final class NeckoRuntimeHost {
     public GeckoResult<GeckoBundle> stopTransport() {
         requireMainThread();
         transportCheckpoint = "checking-stop";
-        if (!transportClaimed || runtime == null || !state().equals("runtime-ready")) {
+        if (!transportClaimed || !engine.exists() || !state().equals("runtime-ready")) {
             transportCheckpoint = "stop-host-rejected";
             throw new IllegalStateException("Transport not started");
         }
@@ -254,7 +178,7 @@ public final class NeckoRuntimeHost {
     /** Native delegate confirmation, independent of the retained failure state. */
     public boolean shutdownConfirmed() {
         requireMainThread();
-        return runtime == null && lifecycle.shutdownConfirmed();
+        return control.shutdownConfirmed();
     }
 
     /** Explicitly unavailable until the native transport and VPN gates pass. */

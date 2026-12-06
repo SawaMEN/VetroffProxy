@@ -108,6 +108,15 @@ jobs:
             android/necko-host/src/main/java/com/vetroff/necko/ListenerWorkerControl.java \
             android/necko-host/src/test/java/com/vetroff/necko/ListenerWorkerControlTest.java
           java -cp build/listener-worker-test com.vetroff.necko.ListenerWorkerControlTest
+      - name: Test embedding-independent runtime host
+        run: |
+          set -euo pipefail
+          mkdir -p build/runtime-host-test
+          javac --release 8 -d build/runtime-host-test \
+            android/necko-host/src/main/java/com/vetroff/necko/RuntimeLifecycle.java \
+            android/necko-host/src/main/java/com/vetroff/necko/RuntimeHostControl.java \
+            android/necko-host/src/test/java/com/vetroff/necko/RuntimeHostControlTest.java
+          java -cp build/runtime-host-test com.vetroff.necko.RuntimeHostControlTest
       - name: Test experimental dual-stack route plan
         run: |
           set -euo pipefail

@@ -151,3 +151,19 @@ retry after ambiguous shutdown. Seven pure JVM scenarios exercise the
 new boundary. No native build profile, wire protocol or public constructor
 changes. GeckoRuntime startup and the native Gecko embedding remain
 coupled; this is not a standalone native library.
+
+### Native engine initialization boundary
+
+At dbd3d1f all six workflows passed, including the listener worker JVM
+fixture and integrated consumer compile. Extract owner-thread lifecycle
+policy into RuntimeHostControl with an engine interface, scheduler and
+monotonic clock. GeckoRuntimeEngine is the current implementation; the
+public NeckoRuntimeHost keeps its process-wide claim, Android checks,
+identity marker, event dispatch and compatibility diagnostics. Preserve
+native shutdown acknowledgement and failure cleanup, main-thread
+ownership, 250ms transition-only polling, 30s/10s lifecycle deadlines
+and no retry after ambiguous shutdown. Six JVM scenarios cover normal
+startup/stop, partial startup failure, startup timeout, unexpected exit,
+shutdown timeout and shutdown failure. This provides a replaceable engine
+boundary but still ships GeckoView and libxul; no standalone native
+backend or measured size gain is claimed.
