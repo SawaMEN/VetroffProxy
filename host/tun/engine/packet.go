@@ -98,5 +98,5 @@ func ServePacketsBackend(ctx context.Context, device PacketDevice, mtu uint32, c
 	defer ep.Close()
 	return serveLink(ctx, ep, client, enableUDP, dns, activate, func(ctx context.Context) error {
 		return pumpPackets(ctx, ep, device)
-	})
+	}, nil)
 }

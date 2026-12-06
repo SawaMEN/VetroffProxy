@@ -30,7 +30,7 @@ func ServeBackendWithTraffic(parent context.Context, fd int, mtu uint32, client 
 	if err != nil {
 		return err
 	}
-	return serveLinkWithTraffic(parent, ep, client, enableUDP, dns, activate, func(ctx context.Context) error {
+	return serveLink(parent, ep, client, enableUDP, dns, activate, func(ctx context.Context) error {
 		<-ctx.Done()
 		return nil
 	}, traffic)

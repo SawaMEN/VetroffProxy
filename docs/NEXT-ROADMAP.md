@@ -470,3 +470,15 @@ route-plan tests and provenance verification. Run the integrated JAR build
 on main using the existing verified module input and exact-revision TUN
 build; the native input artifact must still be available. Do not remove
 core or host adapter APIs in this cleanup.
+
+## Legacy cleanup: unify internal relay entry points
+
+All nine CI workflows for 9a8dad9 passed, including the integrated Android
+JAR and both AARs. Remove redundant private relay wrappers and route the
+portable and Linux stacks through the same optional-traffic implementation.
+Keep exported host interfaces and counter schema unchanged. Remove the
+retired legacy APK native-input selector mode; explicit verified run IDs
+and exact-head auto selection remain supported. Public compatibility APIs,
+transport modes and historical evidence are not removed merely because they
+predate the current build. This is a scoped cleanup, not a whole-tree
+unused-code proof or a measured performance/size improvement.

@@ -875,3 +875,11 @@ socket and eight 1200-byte request/reply exchanges. Private destinations
 are enabled only in the isolated test fixture. This covers the Go server
 and client path, not Necko on a public IPv6 network. Public IPv6 validation
 is deferred; no production guarantee or leak qualification is implied.
+
+## Native input selector cleanup
+
+The retired APK's `legacy` native input selection is no longer accepted by
+`scripts/select_necko_android_input.sh`. The integrated JAR uses a verified
+module-enabled AAR and the TUN AAR; numeric run IDs and exact-head auto
+selection remain unchanged. Historical legacy APK instructions above are
+archival. Existing SDK compatibility methods remain supported.

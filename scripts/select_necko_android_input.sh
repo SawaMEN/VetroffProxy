@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Resolve a successful PR input from the exact tested head, or an explicit run.
+# Resolve a successful native input from the exact tested head, or an explicit run.
 # The workflow still verifies the actual module/AAR digest before packaging.
 set -euo pipefail
 workflow="$1"
@@ -7,10 +7,6 @@ selected="$2"
 key="$3"
 if [[ "$workflow" != necko-android-experiment.yml && "$workflow" != android-tun.yml ]]; then
   exit 1
-fi
-if [[ "$selected" == legacy && "$workflow" == necko-android-experiment.yml ]]; then
-  echo "$key=legacy" >> "$GITHUB_ENV"
-  exit 0
 fi
 if [[ "$selected" != auto && ! "$selected" =~ ^[0-9]+$ ]]; then
   echo "Invalid native input run"

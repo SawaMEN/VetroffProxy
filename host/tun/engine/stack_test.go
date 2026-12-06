@@ -35,7 +35,7 @@ func TestRelayTCPCancel(t *testing.T) {
 	defer cancel()
 	done := make(chan struct{})
 	go func() {
-		relayTCP(ctx, a, c)
+		relayTCP(ctx, a, c, flowTraffic{})
 		close(done)
 	}()
 	cancel()

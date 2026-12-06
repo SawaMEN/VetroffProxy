@@ -47,11 +47,7 @@ func take(slots chan struct{}) bool {
 }
 
 // relayTCP preserves TCP half-close, and cancellation closes both directions.
-func relayTCP(ctx context.Context, local, remote net.Conn) {
-	relayTCPWithTraffic(ctx, local, remote, flowTraffic{})
-}
-
-func relayTCPWithTraffic(ctx context.Context, local, remote net.Conn, traffic flowTraffic) {
+func relayTCP(ctx context.Context, local, remote net.Conn, traffic flowTraffic) {
 	stop := context.AfterFunc(ctx, func() {
 		local.Close()
 		remote.Close()
@@ -83,11 +79,7 @@ func relayTCPWithTraffic(ctx context.Context, local, remote net.Conn, traffic fl
 
 // A connected UDP endpoint has exactly one numeric destination. Keep the
 // streaming association alive in both directions until idle or canceled.
-func relayUDP(ctx context.Context, local *gonet.UDPConn, client Backend, dst netip.AddrPort) {
-	relayUDPWithTraffic(ctx, local, client, dst, flowTraffic{})
-}
-
-func relayUDPWithTraffic(ctx context.Context, local *gonet.UDPConn, client Backend, dst netip.AddrPort, traffic flowTraffic) {
+func relayUDP(ctx context.Context, local *gonet.UDPConn, client Backend, dst netip.AddrPort, traffic flowTraffic) {
 	defer local.Close()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -181,11 +173,7 @@ func configureStack(s *stack.Stack, ep stack.LinkEndpoint) error {
 
 // serveLink owns the stack; the platform adapter owns its packet device.
 // run is invoked only after stack and routes are ready and must honor ctx.
-func serveLink(parent context.Context, ep stack.LinkEndpoint, client Backend, enableUDP bool, dns DNSPolicy, activate func(context.Context) (func() error, error), run func(context.Context) error) error {
-	return serveLinkWithTraffic(parent, ep, client, enableUDP, dns, activate, run, nil)
-}
-
-func serveLinkWithTraffic(parent context.Context, ep stack.LinkEndpoint, client Backend, enableUDP bool, dns DNSPolicy, activate func(context.Context) (func() error, error), run func(context.Context) error, traffic *TrafficStats) (result error) {
+func serveLink(parent context.Context, ep stack.LinkEndpoint, client Backend, enableUDP bool, dns DNSPolicy, activate func(context.Context) (func() error, error), run func(context.Context) error, traffic *TrafficStats) (result error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	s := stack.New(stack.Options{
@@ -221,7 +209,7 @@ func serveLinkWithTraffic(parent context.Context, ep stack.LinkEndpoint, client 
 			if dialErr != nil {
 				return
 			}
-			relayTCPWithTraffic(ctx, local, remote, traffic.flow(dst, false))
+			relayTCP(ctx, local, remote, traffic.flow(dst, false))
 		}()
 	})
 	s.SetTransportProtocolHandler(tcp.ProtocolNumber, tcpForward.HandlePacket)
@@ -246,7 +234,7 @@ func serveLinkWithTraffic(parent context.Context, ep stack.LinkEndpoint, client 
 			}
 			go func() {
 				defer func() { <-slots }()
-				relayUDPWithTraffic(ctx, gonet.NewUDPConn(&queue, e), client, dns.target(dst), traffic.flow(dst, true))
+				relayUDP(ctx, gonet.NewUDPConn(&queue, e), client, dns.target(dst), traffic.flow(dst, true))
 			}()
 			return true
 		})
