@@ -523,3 +523,12 @@ these savings. Reuse a single ABI/binding verifier for both AARs and
 publish JSON size manifests with every build. Retain archive CRC checks,
 consumer compilation and release checksums. No dependency or public
 API is removed without evidence that it is unnecessary.
+
+## Native size experiment: compact GeckoView
+
+Retain the tested baseline and introduce a separate compact configuration
+using the pinned Mozilla-supported -Os and disable-webrtc options. Record
+build profile and archive component sizes; isolate experimental artifacts
+and reject compact provenance in the existing integration build. This is
+an experimental candidate, not an accepted size reduction or device-tested
+runtime. Review actual compile results before further native pruning.

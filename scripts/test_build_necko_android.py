@@ -29,6 +29,32 @@ class AndroidNeckoBuildTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 android.mozconfig(path, jobs)
 
+    def test_compact_profile_is_explicit(self):
+        path = Path("/tmp/gecko-android")
+        baseline = android.mozconfig(path, 4)
+        compact = android.mozconfig(path, 4, "compact")
+        self.assertNotIn("--disable-webrtc", baseline)
+        self.assertNotIn("--enable-optimize=-Os", baseline)
+        self.assertEqual(compact, baseline +
+                         "ac_add_options --enable-optimize=-Os\n"
+                         "ac_add_options --disable-webrtc\n")
+        with self.assertRaisesRegex(ValueError, "unknown"):
+            android.mozconfig(path, 4, "invalid")
+
+    def test_archive_size_report(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "gecko.aar"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("classes.jar", b"api")
+                archive.writestr("jni/arm64-v8a/libxul.so", b"x" * 64)
+                archive.writestr("assets/omni.ja", b"resource")
+            report = android.archive_size_report(path)
+            self.assertEqual(report["aar_bytes"], path.stat().st_size)
+            self.assertEqual(report["uncompressed_entry_bytes"], 75)
+            self.assertEqual(report["compressed_entry_bytes"], 75)
+            self.assertEqual(report["largest_entries"][0]["name"],
+                             "jni/arm64-v8a/libxul.so")
+
     def test_prepare_only_does_not_invoke_native_build(self):
         with tempfile.TemporaryDirectory() as folder:
             source = Path(folder) / "source"
@@ -44,6 +70,7 @@ class AndroidNeckoBuildTests(unittest.TestCase):
             import json
             report = json.loads((out / "provenance.json").read_text())
             self.assertEqual(report["status"], "source-prepared")
+            self.assertEqual(report["build_profile"], "baseline")
             self.assertFalse(report["proxy_runtime_qualified"])
 
     def test_native_build_rejects_stale_object_directory(self):

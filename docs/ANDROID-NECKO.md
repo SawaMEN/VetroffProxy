@@ -883,3 +883,21 @@ The retired APK's `legacy` native input selection is no longer accepted by
 module-enabled AAR and the TUN AAR; numeric run IDs and exact-head auto
 selection remain unchanged. Historical legacy APK instructions above are
 archival. Existing SDK compatibility methods remain supported.
+
+## Compact Android GeckoView experiment
+
+The known module-enabled baseline CI archive (run 47553833180, artifact
+15949774167) is 97668702 bytes as a GitHub artifact ZIP. This is not the
+exact AAR size. The pinned Mozilla source defines the optimize option in
+`build/moz.configure/toolchain.configure` and WebRTC configuration in
+`toolkit/moz.configure`. The optional `--profile compact` adds `-Os` and
+`--disable-webrtc`. Baseline mozconfig is unchanged. The protocol uses
+Necko HTTP/TLS, not WebRTC peer connections; whether GeckoView compiles
+and initializes without WebRTC still needs verification. No manual
+library/resource deletion, patch or TLS configuration change. Compact
+builds use separately named artifacts and provenance, and the current
+integration verifier rejects compact provenance. Main pushes touching the
+Android builder trigger compact experiments; manual runs can select either
+profile. Record exact AAR and the 20 largest compressed entries in
+provenance. Do not promote compact until compilation, API and runtime
+compatibility and performance have been evaluated.

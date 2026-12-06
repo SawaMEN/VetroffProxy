@@ -36,6 +36,11 @@ class SmokeModuleTests(unittest.TestCase):
             }
             manifest.write_text(json.dumps(record))
             check.verify(aar, manifest)
+            record["build_profile"] = "compact"
+            manifest.write_text(json.dumps(record))
+            with self.assertRaisesRegex(ValueError, "provenance"):
+                check.verify(aar, manifest)
+            record["build_profile"] = "baseline"
             record["embedded_module"]["bridge_schema"] = 2
             manifest.write_text(json.dumps(record))
             with self.assertRaisesRegex(ValueError, "provenance"):

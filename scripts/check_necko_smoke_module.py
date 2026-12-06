@@ -11,6 +11,7 @@ def verify(aar, provenance):
     record = json.loads(provenance.read_text(encoding="utf-8"))
     embedded = record.get("embedded_module", {})
     if (record.get("target_platform") != "android-arm64"
+            or record.get("build_profile", "baseline") != "baseline"
             or record.get("source_revision") != build_necko.load_lock()["revision"]
             or record.get("source_lock_sha256") != build_necko.sha256(build_necko.LOCK)
             or record.get("status") != "archive-checked-not-runtime-tested"

@@ -14,20 +14,28 @@ import stage_necko_android_module as runtime_module
 
 
 TARGET = "android-arm64"
+BUILD_PROFILES = ("baseline", "compact")
 
 
-def mozconfig(objdir, jobs):
+def mozconfig(objdir, jobs, profile="baseline"):
+    if profile not in BUILD_PROFILES:
+        raise ValueError("unknown Android Gecko build profile")
     if not re.fullmatch(r"[/A-Za-z0-9_.-]+", str(objdir)):
         raise ValueError("Gecko object path must not contain shell metacharacters")
     if not 1 <= jobs <= 16:
         raise ValueError("Gecko jobs must be between 1 and 16")
+    extra = ""
+    if profile == "compact":
+        # Experimental: trade compiler optimization level and unused browser
+        # WebRTC functionality for size, not transport security or features.
+        extra = "ac_add_options --enable-optimize=-Os\nac_add_options --disable-webrtc\n"
     return f"""mk_add_options MOZ_OBJDIR={objdir}
 mk_add_options MOZ_MAKE_FLAGS=-j{jobs}
 ac_add_options --enable-project=mobile/android
 ac_add_options --target=aarch64-linux-android
 ac_add_options --disable-debug
 ac_add_options --disable-debug-symbols
-"""
+{extra}"""
 
 
 def inspect_aar(path):
@@ -58,11 +66,29 @@ def inspect_aar(path):
         return sorted(libraries)
 
 
-def build(source, out, jobs, prepare_only, include_runtime_module=False):
+def archive_size_report(path):
+    """Measure ZIP components without changing the Mozilla archive."""
+    with zipfile.ZipFile(path) as aar:
+        entries = [
+            {"name": info.filename, "bytes": info.file_size,
+             "compressed_bytes": info.compress_size}
+            for info in aar.infolist() if not info.is_dir()
+        ]
+    entries.sort(key=lambda entry: (-entry["compressed_bytes"], entry["name"]))
+    return {
+        "aar_bytes": path.stat().st_size,
+        "uncompressed_entry_bytes": sum(entry["bytes"] for entry in entries),
+        "compressed_entry_bytes": sum(entry["compressed_bytes"] for entry in entries),
+        "largest_entries": entries[:20],
+    }
+
+
+def build(source, out, jobs, prepare_only, include_runtime_module=False,
+          profile="baseline"):
     source, out = source.resolve(), out.resolve()
     if out == source or out.is_relative_to(source):
         raise ValueError("keep build configuration outside the source checkout")
-    config_text = mozconfig(out / "obj", jobs)
+    config_text = mozconfig(out / "obj", jobs, profile)
     if not prepare_only and (out / "obj").exists():
         raise ValueError("use a fresh Android object directory for native compilation")
     lock = build_necko.load_lock()
@@ -84,6 +110,7 @@ def build(source, out, jobs, prepare_only, include_runtime_module=False):
     provenance = {
         "schema": 1,
         "target_platform": TARGET,
+        "build_profile": profile,
         "source_revision": lock["revision"],
         "source_lock_sha256": build_necko.sha256(build_necko.LOCK),
         "mozconfig_sha256": build_necko.sha256(config),
@@ -134,6 +161,7 @@ def build(source, out, jobs, prepare_only, include_runtime_module=False):
     archive = packaged
     provenance["aar"] = {"name": archive.name,
                          "sha256": build_necko.sha256(archive)}
+    provenance["size_report"] = archive_size_report(archive)
     provenance["status"] = "archive-checked-not-runtime-tested"
     record()
     print(archive)
@@ -147,8 +175,10 @@ def main():
     parser.add_argument("--prepare-only", action="store_true")
     parser.add_argument("--include-runtime-module", action="store_true",
                         help="stage the experimental internal Gecko module without autostart")
+    parser.add_argument("--profile", choices=BUILD_PROFILES, default="baseline")
     args = parser.parse_args()
-    build(args.source, args.out, args.jobs, args.prepare_only, args.include_runtime_module)
+    build(args.source, args.out, args.jobs, args.prepare_only,
+          args.include_runtime_module, args.profile)
 
 
 if __name__ == "__main__":
