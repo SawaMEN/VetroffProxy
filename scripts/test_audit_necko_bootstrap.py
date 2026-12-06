@@ -28,7 +28,9 @@ class BootstrapAuditTests(unittest.TestCase):
 
     def test_reordered_anchor_rejected(self):
         files = self.fixture()
-        name, path, anchors = audit.CONTRACT[-3]
+        name, path, anchors = next(
+            item for item in audit.CONTRACT if item[0] == "one-shot-bootstrap")
+        self.assertGreater(len(anchors), 1)
         files[path] = "\n".join(reversed(anchors))
         with self.assertRaisesRegex(ValueError, name):
             audit.inspect_contract(files.__getitem__)

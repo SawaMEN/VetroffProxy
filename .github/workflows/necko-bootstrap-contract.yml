@@ -1,0 +1,67 @@
+name: Necko bootstrap source contract
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/audit_necko_bootstrap.py'
+      - 'scripts/test_audit_necko_bootstrap.py'
+      - 'scripts/build_necko.py'
+      - 'experiments/firefox-necko/gecko.lock.json'
+      - 'experiments/firefox-necko/patches/**'
+      - '.github/workflows/necko-bootstrap-contract.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: vetroff
+          persist-credentials: false
+      - name: Test contract and resolve pinned source
+        id: lock
+        working-directory: vetroff
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts -p 'test_audit_necko_bootstrap.py' -v
+          python3 - <<'PY'
+          import os, sys
+          sys.path.insert(0, "scripts")
+          import build_necko
+          lock = build_necko.load_lock()
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write("revision=" + lock["revision"] + "\n")
+          PY
+      - uses: actions/checkout@v4
+        with:
+          repository: mozilla-firefox/firefox
+          ref: ${{ steps.lock.outputs.revision }}
+          path: gecko
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoRuntime.java
+            /mobile/android/geckoview/src/main/java/org/mozilla/gecko/GeckoThread.java
+            /mobile/android/geckoview/src/main/java/org/mozilla/gecko/mozglue/GeckoLoader.java
+            /mozglue/android/APKOpen.cpp
+            /toolkit/xre/Bootstrap.cpp
+            /xpcom/build/moz.build
+            /netwerk/build/moz.build
+            /js/xpconnect/shell/moz.build
+      - name: Audit exact committed source
+        working-directory: vetroff
+        run: |
+          python3 scripts/audit_necko_bootstrap.py --source ../gecko --out ../bootstrap-contract.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: necko-bootstrap-source-contract
+          path: bootstrap-contract.json
+          if-no-files-found: error
+          retention-days: 30

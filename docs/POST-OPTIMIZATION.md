@@ -444,3 +444,36 @@ owner-thread initialization, profile/resource discovery, event-loop
 ownership, transport-module activation and bounded terminal shutdown.
 Keep this target separate from current GeckoView integration; no new
 native compilation or consumer release change in this checkpoint.
+
+### Bootstrap source contract verified against the locked revision
+
+At 7f63784, four of five workflows passed. Tests run 47678680046
+reported 275 Python tests, one failure and one skip: the reordered-anchor
+fixture chose the single-anchor xpcom-link group via a negative index.
+Select the named one-shot-bootstrap group and assert it contains more
+than one anchor before reversing it. No change to the checker itself.
+
+Independently fetch all eight source files at the locked Mozilla revision
+and evaluate the ten ordered anchor sets: all ten match, covering 41
+anchors. Record source locations in the table below. This verifies the
+lexical contract against real source, not a complete runtime dependency
+closure. The automated source-contract workflow checks out the pinned
+revision using sparse checkout and publishes the actual audit JSON.
+No native compiler or modified Mozilla build is needed for this gate.
+
+| Contract | Lines in pinned source |
+| --- | --- |
+| runtime-init | 553, 565, 573, 578 |
+| runtime-shutdown | 715, 720, 726 |
+| native-libraries | 306, 307, 308, 309 |
+| native-thread | 424, 425, 426, 483, 488, 496, 514, 519, 523 |
+| jni-loader | 107, 222, 233, 380, 389, 419 |
+| xul-bootstrap | 187, 195, 218, 371, 390, 399, 425, 445 |
+| one-shot-bootstrap | 119, 120, 121 |
+| xpcom-link | 83 |
+| necko-link | 19 |
+| xpcshell-link | 5 |
+
+A native entry point is not implemented yet; establish its initialization
+and shutdown contract before introducing an alternative engine. Existing
+Compact and Baseline paths are unchanged.
