@@ -106,10 +106,10 @@ func (c *Client) OpenUDP(ctx context.Context) (*UDPConn, error) {
 				u.fail(err)
 				return
 			}
-			if !u.guard.matches(wire) {
+			p, err := udpproto.Parse(wire)
+			if err != nil || !u.guard.matchesPacket(p) {
 				continue
 			}
-			p, _ := udpproto.Parse(wire)
 			select {
 			case u.queue <- Datagram{Address: p.Target(), Payload: p.Data}:
 			case <-u.closed:

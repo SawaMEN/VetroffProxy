@@ -14,16 +14,22 @@ import (
 // local client never performs DNS to validate a reply.
 const maxUDPReplyDestinations = 64
 
+type udpReplyDestination struct {
+	host string
+	port uint16
+	ip   netip.Addr // Invalid for upstream-resolved hostnames.
+}
+
 type udpReplyGuard struct {
 	mu       sync.RWMutex
-	requests []udpproto.Packet // Only Host/Port fields are stored, never Data.
+	requests []udpReplyDestination // Never retain datagram payloads.
 }
 
 func (g *udpReplyGuard) remember(request udpproto.Packet) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for _, existing := range g.requests {
-		if existing.Host == request.Host && existing.Port == request.Port {
+		if existing.host == request.Host && existing.port == request.Port {
 			return
 		}
 	}
@@ -31,7 +37,8 @@ func (g *udpReplyGuard) remember(request udpproto.Packet) {
 		copy(g.requests, g.requests[1:])
 		g.requests = g.requests[:maxUDPReplyDestinations-1]
 	}
-	g.requests = append(g.requests, udpproto.Packet{Host: request.Host, Port: request.Port})
+	ip, _ := netip.ParseAddr(request.Host)
+	g.requests = append(g.requests, udpReplyDestination{host: request.Host, port: request.Port, ip: ip})
 }
 
 func (g *udpReplyGuard) matches(wire []byte) bool {
@@ -39,15 +46,26 @@ func (g *udpReplyGuard) matches(wire []byte) bool {
 	if err != nil {
 		return false
 	}
+	return g.matchesPacket(reply)
+}
+
+// matchesPacket accepts a decoded packet so the SDK does not parse a reply
+// again after validation. Cache request addresses at admission, not per reply.
+func (g *udpReplyGuard) matchesPacket(reply udpproto.Packet) bool {
 	// Numeric reply origin is mandatory, including for requests that used
 	// an upstream-resolved hostname.
-	if ip, err := netip.ParseAddr(reply.Host); err != nil || ip.Zone() != "" {
+	origin, err := netip.ParseAddr(reply.Host)
+	if err != nil || origin.Zone() != "" {
 		return false
 	}
+	origin = origin.Unmap()
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 	for _, request := range g.requests {
-		if udpReplyMatchesRequest(request, reply) {
+		if request.port != reply.Port {
+			continue
+		}
+		if !request.ip.IsValid() || (request.ip.Zone() == "" && request.ip.Unmap() == origin) {
 			return true
 		}
 	}

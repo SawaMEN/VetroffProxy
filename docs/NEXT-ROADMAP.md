@@ -482,3 +482,16 @@ and exact-head auto selection remain supported. Public compatibility APIs,
 transport modes and historical evidence are not removed merely because they
 predate the current build. This is a scoped cleanup, not a whole-tree
 unused-code proof or a measured performance/size improvement.
+
+## UDP reply processing cleanup and allocation reduction
+
+Parse each SDK reply once instead of decoding again after guard validation.
+Cache numeric request addresses when adding a destination, preserving the
+bounded 64-destination FIFO, strict numeric response origin, port matching,
+IPv4-mapped normalization, hostname behavior and scoped-address rejection.
+Reuse reader-owned scratch for each multinode UDP download worker; never
+share it with an asynchronous queue or the application SDK. Add regression
+coverage comparing the guard against the previous matching predicate,
+malformed frames, duplicate requests and bounded eviction. No change to
+wire format, public API, trust or capacity policy. Benchmark actual gains
+before reporting performance or memory savings.

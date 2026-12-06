@@ -111,8 +111,11 @@ func (c *Client) handleUDPMultiNodeStream(parent context.Context, control net.Co
 		}(stream, queues[i])
 		go func(s *udpStream, guard *udpReplyGuard) {
 			defer workers.Done()
+			// WriteToUDP consumes the bytes synchronously; scratch belongs
+			// to this reader only and never enters an upload queue.
+			scratch := make([]byte, udpproto.MaxDatagram)
 			for {
-				wire, err := udpproto.ReadFrame(s.response)
+				wire, err := udpproto.ReadFrameInto(s.response, scratch)
 				if err != nil {
 					cancel()
 					return
