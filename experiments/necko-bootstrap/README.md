@@ -70,3 +70,25 @@ and synthetic lifecycle callbacks in separate success and failure processes.
 It is not a Gecko-specific JNI implementation, a real directory provider,
 an Android runtime or a production transport. The private XPCOM compile
 experiment is intentionally unchanged.
+
+## Private extracted-directory provider
+
+`directory_provider.cpp` implements nsIDirectoryServiceProvider using
+the pinned Gecko interfaces, with independent cloned GRE, binary,
+profile and local-profile directories. It serves only GreD, GreBinD,
+ProfD, ProfLD, ProfDS and ProfLDS; unknown properties return failure
+to allow the directory service to try its other providers. Inputs
+must be existing directories; profile directories may not equal
+either resource directory. The caller must enforce canonical paths,
+profile locking and stable resources.
+
+Source references at the locked revision: xpcom/io/nsIDirectoryService.idl,
+xpcom/io/nsIFile.idl, xpcom/io/nsAppDirectoryServiceDefs.h,
+xpcom/io/nsDirectoryServiceDefs.h, xpcom/build/nsXULAppAPI.h,
+xpcom/build/XPCOMInit.cpp and toolkit/xre/nsXREDirProvider.cpp.
+Android's normal GRE resource resolution uses the APK, not this extracted
+directory mapping. This provider does not implement APK/omnijar loading,
+profile notifications, preference lists or XRE initialization.
+It is not staged in the running ARM64 compile experiment and has not
+yet been compiled or executed with Gecko. Integrate and compile it
+only after reviewing that experiment's result; no production caller.
