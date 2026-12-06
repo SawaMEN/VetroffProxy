@@ -74,3 +74,39 @@ compiling. The previous known GeckoView artifact ZIP is 97,668,702
 bytes, not an exact AAR measurement. The completed core-change revision
 fb21e17 passed 13/13 CI workflows, and documentation-only 5da7f9d
 passed 3/3. These do not qualify a new minimal native runtime.
+
+
+### Upstream Lite mode: intermediate experiment
+
+At the pinned revision, mobile/android/moz.configure declares
+--enable-geckoview-lite; mobile/android/geckoview/build.gradle changes the
+Glean capability and artifact ID in Lite mode. This is an upstream
+supported option, not a standalone Necko target. The same Gradle source
+also conditionally excludes HLS Java code and Media3 dependencies.
+Do not enable additional options in the currently running compact build.
+First evaluate compact, then try Lite separately (one variable at a time)
+with native and consumer gates. No measured Lite savings yet.
+
+The pinned toolkit/xre/nsAppRunner.cpp rejects ordinary headless mode on
+unsupported platforms including Android; it cannot be used as evidence
+that a minimal Android application already exists.
+
+Use scripts/compare_necko_android.py to compare a baseline and compact
+AAR with their original provenance JSON files. It verifies source lock,
+profile, archive hash, embedded module and ARM64 layout before measuring
+exact sizes and native DT_NEEDED libraries using readelf (binutils).
+It never loads or executes a native library. Both archives must have the
+same source revision, lock and embedded module digest. The report is
+analysis-only, not a native qualification or release authorization.
+
+Example:
+
+```sh
+python3 scripts/compare_necko_android.py \
+  --baseline-aar baseline.aar --baseline-provenance baseline.json \
+  --compact-aar compact.aar --compact-provenance compact.json \
+  --out comparison.json
+```
+
+The existing native build workflow remains unchanged so the compact run
+can continue without cancellation.

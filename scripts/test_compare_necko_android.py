@@ -1,0 +1,66 @@
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+import compare_necko_android as compare
+
+
+class NeckoArchiveComparisonTests(unittest.TestCase):
+    def test_comparison_and_provenance_mismatch(self):
+        baseline = {
+            "source_revision": "a" * 40,
+            "source_lock_sha256": "b" * 64,
+            "module_sha256": "c" * 64,
+            "size": {"aar_bytes": 1000},
+            "native_libraries": {"libxul": {}, "old": {}},
+        }
+        compact = {
+            **baseline,
+            "size": {"aar_bytes": 800},
+            "native_libraries": {"libxul": {}, "new": {}},
+        }
+        with patch.object(compare, "inspect", side_effect=[baseline, compact]):
+            report = compare.compare(None, None, None, None)
+        self.assertEqual(report["aar_bytes_saved"], 200)
+        self.assertEqual(report["aar_percent_saved"], 20)
+        self.assertEqual(report["native_entries_removed"], ["old"])
+        self.assertEqual(report["native_entries_added"], ["new"])
+        self.assertFalse(report["runtime_qualified"])
+        compact["module_sha256"] = "d" * 64
+        with patch.object(compare, "inspect", side_effect=[baseline, compact]):
+            with self.assertRaisesRegex(ValueError, "module_sha256"):
+                compare.compare(None, None, None, None)
+
+    def test_dependency_inventory(self):
+        with tempfile.TemporaryDirectory() as folder:
+            aar = Path(folder) / "fixture.aar"
+            name = "jni/arm64-v8a/libxul.so"
+            with zipfile.ZipFile(aar, "w") as archive:
+                archive.writestr(name, b"fixture")
+            output = ("Dynamic section at offset 0x100 contains 2 entries:\n"
+                      " 0x1 (NEEDED) Shared library: [libc.so]\n"
+                      " 0x1 (NEEDED) Shared library: [libm.so]\n")
+            with patch.object(compare.subprocess, "run",
+                              return_value=subprocess.CompletedProcess([], 0, output, "")) as run:
+                result = compare.inspect_dependencies(aar, [name])
+            self.assertEqual(result[name]["needed"], ["libc.so", "libm.so"])
+            self.assertEqual(result[name]["bytes"], 7)
+            self.assertEqual(run.call_args.args[0][:2], ["readelf", "-dW"])
+            with patch.object(compare, "MAX_LIBRARY_BYTES", 1):
+                with self.assertRaisesRegex(ValueError, "inspection limit"):
+                    compare.inspect_dependencies(aar, [name])
+
+    def test_rejects_unqualified_provenance(self):
+        with tempfile.TemporaryDirectory() as folder:
+            record = Path(folder) / "record.json"
+            record.write_text(json.dumps({"schema": 1, "build_profile": "compact"}))
+            with self.assertRaisesRegex(ValueError, "baseline"):
+                compare.inspect(Path(folder) / "absent.aar", record, "baseline")
+
+
+if __name__ == "__main__":
+    unittest.main()
