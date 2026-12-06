@@ -193,6 +193,79 @@ jobs:
           printf '\nCandidate integration and external consumer compile: passed (TUN run %s; not runtime qualification)\n' "$TUN_RUN" >> "$GITHUB_STEP_SUMMARY"
           printf '{"schema":1,"candidate_run":"%s","tun_run":"%s","integration_compile":true,"consumer_compile":true,"runtime_qualified":false}\n' \
             "$CANDIDATE_RUN" "$TUN_RUN" > "$ROOT/integration-compile.json"
+      - name: Assemble explicitly unqualified candidate integration kit
+        if: steps.resolve.outputs.profile != ''
+        env:
+          PROFILE: ${{ steps.resolve.outputs.profile }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROOT="$PWD/build/size"
+          KIT="$ROOT/test-kit"
+          mkdir -p "$KIT"
+          cp "$ROOT/candidate-aar/geckoview-android-arm64.aar" "$KIT/"
+          cp "$ROOT/tun/vetroff-tun-android-arm64.aar" "$KIT/"
+          cp "$ROOT/candidate-integration.jar" "$KIT/"
+          cp "$ROOT/candidate-provenance/provenance.json" "$KIT/necko-provenance.json"
+          cp "$ROOT/candidate-provenance/mozconfig" "$KIT/necko-mozconfig"
+          cp "$ROOT/comparison.json" "$KIT/"
+          cp "$ROOT/integration-compile.json" "$KIT/"
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          kit = Path("build/size/test-kit")
+          comparison = json.loads((kit / "comparison.json").read_text())
+          compile_result = json.loads((kit / "integration-compile.json").read_text())
+          profile = os.environ["PROFILE"]
+          assert profile == comparison["candidate_profile"]
+          assert compile_result["candidate_run"] == os.environ["CANDIDATE_RUN"]
+          assert compile_result["tun_run"] == os.environ["TUN_RUN"]
+          assert compile_result["integration_compile"] is True
+          assert compile_result["consumer_compile"] is True
+          assert comparison["runtime_qualified"] is False
+          assert compile_result["runtime_qualified"] is False
+          manifest = {
+              "schema": 1,
+              "profile": profile,
+              "purpose": "experimental-consumer-testing-only",
+              "runtime_qualified": False,
+              "release_eligible": False,
+              "candidate_run": os.environ["CANDIDATE_RUN"],
+              "tun_run": os.environ["TUN_RUN"],
+              "baseline_run": os.environ["BASELINE_RUN"],
+              "integration_source_revision": os.environ["GITHUB_SHA"],
+              "source_revision": comparison[profile]["source_revision"],
+              "module_sha256": comparison[profile]["module_sha256"],
+              "files": {},
+          }
+          for path in sorted(kit.iterdir()):
+              with path.open("rb") as stream:
+                  digest = hashlib.file_digest(stream, "sha256").hexdigest()
+              manifest["files"][path.name] = {"bytes": path.stat().st_size, "sha256": digest}
+          assert manifest["files"]["geckoview-android-arm64.aar"]["sha256"] == comparison[profile]["aar_sha256"]
+          (kit / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          PY
+          cat > "$KIT/README.txt" <<'EOF'
+          Experimental integration kit, Android ARM64 only.
+          Not a standalone VPN client, not a release, not runtime-qualified.
+          Contains the candidate GeckoView AAR, TUN AAR and the Java
+          integration JAR compiled against these API inputs.
+          Verify SHA256SUMS and manifest.json before integration.
+          Keep the existing baseline and use a separate test build variant.
+          The host application owns Android VPN routing and dependencies.
+          AAR transitive Maven/Gradle dependencies are not bundled here.
+          Successful Java compilation does not establish APK assembly,
+          JNI loading, runtime compatibility, live traffic or IPv6 support.
+          Do not distribute as a stable runtime.
+          EOF
+          (cd "$KIT" && sha256sum -- * > SHA256SUMS && sha256sum --check SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: steps.resolve.outputs.profile != ''
+        with:
+          name: necko-integration-test-only-${{ steps.resolve.outputs.profile }}-${{ env.CANDIDATE_RUN }}
+          path: build/size/test-kit/
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         if: always() && steps.resolve.outputs.profile != '' && hashFiles('build/size/comparison.json') != ''
         with:

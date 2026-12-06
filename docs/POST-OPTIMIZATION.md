@@ -352,3 +352,23 @@ IDs and compile-only result separately. Do not publish the temporary
 candidate integration JAR or modify the baseline integration workflow.
 This does not test native JNI execution or live traffic. The Lite native
 build remains in progress; no native compilation is restarted.
+
+### Explicit test-only consumer integration kit
+
+All four workflows at 49dfc5b passed. Size comparison run 47637562350
+also passed TUN artifact integrity, current module digest, complete
+integration Java compilation and external consumer compilation; report
+artifact 15982363785. Compact is compile-compatible with the selected
+TUN API, not runtime-qualified. Lite remains in native compilation.
+
+Assemble a separate, opt-in CI test kit only after the candidate passes
+all compile checks. Include candidate AAR, verified TUN AAR, matching
+integration JAR, original candidate provenance/mozconfig, comparison
+and compile reports, a manifest of exact inputs and SHA-256 checksums.
+The manifest explicitly sets runtime_qualified and release_eligible to
+false. Keep the existing baseline integration and production release
+paths unchanged. The kit is a seven-day experimental workflow artifact,
+not a stable release or APK. It does not include transitive Maven/Gradle
+dependencies or establish APK assembly, JNI loading or live traffic.
+Use a separate test variant of a consumer app; device qualification
+remains a separate owner test. No native build profiles changed.
