@@ -45,3 +45,15 @@ pending exceptions without attaching threads or clearing exceptions.
 The real JVM fixture runs on desktop JDK 21 in contract CI; Android ART,
 Gecko-specific JNI setup and the actual native entry wiring are not
 validated by it. The adapter and existing build profiles are unchanged.
+
+## Extracted runtime resource preflight
+
+`runtime_paths.h` checks explicit absolute paths to existing binary and
+profile directories and a readable nonempty regular runtime archive.
+It canonicalizes symlinks, rejects shared binary/profile directories,
+and only replaces the output on success. It does not create resources,
+set environment variables, verify archive format or integrity, or support
+APK-internal archive paths. The host must keep resources stable through
+initialization; this is not protection against concurrent file replacement.
+The C++17 fixture exercises successful normalization and error cases
+under UBSan. No real directory provider or Gecko entry wiring is added.
