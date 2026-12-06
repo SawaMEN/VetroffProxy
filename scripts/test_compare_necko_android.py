@@ -1,3 +1,4 @@
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -70,6 +71,51 @@ class NeckoArchiveComparisonTests(unittest.TestCase):
                     compare.compare_profiles(None, None, None, None, "compact", "lite")
         with self.assertRaisesRegex(ValueError, "profile pair"):
             compare.compare_profiles(None, None, None, None, "lite", "compact")
+
+    def test_resource_inventory(self):
+        with tempfile.TemporaryDirectory() as folder:
+            aar = Path(folder) / "fixture.aar"
+            inner = io.BytesIO()
+            with zipfile.ZipFile(inner, "w") as archive:
+                archive.writestr("modules/", b"")
+                archive.writestr("modules/VetroffRuntime.sys.mjs", b"fixture")
+                archive.writestr("modules/Other.sys.mjs", b"other")
+                archive.writestr("chrome/content/test.js", b"123")
+            with zipfile.ZipFile(aar, "w") as archive:
+                archive.writestr("assets/omni.ja", inner.getvalue())
+            report = compare.inspect_resources(aar)
+            self.assertEqual(report["entry_count"], 4)
+            self.assertEqual(report["file_count"], 3)
+            self.assertEqual(report["groups"]["modules"],
+                             {"files": 2, "bytes": 12, "compressed_bytes": 12})
+            self.assertEqual(report["largest_entries"][0]["name"],
+                             "modules/VetroffRuntime.sys.mjs")
+            with patch.object(compare, "MAX_OMNI_BYTES", 1):
+                with self.assertRaisesRegex(ValueError, "inspection limit"):
+                    compare.inspect_resources(aar)
+            with patch.object(compare, "MAX_OMNI_ENTRIES", 1):
+                with self.assertRaisesRegex(ValueError, "too many"):
+                    compare.inspect_resources(aar)
+
+    def test_resource_group_changes(self):
+        reference = {
+            "source_revision": "a" * 40, "source_lock_sha256": "b" * 64,
+            "module_sha256": "c" * 64, "size": {"aar_bytes": 1000},
+            "native_libraries": {},
+            "resources": {"groups": {"chrome": {"files": 2, "compressed_bytes": 40},
+                                     "modules": {"files": 1, "compressed_bytes": 10}}},
+        }
+        candidate = {
+            **reference, "size": {"aar_bytes": 900},
+            "resources": {"groups": {"modules": {"files": 1, "compressed_bytes": 10},
+                                     "new": {"files": 1, "compressed_bytes": 5}}},
+        }
+        with patch.object(compare, "inspect", side_effect=[reference, candidate]):
+            report = compare.compare(None, None, None, None)
+        self.assertEqual(report["resource_group_changes"], {
+            "chrome": {"files_saved": 2, "compressed_bytes_saved": 40},
+            "new": {"files_saved": -1, "compressed_bytes_saved": -5},
+        })
 
     def test_dependency_inventory(self):
         with tempfile.TemporaryDirectory() as folder:

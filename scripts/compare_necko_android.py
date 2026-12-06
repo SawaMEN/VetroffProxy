@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compare pinned Android Necko archives without loading native code."""
 import argparse
+import io
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,8 @@ import stage_necko_android_module as module
 
 
 MAX_LIBRARY_BYTES = 512 * 1024 * 1024
+MAX_OMNI_BYTES = 64 * 1024 * 1024
+MAX_OMNI_ENTRIES = 20000
 PROFILE_PAIRS = (("baseline", "compact"), ("baseline", "lite"), ("compact", "lite"))
 NEEDED = re.compile(r"\(NEEDED\)\s+Shared library: \[([^\]\r\n]+)\]")
 
@@ -46,6 +49,42 @@ def inspect_dependencies(aar, libraries):
     return result
 
 
+def inspect_resources(aar):
+    """Inventory the nested Gecko resource archive without extracting paths."""
+    with zipfile.ZipFile(aar) as outer:
+        info = outer.getinfo("assets/omni.ja")
+        if info.file_size > MAX_OMNI_BYTES:
+            raise ValueError("omni.ja exceeds inspection limit")
+        with zipfile.ZipFile(io.BytesIO(outer.read(info))) as omni:
+            entries = omni.infolist()
+            if len(entries) > MAX_OMNI_ENTRIES:
+                raise ValueError("too many omni.ja entries")
+            if len({entry.filename for entry in entries}) != len(entries):
+                raise ValueError("duplicate omni.ja entry")
+            groups = {}
+            files = []
+            for entry in entries:
+                if entry.is_dir():
+                    continue
+                group = entry.filename.split("/", 1)[0]
+                stats = groups.setdefault(group, {"files": 0, "bytes": 0,
+                                                  "compressed_bytes": 0})
+                stats["files"] += 1
+                stats["bytes"] += entry.file_size
+                stats["compressed_bytes"] += entry.compress_size
+                files.append({"name": entry.filename, "bytes": entry.file_size,
+                              "compressed_bytes": entry.compress_size})
+            files.sort(key=lambda item: (-item["compressed_bytes"], item["name"]))
+            return {
+                "omni_bytes": info.file_size,
+                "omni_compressed_bytes": info.compress_size,
+                "entry_count": len(entries),
+                "file_count": len(files),
+                "groups": groups,
+                "largest_entries": files[:20],
+            }
+
+
 def inspect(aar, provenance, profile):
     record = json.loads(provenance.read_text(encoding="utf-8"))
     embedded = record.get("embedded_module", {})
@@ -74,6 +113,7 @@ def inspect(aar, provenance, profile):
         "mozconfig_sha256": record.get("mozconfig_sha256"),
         "size": android.archive_size_report(aar),
         "native_libraries": inspect_dependencies(aar, libraries),
+        "resources": inspect_resources(aar),
     }
 
 
@@ -99,6 +139,8 @@ def compare_profiles(reference_aar, reference_provenance, candidate_aar,
     before = reference["size"]["aar_bytes"]
     after = candidate["size"]["aar_bytes"]
     old_libs, new_libs = reference["native_libraries"], candidate["native_libraries"]
+    old_groups = reference.get("resources", {}).get("groups", {})
+    new_groups = candidate.get("resources", {}).get("groups", {})
     return {
         "schema": 1,
         "runtime_qualified": False,
@@ -110,6 +152,17 @@ def compare_profiles(reference_aar, reference_provenance, candidate_aar,
         "aar_percent_saved": round(100 * (before - after) / before, 3),
         "native_entries_removed": sorted(set(old_libs) - set(new_libs)),
         "native_entries_added": sorted(set(new_libs) - set(old_libs)),
+        "resource_group_changes": {
+            name: {
+                "files_saved": old_groups.get(name, {}).get("files", 0) -
+                               new_groups.get(name, {}).get("files", 0),
+                "compressed_bytes_saved":
+                    old_groups.get(name, {}).get("compressed_bytes", 0) -
+                    new_groups.get(name, {}).get("compressed_bytes", 0),
+            }
+            for name in sorted(set(old_groups) | set(new_groups))
+            if old_groups.get(name) != new_groups.get(name)
+        },
         "native_dependency_changes": {
             name: {
                 "removed": sorted(set(old_libs[name].get("needed", [])) -

@@ -270,3 +270,18 @@ in that case. This gate checks Java API compatibility only, not Android
 runtime, JNI linkage, transport interoperability or external IPv6.
 The last baseline inventory checkpoint 34f0c78 passed all three regular
 CI workflows; its size workflow was skipped because the old Lite failed.
+
+### Nested Gecko resource inventory
+
+Offline inspection of the baseline omni.ja found 2,328 ZIP entries.
+Largest top-level groups by inner compressed file bytes: chrome (1,468
+files, 7,611,599 bytes), modules (429, 2,961,367), hyphenation (46,
+1,160,795), moz-src (172, 594,370). PDF.js, translation resources and
+hyphenation dictionaries are present, but reachability and safe
+removal have not been established. Inner ZIP sizes are not additive
+AAR savings estimates. The comparator now reports these groups,
+largest entries and per-group deltas, with bounded nested archive
+inspection and no resource extraction or modification. Add tests for
+inventory, limits and group deltas. Both corrected native builds were
+still compiling at inspection, and all three regular CI workflows at
+00e7560 passed. No source-builder changes or additional builds.
