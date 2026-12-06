@@ -1,0 +1,156 @@
+{
+  "schema": 1,
+  "profile": "baseline",
+  "source_run_id": 47553833180,
+  "artifact_id": 15949774167,
+  "provenance_artifact_id": 15950126721,
+  "artifact_zip_bytes": 97668702,
+  "artifact_zip_sha256": "0e666fef033bdd49052a73f77b6b4efe6b448169ac6558a8c7e171da224af208",
+  "source_revision": "0f76fed7aea1f77db85afbf5a895754d8ad971d7",
+  "source_lock_sha256": "0baa2c24a54fde5d94015b502a97bde9b492714ddd6f580079380750eb820b80",
+  "module_sha256": "82266f7e3dc84df9a1b3bc1099767cfdd03c6cda5693c991c400780bc2887b1e",
+  "mozconfig_sha256": "998c973bdccea44dcdd185d150129b5b3f2a5f19998b17a974140612c8b16ca5",
+  "aar_sha256": "e6d2f881c49a6fda02efc28674abeb9fccc4c62a8cce25c3a0af3231989298fe",
+  "runtime_qualified": false,
+  "size": {
+    "aar_bytes": 97925371,
+    "uncompressed_entry_bytes": 240722171,
+    "compressed_entry_bytes": 97920673,
+    "omni_bytes": 13196110,
+    "omni_compressed_bytes": 12883639,
+    "classes_jar_bytes": 1841061,
+    "classes_jar_compressed_bytes": 1661662
+  },
+  "native_libraries": {
+    "jni/arm64-v8a/libclearkey.so": {
+      "bytes": 160640,
+      "compressed_bytes": 58829,
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "liblog.so",
+        "libm.so",
+        "libmozglue.so",
+        "libnss3.so"
+      ]
+    },
+    "jni/arm64-v8a/libfreebl3.so": {
+      "bytes": 1011240,
+      "compressed_bytes": 462791,
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "liblog.so",
+        "libnss3.so"
+      ]
+    },
+    "jni/arm64-v8a/libgkcodecs.so": {
+      "bytes": 6228088,
+      "compressed_bytes": 2785481,
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "liblog.so",
+        "libm.so",
+        "libmozglue.so"
+      ]
+    },
+    "jni/arm64-v8a/liblgpllibs.so": {
+      "bytes": 248032,
+      "compressed_bytes": 103178,
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "liblog.so",
+        "libm.so",
+        "libmozglue.so"
+      ]
+    },
+    "jni/arm64-v8a/libmozavcodec.so": {
+      "bytes": 2588384,
+      "compressed_bytes": 1182883,
+      "needed": [
+        "libandroid.so",
+        "libc.so",
+        "libdl.so",
+        "libgkcodecs.so",
+        "liblog.so",
+        "libm.so",
+        "libmediandk.so",
+        "libmozavutil.so"
+      ]
+    },
+    "jni/arm64-v8a/libmozavutil.so": {
+      "bytes": 516576,
+      "compressed_bytes": 215463,
+      "needed": [
+        "libandroid.so",
+        "libc.so",
+        "libdl.so",
+        "libgkcodecs.so",
+        "liblog.so",
+        "libm.so"
+      ]
+    },
+    "jni/arm64-v8a/libmozglue.so": {
+      "bytes": 1348384,
+      "compressed_bytes": 480933,
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "liblog.so",
+        "libm.so"
+      ]
+    },
+    "jni/arm64-v8a/libnss3.so": {
+      "bytes": 3012568,
+      "compressed_bytes": 1428019,
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "liblog.so",
+        "libm.so",
+        "libmozglue.so"
+      ]
+    },
+    "jni/arm64-v8a/libplugin-container.so": {
+      "bytes": 4704,
+      "compressed_bytes": 1633,
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "liblog.so",
+        "libm.so"
+      ]
+    },
+    "jni/arm64-v8a/libsoftokn3.so": {
+      "bytes": 373392,
+      "compressed_bytes": 147690,
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "liblog.so",
+        "libnss3.so"
+      ]
+    },
+    "jni/arm64-v8a/libxul.so": {
+      "bytes": 210142256,
+      "compressed_bytes": 76491505,
+      "needed": [
+        "libGLESv2.so",
+        "libandroid.so",
+        "libc.so",
+        "libdl.so",
+        "libgkcodecs.so",
+        "libjnigraphics.so",
+        "liblgpllibs.so",
+        "liblog.so",
+        "libm.so",
+        "libmediandk.so",
+        "libmozglue.so",
+        "libnss3.so",
+        "libsync.so"
+      ]
+    }
+  }
+}

@@ -224,3 +224,32 @@ artifact expires 2026-12-12 19:54 UTC, so a newer matching baseline may
 be needed. Reports and provenance are retained for 30 days, not the
 native AAR itself. Existing Compact/Lite jobs are not modified or
 cancelled. A successful size report is not runtime qualification.
+
+### Measured baseline archive inventory
+
+Download the exact baseline AAR and provenance artifacts from run
+47553833180 (IDs 15949774167 and 15950126721). Inspect the archive offline:
+verify the AAR SHA-256, archived mozconfig SHA-256, embedded module digest,
+unique archive entries, eleven ELF64 little-endian AArch64 shared objects,
+and matching native library names. Record actual readelf DT_NEEDED
+entries without loading native code in [baseline inventory](NECKO-BASELINE-SIZE.json).
+
+| Component | Exact bytes | Compressed bytes in AAR |
+| --- | ---: | ---: |
+| Whole AAR | 97,925,371 | n/a |
+| libxul.so | 210,142,256 | 76,491,505 |
+| omni.ja | 13,196,110 | 12,883,639 |
+| classes.jar | 1,841,061 | 1,661,662 |
+| All archive file entries | 240,722,171 | 97,920,673 |
+
+The outer Actions ZIP is 97,668,702 bytes and must not be confused with
+the AAR itself. libxul accounts for approximately 78.1% of the AAR,
+and libxul plus omni.ja approximately 91.3%. Prioritize source-level
+libxul composition and resource dependency analysis, not Java-only
+cleanup. libxul directly links libgkcodecs, liblgpllibs, libnss3 and
+libmozglue as well as Android graphics/media/system libraries. DT_NEEDED
+is a direct ELF dependency inventory, not the complete closure of
+runtime-loaded components or proof that other libraries can be removed.
+No APK or installed storage measurement is implied. Baseline inventory
+is preserved even after CI artifact expiration. Candidate comparison and
+runtime qualification remain open.

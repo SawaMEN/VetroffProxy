@@ -678,3 +678,12 @@ work packages separately in [post-optimization plan](POST-OPTIMIZATION.md).
 The first source feasibility inventory is recorded there; no new native
 runtime or size reduction has been demonstrated. Keep the two open gates
 of the current optimization milestone separate from the new work.
+
+## Baseline Android size measured
+
+Exact source artifact inspection established a 97,925,371-byte baseline
+AAR; the 97,668,702-byte outer ZIP was a different measurement. See
+[post-optimization plan](POST-OPTIMIZATION.md) and
+[baseline native inventory](NECKO-BASELINE-SIZE.json). libxul accounts
+for about 78.1% of the AAR. No candidate size or runtime improvement
+is claimed.
