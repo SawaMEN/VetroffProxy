@@ -162,3 +162,32 @@ jobs:
             org/vetroff/necko/bootstrap/ProcessSession.java \
             org/vetroff/necko/bootstrap/ProcessSessionTest.java
           timeout 30s java -cp "$RUNNER_TEMP/necko-java" org.vetroff.necko.bootstrap.ProcessSessionTest
+
+  android-service-compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Compile private service against real Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$sdk"
+          jar="$sdk/platforms/android-35/android.jar"
+          if [[ ! -f "$jar" ]]; then
+            sdkmanager "platforms;android-35"
+          fi
+          test -f "$jar"
+          cd experiments/necko-bootstrap/android
+          mkdir -p "$RUNNER_TEMP/necko-android"
+          javac --release 8 -Xlint:all,-options -Werror -cp "$jar" \
+            -d "$RUNNER_TEMP/necko-android" \
+            org/vetroff/necko/bootstrap/ProcessSession.java \
+            org/vetroff/necko/bootstrap/NeckoProcessService.java
