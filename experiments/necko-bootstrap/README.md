@@ -277,3 +277,23 @@ The host must supply trusted digests and keep verified artifacts stable.
 No automatic System.load or XRE initialization is performed.
 The Java fixture verifies positive and negative cases; Android SDK
 compilation is included in contract CI.
+
+## Verified library loading
+
+VerifiedRuntimeLoader validates the complete ordered, trusted library
+manifest and resource archive before calling System.load on any file.
+It rejects duplicate library names, permits correcting a preflight
+failure, and consumes the instance's load attempt before the first
+native load. A partial native load is terminal: the isolated process
+must retire, not retry with a new loader instance. The host must keep
+the verified files immutable and supply the correct dependency order.
+This does not replace Mozilla's APK/mozglue loader or set Gecko's JNI
+globals; Android linker namespace compatibility is not yet demonstrated.
+
+The pinned widget/android/jni/Utils.cpp SetGeckoThreadEnv establishes
+TLS, JVM, and a class loader obtained through GeckoThread. The parent
+nsAppShell constructor additionally needs AndroidBridge and several
+Java native registrations. A successful System.load does not establish
+these prerequisites. No synthetic Java class or false runtime-ready
+state is substituted. The fixture injects a load action and checks
+preflight, ordering and terminal failure; it does not load real Gecko.
