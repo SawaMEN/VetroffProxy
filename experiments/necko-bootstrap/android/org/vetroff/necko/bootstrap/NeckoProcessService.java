@@ -40,6 +40,9 @@ public abstract class NeckoProcessService extends Service {
     // backend; actual initialization belongs in Backend.run().
     protected abstract ProcessSession.Backend createBackend();
 
+    // Optional host-specific diagnostics, not a network readiness signal.
+    protected void appendDiagnostics(Bundle data) {}
+
     @Override public void onCreate() {
         super.onCreate();
         if (PROCESS_CLAIMED.compareAndSet(false, true)) {
@@ -101,6 +104,7 @@ public abstract class NeckoProcessService extends Service {
             }
         }
         // ACTIVE is not proof of network readiness.
+        if (!destroyed && session != null) appendDiagnostics(data);
         reply.setData(data);
         try {
             command.replyTo.send(reply);
