@@ -144,3 +144,22 @@ retire the isolated process after a claimed attempt. No production
 caller exists. The new translation unit and dependencies still need
 to be staged and compiled together with real Gecko; the current ARM64
 compile gate is intentionally unchanged.
+
+## Java process-session controller
+
+The private Java ProcessSession owns one worker and one start attempt.
+It reports ACTIVE for a scheduled/running worker, not a ready network
+runtime. It supports nonblocking stop requests, retry after a failed
+wake, bounded diagnostic waits, and terminal exit/failure reporting.
+Its backend must handle stop before native entry and after return.
+The backend stop callback must not block or wait for the worker;
+it runs under the session monitor. Desktop JDK fixtures exercise
+50 start/stop cycles, duplicate requests and terminal failures.
+
+This is not yet an Android Service, Binder interface, JNI bridge or
+native library loader. A future host should use a non-exported
+dedicated private process (android:process=":vetroff_necko"),
+validate resource provenance and own the profile lock, establish
+the real Gecko JNI/XRE and owner-thread state, and retire the
+process on termination. Do not equate System.loadLibrary with
+Gecko initialization or unload libxul after a failed start.
