@@ -201,3 +201,21 @@ completed. The host remains responsible for process retirement.
 A concrete manifest service, native backend and Android Binder
 instrumentation tests are still required. CI checks compilation
 against Android SDK 35 only.
+
+## Java-to-native process bridge
+
+NativeProcessBackend implements ProcessSession.Backend through two private
+JNI calls. The host must explicitly load its native library and register
+one process-lifetime callback table using RegisterProcessBridge. The
+bridge checks the JVM environment, allows one run on the calling Java
+worker, accepts early/concurrent stop and rejects repeated runs.
+Stop callbacks must be nonblocking and must not reenter the bridge.
+The bridge does not load Gecko, establish XRE globals, create a Looper,
+or register a real extracted-entry backend.
+
+Contract CI builds a desktop shared library with a synthetic blocking
+backend, loads it from Java, runs early-stop and session-stop scenarios
+in separate JVMs under -Xcheck:jni and UBSan, and verifies that a second
+native run is rejected. This tests the real JNI boundary, not Android
+ART or Gecko networking. A real Android native adapter and concrete
+manifest service remain necessary.
