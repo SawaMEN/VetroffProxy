@@ -12,22 +12,28 @@ import java.nio.channels.OverlappingFileLockException;
  * Not interchangeable with Mozilla's own profile lock.
  */
 public final class ProfileLease implements AutoCloseable {
+    private static final java.util.Set<File> ACTIVE = new java.util.HashSet<>();
+    private final File path;
     private final RandomAccessFile handle;
     private final FileLock lock;
     private boolean closed;
 
-    private ProfileLease(RandomAccessFile handle, FileLock lock) {
+    private ProfileLease(File path, RandomAccessFile handle, FileLock lock) {
+        this.path = path;
         this.handle = handle;
         this.lock = lock;
     }
 
-    public static ProfileLease acquire(File workspace) throws IOException {
+    public static synchronized ProfileLease acquire(File workspace) throws IOException {
         File root = workspace.getCanonicalFile();
         if (!root.isDirectory()) throw new IOException("workspace missing");
         File path = new File(root, ".vetroff-profile.lock");
         if (!path.getCanonicalFile().equals(path)) {
             throw new IOException("unexpected lock path");
         }
+        // Do not open a second channel for the same lock in this JVM:
+        // on POSIX, closing it can release an existing process lock.
+        if (ACTIVE.contains(path)) throw new IOException("workspace already leased");
         RandomAccessFile handle = new RandomAccessFile(path, "rw");
         boolean success = false;
         try {
@@ -38,7 +44,8 @@ public final class ProfileLease implements AutoCloseable {
                 throw new IOException("workspace already leased", ex);
             }
             if (lock == null) throw new IOException("workspace already leased");
-            ProfileLease lease = new ProfileLease(handle, lock);
+            ProfileLease lease = new ProfileLease(path, handle, lock);
+            ACTIVE.add(path);
             success = true;
             return lease;
         } finally {
@@ -46,13 +53,20 @@ public final class ProfileLease implements AutoCloseable {
         }
     }
 
-    @Override public synchronized void close() throws IOException {
-        if (closed) return;
-        closed = true;
-        try {
-            lock.release();
-        } finally {
-            handle.close();
+    @Override public void close() throws IOException {
+        synchronized (ProfileLease.class) {
+            if (closed) return;
+            closed = true;
+            try {
+                try {
+                    lock.release();
+                } finally {
+                    handle.close();
+                }
+            } finally {
+                // On an ambiguous close failure keep the registry entry.
+                if (!handle.getChannel().isOpen()) ACTIVE.remove(path);
+            }
         }
     }
 }
