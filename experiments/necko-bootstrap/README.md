@@ -419,3 +419,17 @@ experiment, not a production preference change. PASS still requires
 the runtime delegate and clean TERMINATED reply. The actual effective
 preference and full shutdown behavior remain to be verified on device.
 No standalone Necko or networking qualification is implied.
+
+## Physical Android 16 full-shutdown control result
+
+Diagnostic 0.5 (APK workflow 47916145580, artifact 16103241271)
+was tested on a physical Android 16 / API 36 ARM64 device. The
+reported service PID was 20532. PROFILE_READY and RUNNING were
+observed after 407 ms, STOP was acknowledged, and TERMINATED with
+exit code 0 was observed after 415 ms of shutdown. The diagnostic
+reported PASS. Unlike 0.4, the connection remained available for
+the terminal reply. This validates the official GeckoView reference
+lifecycle with the diagnostic profile requesting fastShutdownStage=0.
+It does not independently verify every internal shutdown phase,
+effective preference readback, repeatability across devices, or
+standalone extracted XPCOM / Necko operation. No network test ran.
