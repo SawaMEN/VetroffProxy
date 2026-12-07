@@ -4,7 +4,10 @@ on:
   push:
     branches: [main]
     paths:
-      - 'experiments/necko-bootstrap/**'
+      - 'experiments/necko-bootstrap/*.h'
+      - 'experiments/necko-bootstrap/*.cpp'
+      - 'scripts/build_necko.py'
+      - 'scripts/stage_necko_android_module.py'
       - 'scripts/stage_necko_extracted_entry.py'
       - 'scripts/test_stage_necko_extracted_entry.py'
       - 'scripts/stage_necko_xpcom_adapter.py'
