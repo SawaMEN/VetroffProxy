@@ -10,6 +10,7 @@ public final class OfficialGeckoService extends NeckoProcessService {
     }
 
     @Override protected void appendDiagnostics(Bundle data) {
+        data.putInt("process_pid", android.os.Process.myPid());
         data.putBoolean("profile_ready",
                 GeckoThread.isStateAtLeast(GeckoThread.State.PROFILE_READY));
         data.putBoolean("gecko_running", GeckoThread.isState(GeckoThread.State.RUNNING));
