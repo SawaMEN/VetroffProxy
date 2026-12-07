@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - 'experiments/necko-bootstrap/android/reference/**'
+      - 'experiments/necko-bootstrap/android/org/vetroff/necko/bootstrap/NeckoProcessService.java'
+      - 'experiments/necko-bootstrap/android/org/vetroff/necko/bootstrap/ProcessSession.java'
+      - 'experiments/necko-bootstrap/android/org/vetroff/necko/bootstrap/ProfileLease.java'
+      - 'experiments/necko-bootstrap/android/org/vetroff/necko/bootstrap/AndroidHostPreparation.java'
       - '.github/workflows/necko-official-reference.yml'
   workflow_dispatch:
     inputs:
@@ -59,4 +63,17 @@ jobs:
             org/vetroff/necko/bootstrap/ProcessSession.java \
             org/vetroff/necko/bootstrap/ProfileLease.java \
             org/vetroff/necko/bootstrap/AndroidHostPreparation.java \
-            reference/org/vetroff/necko/bootstrap/OfficialGeckoBackend.java
+            org/vetroff/necko/bootstrap/NeckoProcessService.java \
+            reference/org/vetroff/necko/bootstrap/OfficialGeckoBackend.java \
+            reference/org/vetroff/necko/bootstrap/OfficialGeckoService.java \
+            reference/org/vetroff/necko/bootstrap/GeckoLifecycleInstrumentation.java
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          ns = "{http://schemas.android.com/apk/res/android}"
+          manifest = ET.parse("reference/AndroidManifest.xml").getroot()
+          service = manifest.find("application/service")
+          assert service.attrib[ns + "process"] == ":vetroff_necko"
+          assert service.attrib[ns + "exported"] == "false"
+          assert service.attrib[ns + "name"] == "org.vetroff.necko.bootstrap.OfficialGeckoService"
+          assert manifest.find("instrumentation").attrib[ns + "name"] == "org.vetroff.necko.bootstrap.GeckoLifecycleInstrumentation"
+          PY
