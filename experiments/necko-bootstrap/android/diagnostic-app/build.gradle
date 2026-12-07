@@ -11,8 +11,8 @@ android {
         applicationId "org.vetroff.necko.diagnostic"
         minSdk 28
         targetSdk 37
-        versionCode 2
-        versionName "0.2-diagnostic"
+        versionCode 3
+        versionName "0.3-diagnostic"
         ndk { abiFilters "arm64-v8a" }
     }
     sourceSets {
