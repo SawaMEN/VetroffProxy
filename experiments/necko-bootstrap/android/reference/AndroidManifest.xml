@@ -4,6 +4,7 @@
     <application android:label="Vetroff Gecko Diagnostic">
         <activity
             android:name="org.vetroff.necko.bootstrap.GeckoDiagnosticActivity"
+            android:theme="@android:style/Theme.Material.NoActionBar"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
