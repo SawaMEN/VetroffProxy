@@ -163,6 +163,26 @@ jobs:
             org/vetroff/necko/bootstrap/ProcessSessionTest.java
           timeout 30s java -cp "$RUNNER_TEMP/necko-java" org.vetroff.necko.bootstrap.ProcessSessionTest
 
+      - name: Validate Java to native process bridge on real JVM
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd experiments/necko-bootstrap/android
+          c++ -std=c++17 -Wall -Wextra -Werror -pedantic -pthread -fPIC -shared \
+            -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
+            -fsanitize=undefined -fno-sanitize-recover=all \
+            native/process_bridge.cpp native/process_bridge_fixture.cpp \
+            -o "$RUNNER_TEMP/libnecko-bridge-fixture.so"
+          javac --release 8 -Xlint:all,-options -Werror -cp "$RUNNER_TEMP/necko-java" \
+            -d "$RUNNER_TEMP/necko-java" \
+            org/vetroff/necko/bootstrap/NativeProcessBackend.java \
+            org/vetroff/necko/bootstrap/NativeProcessBackendTest.java
+          for scenario in early session; do
+            timeout 30s java -Xcheck:jni -cp "$RUNNER_TEMP/necko-java" \
+              org.vetroff.necko.bootstrap.NativeProcessBackendTest \
+              "$RUNNER_TEMP/libnecko-bridge-fixture.so" "$scenario"
+          done
+
   android-service-compile:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -191,4 +211,5 @@ jobs:
             -d "$RUNNER_TEMP/necko-android" \
             org/vetroff/necko/bootstrap/ProcessSession.java \
             org/vetroff/necko/bootstrap/NeckoProcessService.java \
-            org/vetroff/necko/bootstrap/NeckoProcessClient.java
+            org/vetroff/necko/bootstrap/NeckoProcessClient.java \
+            org/vetroff/necko/bootstrap/NativeProcessBackend.java
