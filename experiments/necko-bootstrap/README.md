@@ -397,3 +397,25 @@ insets on API 30+, with fitsSystemWindows on older supported versions.
 The initial report includes the diagnostic and Android versions.
 This fixes the suspected layout cause; visual confirmation and actual
 Gecko lifecycle validation still require a device run.
+
+## Physical Android 16 control result and full shutdown comparison
+
+Diagnostic 0.3 reached PROFILE_READY and RUNNING in 412 ms. Diagnostic
+0.4 reached them in 203 ms, acknowledged STOP, and then lost Binder.
+Android recorded the matching service PID with REASON_EXIT_SELF (1)
+and status 0. This verifies startup and zero-status process exit, not
+completion of every XPCOM shutdown phase or networking functionality.
+
+At the pinned Gecko revision, StaticPrefList.yaml defaults
+toolkit.shutdown.fastShutdownStage to 1 in ordinary release builds.
+xpcom/base/AppShutdown.cpp maps 1 to CCPostLastCycleCollection and
+can call DoImmediateExit, which uses _exit on Android. This is
+consistent with the report, though the exact shutdown path on the
+device was not traced.
+
+Version 0.5 writes user.js in the leased, app-private diagnostic
+profile to request fastShutdownStage=0. It is a full-shutdown control
+experiment, not a production preference change. PASS still requires
+the runtime delegate and clean TERMINATED reply. The actual effective
+preference and full shutdown behavior remain to be verified on device.
+No standalone Necko or networking qualification is implied.
