@@ -1,0 +1,62 @@
+name: Necko official lifecycle reference compile
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'experiments/necko-bootstrap/android/reference/**'
+      - '.github/workflows/necko-official-reference.yml'
+  workflow_dispatch:
+    inputs:
+      candidate_run:
+        description: 'Successful Compact integration kit workflow run ID'
+        required: true
+        default: '47666961657'
+      candidate_artifact:
+        description: 'Exact verified integration kit artifact name'
+        required: true
+        default: 'necko-integration-test-only-compact-47627292201'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.candidate_run || '47666961657' }}
+          name: ${{ inputs.candidate_artifact || 'necko-integration-test-only-compact-47627292201' }}
+          path: candidate
+      - name: Verify integration kit and compile official API lifecycle
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd candidate && sha256sum --strict --check SHA256SUMS)
+          unzip -p candidate/geckoview-android-arm64.aar classes.jar > "$RUNNER_TEMP/gecko-api.jar"
+          test -s "$RUNNER_TEMP/gecko-api.jar"
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          jar="$sdk/platforms/android-35/android.jar"
+          if [[ ! -f "$jar" ]]; then
+            sdkmanager "platforms;android-35"
+          fi
+          test -f "$jar"
+          cd experiments/necko-bootstrap/android
+          mkdir -p "$RUNNER_TEMP/reference-classes"
+          javac -proc:none --release 8 -Xlint:all,-options -cp "$jar:$RUNNER_TEMP/gecko-api.jar" \
+            -d "$RUNNER_TEMP/reference-classes" \
+            org/vetroff/necko/bootstrap/ProcessSession.java \
+            org/vetroff/necko/bootstrap/ProfileLease.java \
+            org/vetroff/necko/bootstrap/AndroidHostPreparation.java \
+            reference/org/vetroff/necko/bootstrap/OfficialGeckoBackend.java
