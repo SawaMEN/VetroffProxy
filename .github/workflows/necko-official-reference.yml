@@ -6,6 +6,7 @@ on:
     paths:
       - 'experiments/necko-bootstrap/android/reference/**'
       - 'experiments/necko-bootstrap/android/org/vetroff/necko/bootstrap/NeckoProcessService.java'
+      - 'experiments/necko-bootstrap/android/org/vetroff/necko/bootstrap/NeckoProcessClient.java'
       - 'experiments/necko-bootstrap/android/org/vetroff/necko/bootstrap/ProcessSession.java'
       - 'experiments/necko-bootstrap/android/org/vetroff/necko/bootstrap/ProfileLease.java'
       - 'experiments/necko-bootstrap/android/org/vetroff/necko/bootstrap/AndroidHostPreparation.java'
@@ -66,7 +67,9 @@ jobs:
             org/vetroff/necko/bootstrap/NeckoProcessService.java \
             reference/org/vetroff/necko/bootstrap/OfficialGeckoBackend.java \
             reference/org/vetroff/necko/bootstrap/OfficialGeckoService.java \
-            reference/org/vetroff/necko/bootstrap/GeckoLifecycleInstrumentation.java
+            org/vetroff/necko/bootstrap/NeckoProcessClient.java \
+            reference/org/vetroff/necko/bootstrap/GeckoLifecycleInstrumentation.java \
+            reference/org/vetroff/necko/bootstrap/GeckoDiagnosticActivity.java
           python3 - <<'PY'
           import xml.etree.ElementTree as ET
           ns = "{http://schemas.android.com/apk/res/android}"
