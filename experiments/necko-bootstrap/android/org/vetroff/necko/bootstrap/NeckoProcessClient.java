@@ -42,6 +42,10 @@ public final class NeckoProcessClient implements AutoCloseable {
     private boolean closed;
     private int sequence;
     private int pending;
+    private int processPid;
+
+    /** PID reported by the authenticated service, retained after disconnect. */
+    public int processPid() { requireMain(); return processPid; }
     private final Runnable timeout = () -> disconnect("timeout");
 
     private final ServiceConnection connection = new ServiceConnection() {
@@ -140,6 +144,7 @@ public final class NeckoProcessClient implements AutoCloseable {
             return true;
         }
         Integer exit = data.containsKey("exit_code") ? data.getInt("exit_code") : null;
+        processPid = data.getInt("process_pid", 0);
         int id = pending;
         pending = 0;
         handler.removeCallbacks(timeout);
