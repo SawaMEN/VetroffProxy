@@ -34,6 +34,7 @@ public abstract class NeckoProcessService extends Service {
     private static final AtomicBoolean PROCESS_CLAIMED = new AtomicBoolean();
     private ProcessSession session;
     private Messenger messenger;
+    private boolean destroyed;
 
     // Called on the service main thread. Must construct only a lightweight
     // backend; actual initialization belongs in Backend.run().
@@ -61,7 +62,9 @@ public abstract class NeckoProcessService extends Service {
             return true;
         }
         int result = OK;
-        if (command.arg1 != SCHEMA) {
+        if (destroyed) {
+            result = UNAVAILABLE;
+        } else if (command.arg1 != SCHEMA) {
             result = INVALID_COMMAND;
         } else if (session == null) {
             result = UNAVAILABLE;
@@ -108,6 +111,7 @@ public abstract class NeckoProcessService extends Service {
     }
 
     @Override public void onDestroy() {
+        destroyed = true;
         if (session != null) {
             try {
                 if (!session.requestStop()) {
