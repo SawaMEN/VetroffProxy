@@ -1,6 +1,8 @@
 package org.vetroff.necko.bootstrap;
 
 import android.app.Activity;
+import android.app.ActivityManager;
+import android.app.ApplicationExitInfo;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -18,7 +20,7 @@ import android.widget.TextView;
 /** Local lifecycle diagnostic only. No proxy or network probe. */
 public final class GeckoDiagnosticActivity extends Activity
         implements NeckoProcessClient.Listener {
-    private enum Phase { IDLE, BIND, CHECK, START, WAIT_READY, STOP, WAIT_EXIT, DONE }
+    private enum Phase { IDLE, BIND, CHECK, START, WAIT_READY, STOP, WAIT_EXIT, EXIT_EVIDENCE, DONE }
     private final Handler ui = new Handler(Looper.getMainLooper());
     private NeckoProcessClient client;
     private Phase phase = Phase.IDLE;
@@ -27,6 +29,8 @@ public final class GeckoDiagnosticActivity extends Activity
     private long started;
     private long deadline;
     private long stopping;
+    private long beganWall;
+    private int servicePid;
     private final Runnable poll = () -> send(NeckoProcessService.STATUS);
 
     @Override public void onCreate(Bundle state) {
@@ -70,7 +74,7 @@ public final class GeckoDiagnosticActivity extends Activity
         layout.addView(copy);
         output = new TextView(this);
         output.setTextIsSelectable(true);
-        output.setText("Necko Diagnostic 0.3\nAndroid " + Build.VERSION.RELEASE
+        output.setText("Necko Diagnostic 0.4\nAndroid " + Build.VERSION.RELEASE
                 + " (API " + Build.VERSION.SDK_INT + ")\n"
                 + "Нажмите «Запустить тест».\nТест не выполняет сетевых запросов.\n");
         layout.addView(output);
@@ -90,6 +94,7 @@ public final class GeckoDiagnosticActivity extends Activity
         if (phase != Phase.IDLE) return;
         start.setEnabled(false);
         phase = Phase.BIND;
+        beganWall = System.currentTimeMillis();
         log("Подключение к выделенному процессу...");
         client = new NeckoProcessClient(this, OfficialGeckoService.class, 10_000, this);
         client.bind();
@@ -122,6 +127,8 @@ public final class GeckoDiagnosticActivity extends Activity
         switch (phase) {
             case CHECK:
                 if (!"NEW".equals(state)) { end(false, "Требуется новый процесс"); return; }
+                servicePid = client.processPid();
+                log("PID Gecko: " + servicePid);
                 phase = Phase.START;
                 started = now;
                 deadline = now + 60_000;
@@ -145,6 +152,7 @@ public final class GeckoDiagnosticActivity extends Activity
                 } else schedulePoll();
                 break;
             case STOP:
+                log("Команда STOP принята");
                 phase = Phase.WAIT_EXIT;
                 schedulePoll();
                 break;
@@ -164,15 +172,76 @@ public final class GeckoDiagnosticActivity extends Activity
     private void schedulePoll() { ui.postDelayed(poll, 200); }
 
     @Override public void onDisconnected(String reason) {
-        end(false, "Связь потеряна: " + reason);
+        if (phase == Phase.DONE || phase == Phase.EXIT_EVIDENCE) return;
+        boolean stoppingNow = phase == Phase.STOP || phase == Phase.WAIT_EXIT;
+        if (Build.VERSION.SDK_INT < 30 || servicePid <= 0 ||
+                !("service_disconnected".equals(reason) || "binding_died".equals(reason)
+                  || "send_failed".equals(reason))) {
+            end(false, "Связь потеряна: " + reason);
+            return;
+        }
+        phase = Phase.EXIT_EVIDENCE;
+        ui.removeCallbacks(poll);
+        log("Binder отключён: " + reason);
+        log("Проверка причины завершения процесса...");
+        final int pid = servicePid;
+        final long since = beganWall;
+        final String expected = getPackageName() + ":vetroff_necko";
+        final ActivityManager manager = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+        new Thread(() -> {
+            String report = "Android не предоставил запись о завершении";
+            boolean zeroExit = false;
+            try {
+                long until = SystemClock.elapsedRealtime() + 10_000;
+                while (manager != null && SystemClock.elapsedRealtime() < until) {
+                    ApplicationExitInfo match = null;
+                    for (ApplicationExitInfo info : manager.getHistoricalProcessExitReasons(
+                            getPackageName(), pid, 8)) {
+                        if (info.getPid() == pid && expected.equals(info.getProcessName())
+                                && info.getTimestamp() >= since) {
+                            match = info;
+                            break;
+                        }
+                    }
+                    if (match != null) {
+                        report = "Android exit: pid=" + match.getPid()
+                                + ", reason=" + match.getReason()
+                                + ", status=" + match.getStatus()
+                                + ", description=" + match.getDescription();
+                        zeroExit = match.getReason() == ApplicationExitInfo.REASON_EXIT_SELF
+                                && match.getStatus() == 0;
+                        break;
+                    }
+                    Thread.sleep(250);
+                }
+            } catch (RuntimeException | InterruptedException ex) {
+                report = "Ошибка получения причины: " + ex.getClass().getSimpleName();
+            }
+            final String details = report;
+            final boolean normalExit = zeroExit;
+            ui.post(() -> {
+                if (phase != Phase.EXIT_EVIDENCE) return;
+                log(details);
+                if (stoppingNow && normalExit) {
+                    finishReport("INCONCLUSIVE: процесс завершился с кодом 0; "
+                            + "подтверждение завершения Gecko не получено");
+                } else {
+                    end(false, "Завершение Gecko не подтверждено");
+                }
+            });
+        }, "GeckoExitEvidence").start();
     }
 
     private void end(boolean passed, String reason) {
+        finishReport((passed ? "PASS: " : "FAIL: ") + reason);
+    }
+
+    private void finishReport(String report) {
         if (phase == Phase.DONE) return;
         phase = Phase.DONE;
         ui.removeCallbacks(poll);
         if (client != null) { client.close(); client = null; }
-        log((passed ? "PASS: " : "FAIL: ") + reason);
+        log(report);
         log("Для повторного теста принудительно остановите приложение.");
     }
 
