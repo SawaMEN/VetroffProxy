@@ -187,3 +187,17 @@ Contract CI compiles this Java scaffold against Android API 35 and
 runs the existing Java session fixture on JDK 21. Java 8 compatibility
 is retained while only obsolete-target option warnings are suppressed.
 This is compilation, not a Binder/device instrumentation test.
+
+## Android Messenger client
+
+NeckoProcessClient binds explicitly to the application's concrete
+NeckoProcessService subclass. The client and callbacks are confined to
+the Android main thread; at most one command is outstanding. Replies
+must match the sender UID, schema and request ID. Binding and command
+timeouts, dead bindings and remote send failures close the client.
+There is no automatic reconnect or command replay after an ambiguous
+failure. A terminal disconnect does not prove that native shutdown
+completed. The host remains responsible for process retirement.
+A concrete manifest service, native backend and Android Binder
+instrumentation tests are still required. CI checks compilation
+against Android SDK 35 only.
