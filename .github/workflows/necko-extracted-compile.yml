@@ -1,0 +1,89 @@
+name: Necko combined extracted entry compile experiment
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'experiments/necko-bootstrap/**'
+      - 'scripts/stage_necko_extracted_entry.py'
+      - 'scripts/test_stage_necko_extracted_entry.py'
+      - 'scripts/stage_necko_xpcom_adapter.py'
+      - 'scripts/build_necko_android.py'
+      - 'experiments/firefox-necko/gecko.lock.json'
+      - 'experiments/firefox-necko/patches/**'
+      - '.github/workflows/necko-extracted-compile.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: necko-extracted-compile-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      MOZBUILD_STATE_PATH: ${{ github.workspace }}/mozbuild-android
+      MACH_BUILD_PYTHON_NATIVE_PACKAGE_SOURCE: pip
+      GRADLE_FLAGS: '--stacktrace --console=plain'
+      GRADLE_USER_HOME: ${{ github.workspace }}/gradle-necko
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: vetroff
+          persist-credentials: false
+      - name: Test verifier and resolve source lock
+        id: lock
+        working-directory: vetroff
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts -p 'test_stage_necko_extracted_entry.py' -v
+          python3 - <<'PY'
+          import os, sys
+          sys.path.insert(0, "scripts")
+          import build_necko
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write("revision=" + build_necko.load_lock()["revision"] + "\n")
+          PY
+      - name: Free unused disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc
+          df -h .
+      - uses: actions/checkout@v4
+        with:
+          repository: mozilla-firefox/firefox
+          ref: ${{ steps.lock.outputs.revision }}
+          path: gecko
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Stage combined entry sources
+        working-directory: vetroff
+        run: python3 scripts/stage_necko_extracted_entry.py --source ../gecko --out ../xpcom-experiment
+      - name: Bootstrap Android toolchain
+        working-directory: gecko
+        run: python3 mach --no-interactive bootstrap --application-choice=mobile_android --no-agentic-tools
+      - name: Compile real Gecko including combined extracted entry
+        working-directory: gecko
+        shell: bash
+        run: |
+          set -euo pipefail
+          export MOZCONFIG="$GITHUB_WORKSPACE/xpcom-experiment/mozconfig"
+          export MOZ_OBJDIR="$GITHUB_WORKSPACE/xpcom-experiment/obj"
+          unset MOZ_ARTIFACT_BUILDS
+          python3 mach --no-interactive build 2>&1 | tee "$GITHUB_WORKSPACE/xpcom-experiment/build.log"
+      - name: Verify five native objects and staged source digests
+        working-directory: vetroff
+        run: python3 scripts/stage_necko_extracted_entry.py --source ../gecko --out ../xpcom-experiment --verify-objects
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: necko-extracted-compile-evidence
+          path: |
+            xpcom-experiment/provenance.json
+            xpcom-experiment/mozconfig
+            xpcom-experiment/build.log
+          if-no-files-found: warn
+          retention-days: 7
