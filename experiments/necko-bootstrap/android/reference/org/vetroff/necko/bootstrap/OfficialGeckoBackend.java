@@ -6,6 +6,10 @@ import android.os.Looper;
 import org.mozilla.geckoview.GeckoRuntime;
 import org.mozilla.geckoview.GeckoRuntimeSettings;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -42,6 +46,12 @@ public final class OfficialGeckoBackend implements ProcessSession.Backend {
             throw new IllegalStateException("worker required");
         }
         workspace = AndroidHostPreparation.acquire(app);
+        try {
+            prepareFullShutdownProfile(workspace.profile);
+        } catch (IOException | RuntimeException ex) {
+            workspace.close();
+            throw ex;
+        }
         if (!ui.post(this::startOnUi)) {
             workspace.close();
             throw new IllegalStateException("UI dispatch unavailable");
@@ -52,6 +62,23 @@ public final class OfficialGeckoBackend implements ProcessSession.Backend {
             throw new IllegalStateException("official Gecko startup/shutdown failed", failure);
         }
         return 0;
+    }
+
+    // The profile is private to this diagnostic app and protected by its lease.
+    // Disable Mozilla's immediate-exit optimization for this comparison only.
+    // A normal run still has to deliver the actual Gecko shutdown delegate.
+    private static void prepareFullShutdownProfile(File profile) throws IOException {
+        File userPrefs = new File(profile, "user.js");
+        if (!userPrefs.getCanonicalFile().equals(userPrefs)) {
+            throw new IOException("unexpected diagnostic preference alias");
+        }
+        byte[] prefs = ("// Vetroff diagnostic profile only\n"
+                + "user_pref(\"toolkit.shutdown.fastShutdownStage\", 0);\n")
+                .getBytes(StandardCharsets.UTF_8);
+        try (FileOutputStream stream = new FileOutputStream(userPrefs)) {
+            stream.write(prefs);
+            stream.getFD().sync();
+        }
     }
 
     private void startOnUi() {
