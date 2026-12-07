@@ -141,3 +141,13 @@ jobs:
             mkdir "$fixture/$scenario"
             "$RUNNER_TEMP/host-entry" "$scenario" "$fixture/$scenario"
           done
+
+      - name: Validate event-loop stop and wake contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd experiments/necko-bootstrap
+          c++ -std=c++17 -Wall -Wextra -Werror -pedantic -pthread \
+            -fsanitize=undefined -fno-sanitize-recover=all \
+            stop_loop_test.cpp -o "$RUNNER_TEMP/stop-loop"
+          timeout 30s "$RUNNER_TEMP/stop-loop"
