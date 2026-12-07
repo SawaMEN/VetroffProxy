@@ -368,3 +368,21 @@ runtime. It has no launcher activity, does not initiate network
 traffic, and is not a production VPN app. Actual startup and shutdown
 must be validated on the device. Packaging and dependencies have
 not yet been verified by the first APK build.
+
+## Diagnostic APK 0.2: local launcher
+
+The first diagnostic APK build passed (run 47775544563, artifact
+16040330952), including APK signature and ARM64 library/resource
+checks. Version 0.2 adds a launcher Activity with a one-tap lifecycle
+test and a copyable local report. It uses the existing Binder client
+and actual PROFILE_READY/RUNNING diagnostics, then requests shutdown
+and requires a clean terminal result. It never starts proxy traffic.
+Startup and shutdown are bounded; backgrounding the test aborts it.
+For a fresh attempt, force-stop the diagnostic app before reopening.
+No network-readiness assertion is made.
+
+The original ADB instrumentation remains available. The debug signing
+key may change between CI runs, so uninstall the previous diagnostic
+APK if Android rejects the update signature. This removes its test
+profile. The 0.2 build and physical-device execution are not yet
+qualified by the initial successful 0.1 build.
