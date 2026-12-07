@@ -386,3 +386,14 @@ key may change between CI runs, so uninstall the previous diagnostic
 APK if Android rejects the update signature. This removes its test
 profile. The 0.2 build and physical-device execution are not yet
 qualified by the initial successful 0.1 build.
+
+## Diagnostic APK 0.3: window insets
+
+The 0.2 APK was successfully packaged (run 47884132612), but a device
+report showed only the copy button and the initial report; the start
+button was not accessible. Version 0.3 uses a no-action-bar Activity
+theme, a fully scrollable layout and explicit system-bar/display-cutout
+insets on API 30+, with fitsSystemWindows on older supported versions.
+The initial report includes the diagnostic and Android versions.
+This fixes the suspected layout cause; visual confirmation and actual
+Gecko lifecycle validation still require a device run.
