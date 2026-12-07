@@ -343,3 +343,28 @@ and shutdown waits. A disconnect or timeout is a failure, not proof of
 shutdown. If necessary, retire the diagnostic app using force-stop.
 No network request is performed. A device run is still required;
 the official reference CI verifies compilation and manifest only.
+
+## Diagnostic APK build
+
+The reference diagnostic compiles against the verified Compact AAR
+(run 47774472733). The separate diagnostic-app Gradle project uses
+the pinned Mozilla toolchain and Android dependency versions, the
+private service manifest, and only the lifecycle diagnostic sources.
+The necko-diagnostic-apk workflow verifies the downloaded integration
+kit, assembles a debug-signed ARM64 APK, checks its signature and
+packaged native/resource entries, and publishes the APK and SHA256SUMS.
+The default integration kit expires on 2026-12-13; dispatch the workflow
+with a fresh successful kit after expiration.
+
+After a successful APK build, install on an ARM64 Android API 28+
+test device and execute:
+
+    adb install -r necko-lifecycle-arm64.apk
+    adb shell am force-stop org.vetroff.necko.diagnostic
+    adb shell am instrument -w org.vetroff.necko.diagnostic/org.vetroff.necko.bootstrap.GeckoLifecycleInstrumentation
+
+The diagnostic uses official GeckoView, not the standalone extracted
+runtime. It has no launcher activity, does not initiate network
+traffic, and is not a production VPN app. Actual startup and shutdown
+must be validated on the device. Packaging and dependencies have
+not yet been verified by the first APK build.
