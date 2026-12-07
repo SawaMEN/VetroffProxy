@@ -74,8 +74,9 @@ public final class GeckoDiagnosticActivity extends Activity
         layout.addView(copy);
         output = new TextView(this);
         output.setTextIsSelectable(true);
-        output.setText("Necko Diagnostic 0.4\nAndroid " + Build.VERSION.RELEASE
+        output.setText("Necko Diagnostic 0.5\nAndroid " + Build.VERSION.RELEASE
                 + " (API " + Build.VERSION.SDK_INT + ")\n"
+                + "Режим: полное завершение (fastShutdownStage=0).\n"
                 + "Нажмите «Запустить тест».\nТест не выполняет сетевых запросов.\n");
         layout.addView(output);
         setContentView(scroll);
