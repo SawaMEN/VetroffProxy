@@ -236,3 +236,27 @@ The standalone stop handoff fixture tests early stop and 50 concurrent
 owner/stop cycles with retry on wake failure. The extracted backend
 translation unit has not yet been staged or compiled against real Gecko.
 The running combined ARM64 gate is intentionally unchanged.
+
+## Android private workspace preparation
+
+AndroidHostPreparation verifies the exact :vetroff_necko process on
+Android API 28+, creates dedicated app-private profile and cache
+directories and holds a ProfileLease on a persistent workspace lock
+file. Duplicate leases are rejected across cooperating processes and
+within the same JVM before opening another channel. The host must keep
+the lease until the isolated runtime terminates; never unlink the
+lock file or share the workspace with ordinary GeckoView profiles.
+This is a host-owned coordination lock, not Mozilla's nsProfileLock.
+The workspace is assumed to be app-private and stable.
+
+The desktop test exercises same-JVM rejection, cross-JVM contention
+after duplicate attempts, and acquisition after release. Android SDK
+compilation verifies the preparation class. Actual process-name
+verification and filesystem behavior on ART still need a device test.
+
+Pinned GeckoThread.java prepares its Looper, message queue, ThreadUtils
+owner and idle handler before GeckoLoader.nativeRun; GeckoLoader.java
+sets application environment, and APKOpen.cpp establishes the Gecko
+thread JNI environment before XRE_main. This workspace helper does not
+replace those steps, register a real platform callback, load libraries,
+or claim successful Android XRE initialization.
