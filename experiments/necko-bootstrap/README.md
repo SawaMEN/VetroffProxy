@@ -219,3 +219,20 @@ in separate JVMs under -Xcheck:jni and UBSan, and verifies that a second
 native run is rejected. This tests the real JNI boundary, not Android
 ART or Gecko networking. A real Android native adapter and concrete
 manifest service remain necessary.
+
+## Extracted backend registration
+
+The Android native extracted_backend adapter registers the existing
+RunExtractedGecko entry with the Java process bridge. StopHandoff creates
+the event loop on the actual owner thread, remembers early stop requests,
+and serializes stop dispatch with loop destruction. The host supplies
+the module callbacks and a platform preparation callback that establishes
+actual Gecko JNI/XRE globals, Android Looper and profile ownership.
+No implementation of that callback is supplied; this is not a standalone
+Android loader. Early stop is remembered for the event loop, not a way
+to interrupt platform initialization. Failed preparation is terminal.
+
+The standalone stop handoff fixture tests early stop and 50 concurrent
+owner/stop cycles with retry on wake failure. The extracted backend
+translation unit has not yet been staged or compiled against real Gecko.
+The running combined ARM64 gate is intentionally unchanged.
