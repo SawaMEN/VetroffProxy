@@ -108,7 +108,9 @@ public final class GeckoDiagnosticActivity extends Activity
 
     private void send(int command) {
         if (phase == Phase.DONE || client == null) return;
-        if (client.send(command) == 0 && phase != Phase.DONE) end(false, "Команда не отправлена");
+        if (client.send(command) == 0 && phase != Phase.DONE && phase != Phase.EXIT_EVIDENCE) {
+            end(false, "Команда не отправлена");
+        }
     }
 
     @Override public void onReply(int id, int result, String state,
