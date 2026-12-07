@@ -4,10 +4,12 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -34,9 +36,24 @@ public final class GeckoDiagnosticActivity extends Activity
         layout.setOrientation(LinearLayout.VERTICAL);
         int padding = (int) (24 * getResources().getDisplayMetrics().density);
         layout.setPadding(padding, padding, padding, padding);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.addView(layout);
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            scroll.setOnApplyWindowInsetsListener((view, insets) -> {
+                android.graphics.Insets bars = insets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                return insets;
+            });
+        } else {
+            scroll.setFitsSystemWindows(true);
+        }
         TextView title = new TextView(this);
         title.setText("Проверка запуска и остановки Gecko");
         title.setTextSize(20);
+        title.setPadding(0, 0, 0, padding / 2);
         layout.addView(title);
         start = new Button(this);
         start.setText("Запустить тест");
@@ -53,11 +70,12 @@ public final class GeckoDiagnosticActivity extends Activity
         layout.addView(copy);
         output = new TextView(this);
         output.setTextIsSelectable(true);
-        output.setText("Тест не выполняет сетевых запросов.\n");
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(output);
-        layout.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        setContentView(layout);
+        output.setText("Necko Diagnostic 0.3\nAndroid " + Build.VERSION.RELEASE
+                + " (API " + Build.VERSION.SDK_INT + ")\n"
+                + "Нажмите «Запустить тест».\nТест не выполняет сетевых запросов.\n");
+        layout.addView(output);
+        setContentView(scroll);
+        scroll.requestApplyInsets();
         if (state != null && state.getBoolean("attempted")) {
             phase = Phase.DONE;
             start.setEnabled(false);
