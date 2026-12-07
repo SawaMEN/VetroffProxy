@@ -110,3 +110,18 @@ called only within the claimed initialization path on a prepared owner
 thread, not before the process claim. It does not configure Android APK
 discovery, establish JNI/XRE globals, verify trusted archive provenance,
 or initialize the event loop. The running ARM64 gate is unchanged.
+
+## Owner-thread event loop and stop dispatch
+
+`stop_loop.h` provides a one-shot event pump with synchronized stop
+requests. Early stop needs no dispatch; running stop requires a
+successful asynchronous wake. Failed wake can be retried. Once Run
+returns (or Close abandons an idle loop), no later request dispatches.
+The host owns the loop and all request callers until they have retired.
+`gecko_loop.h` adapts it to NS_ProcessNextEvent and fallible main-thread
+dispatch, using an empty runnable with no captured lifetime dependencies.
+This is not a substitute for Android's UI/Looper integration.
+The native fixture exercises 50 cross-thread stop cycles and early stop,
+abandonment, failed wake and pump failure. CI uses a timeout and UBSan.
+The Gecko adapter is not yet staged in the running ARM64 compile gate
+and must be validated against real Gecko before integration.
