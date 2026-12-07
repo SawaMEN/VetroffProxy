@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Merge only into a dedicated diagnostic app; not a production manifest. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <service
+            android:name="org.vetroff.necko.bootstrap.OfficialGeckoService"
+            android:exported="false"
+            android:process=":vetroff_necko" />
+    </application>
+    <instrumentation
+        android:name="org.vetroff.necko.bootstrap.GeckoLifecycleInstrumentation"
+        android:targetPackage="${applicationId}" />
+</manifest>
