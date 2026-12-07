@@ -43,7 +43,13 @@ def stage(source, out, jobs):
     inputs = build_necko.ROOT / "experiments/necko-bootstrap"
     payloads = {target: (inputs / name).read_bytes() for name, target in FILES.items()}
     config = build_necko_android.mozconfig(out / "obj", jobs, "compact")
+    # Compact disables WebRTC; upstream instrumentation camera tests require it.
+    # Reuse the pinned library-only packaging transform, as in Android builds.
+    packaging_path, packaging_text = build_necko_android.planned_packaging(source)
     build_necko.prepare(source, lock)
+    if build_necko_android.planned_packaging(source) != (packaging_path, packaging_text):
+        raise ValueError("locked patches changed Android archive tasks")
+    packaging_path.write_text(packaging_text, encoding="utf-8")
     if manifest.read_text(encoding="utf-8") != original:
         raise ValueError("locked patches changed the XPCOM build manifest")
     dest.mkdir()
@@ -61,6 +67,11 @@ def stage(source, out, jobs):
         "mozconfig_sha256": build_necko.sha256(out / "mozconfig"),
         "staged_sources": {str(path.relative_to(source)): build_necko.sha256(path)
                            for path in [manifest, *(dest / name for name in payloads)]},
+        "packaging_adjustment": {
+            "path": build_necko_android.PACKAGING_FILE,
+            "sha256": build_necko.sha256(packaging_path),
+            "android_instrumentation_archive": False,
+        },
         "standalone_runtime_built": False,
         "runtime_qualified": False,
     }
