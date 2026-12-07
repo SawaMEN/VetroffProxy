@@ -71,6 +71,8 @@ jobs:
           cp "${apks[0]}" diagnostic-output/necko-lifecycle-arm64.apk
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           "$sdk/build-tools/37.0.0/apksigner" verify diagnostic-output/necko-lifecycle-arm64.apk
+          "$sdk/build-tools/37.0.0/aapt" dump badging diagnostic-output/necko-lifecycle-arm64.apk > diagnostic-output/APK-INFO.txt
+          grep -F "launchable-activity: name=\x27org.vetroff.necko.bootstrap.GeckoDiagnosticActivity\x27" diagnostic-output/APK-INFO.txt
           python3 - <<'PY'
           from zipfile import ZipFile
           with ZipFile("diagnostic-output/necko-lifecycle-arm64.apk") as apk:
