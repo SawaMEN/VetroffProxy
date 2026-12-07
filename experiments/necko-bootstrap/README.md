@@ -163,3 +163,27 @@ validate resource provenance and own the profile lock, establish
 the real Gecko JNI/XRE and owner-thread state, and retire the
 process on termination. Do not equate System.loadLibrary with
 Gecko initialization or unload libxul after a failed start.
+
+## Android bound-service scaffold
+
+NeckoProcessService is an abstract Android Service for a host-owned
+concrete subclass. It accepts Messenger commands only from the same
+UID. Commands START=1, STOP=2, STATUS=3 carry schema 1 in arg1 and a
+request ID in arg2. REPLY=4 returns schema in arg1, result code in arg2,
+and a primitive bundle with request_id, state, optional exit_code and
+failed. ACTIVE does not mean network ready. No arbitrary extras or
+paths are accepted. A process-local claim prevents service recreation
+from starting another session; commands after destruction are rejected.
+
+The concrete service must be declared non-exported with
+android:process=":vetroff_necko" in the consuming app manifest.
+It must provide a lightweight backend factory, implement JNI/XRE
+preparation and process retirement, and handle client-side binding
+and process death. The base class is not registered in any manifest.
+Destruction requests nonblocking stop; it does not guarantee exit or
+kill the process. The host must enforce a terminal retirement policy.
+
+Contract CI compiles this Java scaffold against Android API 35 and
+runs the existing Java session fixture on JDK 21. Java 8 compatibility
+is retained while only obsolete-target option warnings are suppressed.
+This is compilation, not a Binder/device instrumentation test.
