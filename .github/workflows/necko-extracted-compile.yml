@@ -6,6 +6,7 @@ on:
     paths:
       - 'experiments/necko-bootstrap/*.h'
       - 'experiments/necko-bootstrap/*.cpp'
+      - 'experiments/necko-bootstrap/android/native/**'
       - 'scripts/build_necko.py'
       - 'scripts/stage_necko_android_module.py'
       - 'scripts/stage_necko_extracted_entry.py'
@@ -77,7 +78,7 @@ jobs:
           export MOZ_OBJDIR="$GITHUB_WORKSPACE/xpcom-experiment/obj"
           unset MOZ_ARTIFACT_BUILDS
           python3 mach --no-interactive build 2>&1 | tee "$GITHUB_WORKSPACE/xpcom-experiment/build.log"
-      - name: Verify five native objects and staged source digests
+      - name: Verify seven native objects and staged source digests
         working-directory: vetroff
         run: python3 scripts/stage_necko_extracted_entry.py --source ../gecko --out ../xpcom-experiment --verify-objects
       - uses: actions/upload-artifact@v4

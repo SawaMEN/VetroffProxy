@@ -19,6 +19,11 @@ EXTRA = {
     "runtime_paths.h": "runtime_paths.h",
     "stop_loop.h": "stop_loop.h",
     "gecko_loop.h": "gecko_loop.h",
+    "android/native/process_bridge.h": "android/native/process_bridge.h",
+    "android/native/process_bridge.cpp": "android/native/VetroffNeckoProcessBridge.cpp",
+    "android/native/extracted_backend.h": "android/native/extracted_backend.h",
+    "android/native/extracted_backend.cpp": "android/native/VetroffNeckoExtractedBackend.cpp",
+    "android/native/stop_handoff.h": "android/native/stop_handoff.h",
 }
 STEMS = tuple(Path(name).stem for name in (*base.FILES.values(), *EXTRA.values())
               if name.endswith(".cpp"))
@@ -38,7 +43,9 @@ def stage(source, out, jobs):
     if any((dest / name).exists() for name in payloads):
         raise ValueError("combined source collision")
     for name, data in payloads.items():
-        (dest / name).write_bytes(data)
+        path = dest / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
     additions = [name for name in payloads if name.endswith(".cpp")]
     suffix = "SOURCES += [\n" + "".join(
         '    "vetroff_necko_bootstrap/' + name + '",\n'

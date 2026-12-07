@@ -433,3 +433,14 @@ lifecycle with the diagnostic profile requesting fastShutdownStage=0.
 It does not independently verify every internal shutdown phase,
 effective preference readback, repeatability across devices, or
 standalone extracted XPCOM / Necko operation. No network test ran.
+
+## Extended combined ARM64 compile gate
+
+The staged compile experiment now includes the JNI process bridge and
+extracted backend adapter as two additional translation units. Their
+relative header layout is preserved. Seven AArch64 relocatable objects
+and all staged source digests are required; the verifier rejects missing
+bridge objects and modified handoff headers. This is a compilation gate,
+not an executable standalone runtime or a platform initialization proof.
+The real JNI/XRE platform preparation callback remains unimplemented.
+The Android 16 GeckoView control result remains the reference baseline.

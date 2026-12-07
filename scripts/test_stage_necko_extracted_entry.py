@@ -50,7 +50,9 @@ class CombinedEvidenceTests(unittest.TestCase):
     def test_complete_evidence(self):
         with tempfile.TemporaryDirectory() as folder:
             source, out, _ = self.fixture(Path(folder))
-            self.assertEqual(len(combined.STEMS), 5)
+            self.assertEqual(len(combined.STEMS), 7)
+            self.assertIn("VetroffNeckoProcessBridge", combined.STEMS)
+            self.assertIn("VetroffNeckoExtractedBackend", combined.STEMS)
             combined.verify(source, out)
             record = json.loads((out / "provenance.json").read_text())
             self.assertEqual(set(record["objects"]), set(combined.STEMS))
@@ -62,6 +64,20 @@ class CombinedEvidenceTests(unittest.TestCase):
             source, out, objects = self.fixture(Path(folder))
             (objects / "VetroffNeckoExtractedEntry.o").unlink()
             with self.assertRaisesRegex(ValueError, "exactly one"):
+                combined.verify(source, out)
+
+    def test_missing_bridge_object(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source, out, objects = self.fixture(Path(folder))
+            (objects / "VetroffNeckoProcessBridge.o").unlink()
+            with self.assertRaisesRegex(ValueError, "exactly one"):
+                combined.verify(source, out)
+
+    def test_bridge_header_change(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source, out, _ = self.fixture(Path(folder))
+            (source / combined.base.SUBDIR / "android/native/stop_handoff.h").write_text("changed")
+            with self.assertRaisesRegex(ValueError, "changed staged source"):
                 combined.verify(source, out)
 
     def test_wrong_architecture(self):
