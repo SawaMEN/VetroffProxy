@@ -213,6 +213,17 @@ jobs:
             org/vetroff/necko/bootstrap/RuntimeArtifactVerifierTest.java
           timeout 30s java -cp "$RUNNER_TEMP/necko-java" org.vetroff.necko.bootstrap.RuntimeArtifactVerifierTest
 
+      - name: Validate verified native loading sequence
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd experiments/necko-bootstrap/android
+          javac --release 8 -Xlint:all,-options -Werror -cp "$RUNNER_TEMP/necko-java" \
+            -d "$RUNNER_TEMP/necko-java" \
+            org/vetroff/necko/bootstrap/VerifiedRuntimeLoader.java \
+            org/vetroff/necko/bootstrap/VerifiedRuntimeLoaderTest.java
+          timeout 30s java -cp "$RUNNER_TEMP/necko-java" org.vetroff.necko.bootstrap.VerifiedRuntimeLoaderTest
+
   android-service-compile:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -245,4 +256,5 @@ jobs:
             org/vetroff/necko/bootstrap/NativeProcessBackend.java \
             org/vetroff/necko/bootstrap/ProfileLease.java \
             org/vetroff/necko/bootstrap/AndroidHostPreparation.java \
-            org/vetroff/necko/bootstrap/RuntimeArtifactVerifier.java
+            org/vetroff/necko/bootstrap/RuntimeArtifactVerifier.java \
+            org/vetroff/necko/bootstrap/VerifiedRuntimeLoader.java
