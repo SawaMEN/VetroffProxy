@@ -23,6 +23,10 @@ public final class NeckoProcessClient implements AutoCloseable {
         void onConnected();
         void onReply(int requestId, int result, String state,
                      Integer exitCode, boolean failed);
+        default void onReplyWithDiagnostics(int requestId, int result, String state,
+                Integer exitCode, boolean failed, boolean profileReady, boolean geckoRunning) {
+            onReply(requestId, result, state, exitCode, failed);
+        }
         void onDisconnected(String reason);
     }
 
@@ -139,7 +143,8 @@ public final class NeckoProcessClient implements AutoCloseable {
         int id = pending;
         pending = 0;
         handler.removeCallbacks(timeout);
-        listener.onReply(id, message.arg2, state, exit, data.getBoolean("failed"));
+        listener.onReplyWithDiagnostics(id, message.arg2, state, exit, data.getBoolean("failed"),
+                data.getBoolean("profile_ready"), data.getBoolean("gecko_running"));
         return true;
     }
 
