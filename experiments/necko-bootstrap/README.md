@@ -125,3 +125,22 @@ The native fixture exercises 50 cross-thread stop cycles and early stop,
 abandonment, failed wake and pump failure. CI uses a timeout and UBSan.
 The Gecko adapter is not yet staged in the running ARM64 compile gate
 and must be validated against real Gecko before integration.
+
+## Combined extracted Gecko entry
+
+`extracted_entry.cpp` connects the existing JNI and resource path
+checks, cloned directory provider, explicit unified Omnijar initialization,
+real XPCOM adapter and Gecko stop loop. Only the XPCOM adapter claims the
+process; the generic RunHost helper is not nested inside it. Module
+deactivation is called only if module activation was entered, and must
+tolerate partial activation. The stop loop closes on return, including
+initialization failure. Preflight failures leave the loop untouched.
+
+This prototype accepts an already prepared JNI/XRE host, one extracted
+GRE/APP archive, and host-supplied activation/deactivation callbacks.
+It does not implement the Android loader, profile locking, Android
+Looper integration or a concrete networking module. The owner must
+retire the isolated process after a claimed attempt. No production
+caller exists. The new translation unit and dependencies still need
+to be staged and compiled together with real Gecko; the current ARM64
+compile gate is intentionally unchanged.
