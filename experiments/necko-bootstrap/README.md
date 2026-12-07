@@ -92,3 +92,21 @@ profile notifications, preference lists or XRE initialization.
 It is not staged in the running ARM64 compile experiment and has not
 yet been compiled or executed with Gecko. Integrate and compile it
 only after reviewing that experiment's result; no production caller.
+
+## Explicit Omnijar initialization
+
+`omnijar_preflight.cpp` uses the real mozilla::Omnijar API at the pinned
+revision (xpcom/build/Omnijar.h and Omnijar.cpp). Both GRE and APP must
+be explicit existing file paths, avoiding directory-service autodetection
+before NS_InitXPCOM. Unified archives may use the same file for both.
+The helper clones the files and checks whether the expected archives were
+registered. A failed FallibleInit still sets Gecko's initialized flag,
+so a failure after that call requires retirement of the isolated process,
+not retry or manual cleanup. On a successful XPCOM lifecycle, normal
+Gecko shutdown owns Omnijar cleanup.
+
+This helper is not yet staged or compiled against Gecko. It must be
+called only within the claimed initialization path on a prepared owner
+thread, not before the process claim. It does not configure Android APK
+discovery, establish JNI/XRE globals, verify trusted archive provenance,
+or initialize the event loop. The running ARM64 gate is unchanged.
