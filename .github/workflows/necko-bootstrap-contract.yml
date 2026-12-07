@@ -190,4 +190,5 @@ jobs:
           javac --release 8 -Xlint:all,-options -Werror -cp "$jar" \
             -d "$RUNNER_TEMP/necko-android" \
             org/vetroff/necko/bootstrap/ProcessSession.java \
-            org/vetroff/necko/bootstrap/NeckoProcessService.java
+            org/vetroff/necko/bootstrap/NeckoProcessService.java \
+            org/vetroff/necko/bootstrap/NeckoProcessClient.java
