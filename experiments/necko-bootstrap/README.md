@@ -316,3 +316,30 @@ AAR API and Android SDK 35. The default candidate is the successful
 Compact kit from run 47666961657; it expires on 2026-12-13, after which
 a fresh successful kit must be supplied using workflow_dispatch.
 No device execution or native runtime initialization is demonstrated.
+
+## Device lifecycle control experiment
+
+The official reference compile at 5f77b49 passed against the real Compact
+AAR API (run 47770271287). The repeat extracted ARM64 compile at e3cf0a8
+also passed (run 47746987545).
+
+OfficialGeckoService connects the official reference backend to the
+private Binder service and supplies profile_ready and gecko_running
+diagnostics from the pinned GeckoThread API. The reference manifest
+declares a non-exported service in :vetroff_necko and the diagnostic
+instrumentation. Merge it only into a dedicated diagnostic app with
+the verified GeckoView AAR and the corresponding Android dependencies.
+It is not a standalone APK or a production manifest.
+
+On an ARM64 Android device (API 28+), install that diagnostic app,
+force-stop it to obtain a fresh process, and execute:
+
+    adb shell am instrument -w <applicationId>/org.vetroff.necko.bootstrap.GeckoLifecycleInstrumentation
+
+The test requires NEW, then actual PROFILE_READY and RUNNING, then a
+successful STOP and clean TERMINATED with exit code zero. It reports
+startup and shutdown durations. It bounds binding, command, startup
+and shutdown waits. A disconnect or timeout is a failure, not proof of
+shutdown. If necessary, retire the diagnostic app using force-stop.
+No network request is performed. A device run is still required;
+the official reference CI verifies compilation and manifest only.
