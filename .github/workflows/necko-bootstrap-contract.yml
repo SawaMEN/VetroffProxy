@@ -151,3 +151,14 @@ jobs:
             -fsanitize=undefined -fno-sanitize-recover=all \
             stop_loop_test.cpp -o "$RUNNER_TEMP/stop-loop"
           timeout 30s "$RUNNER_TEMP/stop-loop"
+
+      - name: Validate Java process session lifecycle
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd experiments/necko-bootstrap/android
+          mkdir -p "$RUNNER_TEMP/necko-java"
+          javac --release 8 -Xlint:all -Werror -d "$RUNNER_TEMP/necko-java" \
+            org/vetroff/necko/bootstrap/ProcessSession.java \
+            org/vetroff/necko/bootstrap/ProcessSessionTest.java
+          timeout 30s java -cp "$RUNNER_TEMP/necko-java" org.vetroff.necko.bootstrap.ProcessSessionTest
