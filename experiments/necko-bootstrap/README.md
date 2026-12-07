@@ -260,3 +260,20 @@ sets application environment, and APKOpen.cpp establishes the Gecko
 thread JNI environment before XRE_main. This workspace helper does not
 replace those steps, register a real platform callback, load libraries,
 or claim successful Android XRE initialization.
+
+## Runtime artifact integrity
+
+The combined ARM64 compile gate at ac322e3 (run 47746185915) succeeded:
+all five staged native objects passed architecture and source-evidence
+verification. This does not qualify Android runtime execution.
+
+RuntimeArtifactVerifier checks a single direct child of an app-private
+immutable resource directory against a trusted build-manifest SHA-256.
+For native libraries it also checks the ELF64 little-endian AArch64
+ET_DYN header. It rejects missing/empty artifacts, path aliases and
+mismatched digests. It is not a full ELF parser, archive parser,
+signature verifier or protection from concurrent file replacement.
+The host must supply trusted digests and keep verified artifacts stable.
+No automatic System.load or XRE initialization is performed.
+The Java fixture verifies positive and negative cases; Android SDK
+compilation is included in contract CI.
