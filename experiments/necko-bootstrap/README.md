@@ -297,3 +297,22 @@ Java native registrations. A successful System.load does not establish
 these prerequisites. No synthetic Java class or false runtime-ready
 state is substituted. The fixture injects a load action and checks
 preflight, ordering and terminal failure; it does not load real Gecko.
+
+## Official GeckoView lifecycle reference
+
+The reference/OfficialGeckoBackend.java source (under the package directory)
+uses GeckoRuntime.create on the Android UI thread with a dedicated
+profile, GeckoRuntime.shutdown and Delegate.onShutdown. It owns a
+workspace lease and waits for the terminal callback on the worker.
+Early stop is handled without creating the runtime when possible.
+An ambiguous startup/shutdown failure requires process retirement;
+the lease is retained. It does not initialize XPCOM a second time,
+assert network readiness, or invoke the extracted backend.
+
+This is a control experiment retaining GeckoView, not the standalone
+Necko target. The separate necko-official-reference workflow checks
+the integration kit SHA256SUMS and compiles against the real candidate
+AAR API and Android SDK 35. The default candidate is the successful
+Compact kit from run 47666961657; it expires on 2026-12-13, after which
+a fresh successful kit must be supplied using workflow_dispatch.
+No device execution or native runtime initialization is demonstrated.
