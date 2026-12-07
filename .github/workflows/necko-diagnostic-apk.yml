@@ -1,0 +1,89 @@
+name: Necko diagnostic APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'experiments/necko-bootstrap/android/**'
+      - '.github/workflows/necko-diagnostic-apk.yml'
+  workflow_dispatch:
+    inputs:
+      candidate_run:
+        description: 'Successful Compact integration kit run ID'
+        required: true
+        default: '47666961657'
+      candidate_artifact:
+        description: 'Exact Compact integration kit artifact name'
+        required: true
+        default: 'necko-integration-test-only-compact-47627292201'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: necko-diagnostic-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.8.1'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.candidate_run || '47666961657' }}
+          name: ${{ inputs.candidate_artifact || 'necko-integration-test-only-compact-47627292201' }}
+          path: candidate
+      - name: Verify candidate and install pinned Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd candidate && sha256sum --strict --check SHA256SUMS)
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$sdk"
+          if [[ ! -f "$sdk/platforms/android-37.2/android.jar" || ! -d "$sdk/build-tools/37.0.0" ]]; then
+            sdkmanager "platforms;android-37.2" "build-tools;37.0.0"
+          fi
+          mkdir -p experiments/necko-bootstrap/android/diagnostic-app/libs
+          cp candidate/geckoview-android-arm64.aar experiments/necko-bootstrap/android/diagnostic-app/libs/
+      - name: Assemble diagnostic debug APK
+        working-directory: experiments/necko-bootstrap/android/diagnostic-app
+        run: gradle --no-daemon --stacktrace assembleDebug
+      - name: Verify and stage installable ARM64 APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p diagnostic-output
+          mapfile -t apks < <(find experiments/necko-bootstrap/android/diagnostic-app/build/outputs/apk/debug -name '*.apk' -type f)
+          test "${#apks[@]}" -eq 1
+          cp "${apks[0]}" diagnostic-output/necko-lifecycle-arm64.apk
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          "$sdk/build-tools/37.0.0/apksigner" verify diagnostic-output/necko-lifecycle-arm64.apk
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          with ZipFile("diagnostic-output/necko-lifecycle-arm64.apk") as apk:
+              names = set(apk.namelist())
+              assert "classes.dex" in names
+              assert "assets/omni.ja" in names
+              assert "lib/arm64-v8a/libxul.so" in names
+              assert all(x.startswith("lib/arm64-v8a/") for x in names if x.startswith("lib/") and x.endswith(".so"))
+          PY
+          (cd diagnostic-output && sha256sum necko-lifecycle-arm64.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: necko-lifecycle-arm64-diagnostic
+          path: diagnostic-output/
+          if-no-files-found: error
+          retention-days: 7
