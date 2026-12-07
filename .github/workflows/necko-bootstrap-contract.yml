@@ -183,6 +183,16 @@ jobs:
               "$RUNNER_TEMP/libnecko-bridge-fixture.so" "$scenario"
           done
 
+      - name: Validate native owner stop handoff
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd experiments/necko-bootstrap/android/native
+          c++ -std=c++17 -Wall -Wextra -Werror -pedantic -pthread \
+            -fsanitize=undefined -fno-sanitize-recover=all \
+            stop_handoff_test.cpp -o "$RUNNER_TEMP/stop-handoff"
+          timeout 30s "$RUNNER_TEMP/stop-handoff"
+
   android-service-compile:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
