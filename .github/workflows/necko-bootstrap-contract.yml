@@ -193,6 +193,16 @@ jobs:
             stop_handoff_test.cpp -o "$RUNNER_TEMP/stop-handoff"
           timeout 30s "$RUNNER_TEMP/stop-handoff"
 
+      - name: Validate profile lease across separate JVM processes
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd experiments/necko-bootstrap/android
+          javac --release 8 -Xlint:all,-options -Werror -d "$RUNNER_TEMP/necko-java" \
+            org/vetroff/necko/bootstrap/ProfileLease.java \
+            org/vetroff/necko/bootstrap/ProfileLeaseTest.java
+          timeout 30s java -cp "$RUNNER_TEMP/necko-java" org.vetroff.necko.bootstrap.ProfileLeaseTest
+
   android-service-compile:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -222,4 +232,6 @@ jobs:
             org/vetroff/necko/bootstrap/ProcessSession.java \
             org/vetroff/necko/bootstrap/NeckoProcessService.java \
             org/vetroff/necko/bootstrap/NeckoProcessClient.java \
-            org/vetroff/necko/bootstrap/NativeProcessBackend.java
+            org/vetroff/necko/bootstrap/NativeProcessBackend.java \
+            org/vetroff/necko/bootstrap/ProfileLease.java \
+            org/vetroff/necko/bootstrap/AndroidHostPreparation.java
