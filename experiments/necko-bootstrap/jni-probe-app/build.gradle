@@ -1,0 +1,56 @@
+plugins {
+    id "com.android.application" version "9.4.1"
+}
+
+android {
+    namespace "org.vetroff.necko.jniprobe"
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
+    defaultConfig {
+        applicationId "org.vetroff.necko.jniprobe"
+        minSdk 28
+        targetSdk 37
+        versionCode 1
+        versionName "0.1-jni-probe"
+        ndk { abiFilters "arm64-v8a" }
+    }
+    sourceSets {
+        main {
+            manifest.srcFile "src/main/AndroidManifest.xml"
+            java.srcDirs = ["../android", "src/main/java"]
+            java.includes = [
+                "org/vetroff/necko/bootstrap/ProcessSession.java",
+                "org/vetroff/necko/bootstrap/NeckoProcessService.java",
+                "org/vetroff/necko/bootstrap/NeckoProcessClient.java",
+                "org/vetroff/necko/bootstrap/NativeProcessBackend.java",
+                "org/vetroff/necko/bootstrap/JniProbeService.java",
+                "org/vetroff/necko/bootstrap/JniProbeActivity.java"
+            ] as Set
+        }
+    }
+    buildTypes {
+        debug { minifyEnabled false }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+dependencies {
+    implementation files("libs/geckoview-android-arm64.aar")
+    implementation "androidx.annotation:annotation:1.11.0"
+    implementation "androidx.annotation:annotation-experimental:1.6.0"
+    implementation "androidx.collection:collection:1.7.0"
+    implementation "androidx.core:core:1.19.1"
+    implementation "androidx.lifecycle:lifecycle-common:2.11.0"
+    implementation "androidx.lifecycle:lifecycle-process:2.11.0"
+    implementation "com.google.android.gms:play-services-fido:21.3.1"
+    implementation "org.yaml:snakeyaml:2.2"
+    implementation "androidx.media3:media3-common:1.11.1"
+    implementation "androidx.media3:media3-datasource:1.11.1"
+    implementation "androidx.media3:media3-decoder:1.11.1"
+    implementation "androidx.media3:media3-exoplayer:1.11.1"
+    implementation "androidx.media3:media3-exoplayer-hls:1.11.1"
+}
