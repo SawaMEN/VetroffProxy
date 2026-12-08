@@ -47,6 +47,14 @@ class CombinedEvidenceTests(unittest.TestCase):
             (objects / (stem + ".o")).write_bytes(header)
         return source, out, objects
 
+    def test_mozilla_source_order(self):
+        names = [name for name in combined.EXTRA.values() if name.endswith(".cpp")]
+        ordered = sorted(names, key=str.lower)
+        self.assertEqual(ordered[:2], [
+            "android/native/VetroffNeckoExtractedBackend.cpp",
+            "android/native/VetroffNeckoProcessBridge.cpp",
+        ])
+
     def test_complete_evidence(self):
         with tempfile.TemporaryDirectory() as folder:
             source, out, _ = self.fixture(Path(folder))

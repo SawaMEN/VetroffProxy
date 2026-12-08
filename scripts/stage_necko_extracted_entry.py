@@ -49,7 +49,7 @@ def stage(source, out, jobs):
     additions = [name for name in payloads if name.endswith(".cpp")]
     suffix = "SOURCES += [\n" + "".join(
         '    "vetroff_necko_bootstrap/' + name + '",\n'
-        for name in sorted(additions)
+        for name in sorted(additions, key=str.lower)
     ) + "]\n"
     manifest.write_text(original + suffix, encoding="utf-8")
     record_path = out / "provenance.json"
