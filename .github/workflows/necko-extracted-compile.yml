@@ -33,7 +33,7 @@ jobs:
     env:
       MOZBUILD_STATE_PATH: ${{ github.workspace }}/mozbuild-android
       MACH_BUILD_PYTHON_NATIVE_PACKAGE_SOURCE: pip
-      GRADLE_FLAGS: '--stacktrace --console=plain'
+      GRADLE_FLAGS: '--stacktrace --console=plain --info --no-configuration-cache'
       GRADLE_USER_HOME: ${{ github.workspace }}/gradle-necko
     steps:
       - uses: actions/checkout@v4
@@ -79,6 +79,27 @@ jobs:
           export MOZ_OBJDIR="$GITHUB_WORKSPACE/xpcom-experiment/obj"
           unset MOZ_ARTIFACT_BUILDS
           python3 mach --no-interactive build 2>&1 | tee "$GITHUB_WORKSPACE/xpcom-experiment/build.log"
+      - name: Capture Gradle failure details
+        if: failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p xpcom-experiment
+          python3 - <<'PY'
+          from pathlib import Path
+          import os, re
+          root = Path(os.environ["GRADLE_USER_HOME"]) / "daemon"
+          logs = sorted(root.rglob("daemon-*.out.log"))
+          pattern = re.compile(r"FAILURE:|What went wrong|Caused by:|Could not|Exception|\\bERROR\\b|BUILD FAILED|timed out|configuration cache|OutOfMemory", re.I)
+          lines = []
+          for path in logs:
+              matches = [line for line in path.read_text(errors="replace").splitlines() if pattern.search(line)]
+              lines.append(path.name)
+              lines.extend(matches[-100:])
+          report = "\n".join(lines) + "\n" if lines else "No Gradle daemon logs available.\n"
+          Path("xpcom-experiment/gradle-failure.txt").write_text(report)
+          print(report)
+          PY
       - name: Verify seven ARM64 objects, linked JNI exports and source digests
         working-directory: vetroff
         run: python3 scripts/stage_necko_extracted_entry.py --source ../gecko --out ../xpcom-experiment --verify-objects
@@ -142,6 +163,7 @@ jobs:
             xpcom-experiment/provenance.json
             xpcom-experiment/mozconfig
             xpcom-experiment/build.log
+            xpcom-experiment/gradle-failure.txt
           if-no-files-found: warn
           retention-days: 7
 

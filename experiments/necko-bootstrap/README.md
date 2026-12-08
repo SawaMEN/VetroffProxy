@@ -492,3 +492,16 @@ behavior only. The existing Gecko Diagnostic 0.5 is unchanged and can
 coexist. If loading fails, use the displayed stage code and
 adb logcat -s NeckoJniProbe. Native initialization is not interruptible;
 retire the isolated process with force-stop before retrying.
+
+## JNI probe build failure follow-up
+
+Run 48136119377 failed during the upstream Gradle JNI-wrapper/SDK
+binding generation invoked by mach android export, before compiling
+the new native code or assembling the probe APK. Configuration and
+verifier checks passed. The visible log contains the exit status and
+configuration-cache message, but not a specific dependency or Java
+compiler error. The same pinned native sources passed previously.
+The next run enables Gradle info output, disables the configuration
+cache for this experiment, and captures matching failure details from
+Gradle daemon logs. This is diagnostic isolation, not a confirmed
+root-cause fix. All native and packaged symbol checks remain required.
