@@ -444,3 +444,16 @@ bridge objects and modified handoff headers. This is a compilation gate,
 not an executable standalone runtime or a platform initialization proof.
 The real JNI/XRE platform preparation callback remains unimplemented.
 The Android 16 GeckoView control result remains the reference baseline.
+
+## Seven-object ARM64 compile result
+
+Run 47975847693 at 18583da completed successfully after correcting
+case-insensitive moz.build source ordering. The verifier's eight
+fixture tests passed; the real pinned Gecko build and verification of
+all seven native object files and staged digests succeeded. Native
+build wall time was about 72m35s. Artifact 16133889024 contains compile
+evidence only, not an APK or a standalone runtime. This validates
+compilation of the JNI bridge and extracted backend alongside the
+existing five units. Actual platform initialization, dynamic JNI
+symbol resolution, standalone execution and integration remain open.
+The 0.5 lifecycle APK remains the completed reference control.

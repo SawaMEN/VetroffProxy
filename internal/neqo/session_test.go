@@ -70,7 +70,8 @@ func TestUpdateNeqoSessionResumptionTrustAndNoEarlyRequests(t *testing.T) {
 				_, err = io.Copy(io.Discard, resp.Body)
 				return err
 			}
-			waitTicket := func() {
+			waitTicket := func(stage string) {
+				t.Helper()
 				if reason == "disabled" {
 					return
 				}
@@ -80,16 +81,23 @@ func TestUpdateNeqoSessionResumptionTrustAndNoEarlyRequests(t *testing.T) {
 				// Keep this a hard failure rather than silently skipping
 				// resumption or reducing trust verification coverage.
 				deadline := time.Now().Add(5 * time.Second)
-				for time.Now().Before(deadline) {
+				for {
 					client.mu.Lock()
-					n := len(client.sessions)
+					cached, live, origins := len(client.sessions), len(client.live), len(client.origins)
+					active, draining := 0, false
+					if c := client.origins[raw]; c != nil {
+						active, draining = c.active, c.draining.Load()
+					}
 					client.mu.Unlock()
-					if n > 0 {
+					if cached > 0 {
 						return
+					}
+					if live == 0 || !time.Now().Before(deadline) {
+						t.Fatalf("%s: verified connection supplied no resumption ticket (cached=%d live=%d origins=%d active=%d draining=%t callbacks=%d requests=%d)",
+							stage, cached, live, origins, active, draining, callbacks.Load(), calls.Load())
 					}
 					time.Sleep(10 * time.Millisecond)
 				}
-				t.Fatal("verified connection supplied no resumption ticket")
 			}
 			if err := get(client); err != nil {
 				t.Fatal(err)
@@ -97,7 +105,7 @@ func TestUpdateNeqoSessionResumptionTrustAndNoEarlyRequests(t *testing.T) {
 			if <-observed {
 				t.Fatal("cold connection resumed")
 			}
-			waitTicket()
+			waitTicket("after cold connection")
 			client.CloseIdleConnections()
 			if err := get(client); err != nil {
 				t.Fatal(err)
@@ -108,7 +116,7 @@ func TestUpdateNeqoSessionResumptionTrustAndNoEarlyRequests(t *testing.T) {
 			if callbacks.Load() != 2 {
 				t.Fatalf("verification callbacks=%d, want 2", callbacks.Load())
 			}
-			waitTicket()
+			waitTicket("after resumed connection")
 			other, err := NewTransport(Config{TLS: cfg, HandshakeTimeout: time.Second})
 			if err != nil {
 				t.Fatal(err)
