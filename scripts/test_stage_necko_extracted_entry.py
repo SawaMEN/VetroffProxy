@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import stage_necko_extracted_entry as combined
 
@@ -13,7 +14,7 @@ class CombinedEvidenceTests(unittest.TestCase):
         out.mkdir()
         config = out / "mozconfig"
         config.write_text("fixture")
-        names = {combined.base.BUILD, *(combined.base.SUBDIR + "/" + name
+        names = {combined.base.BUILD, combined.SYMBOLS, *(combined.base.SUBDIR + "/" + name
                  for name in (*combined.base.FILES.values(), *combined.EXTRA.values()))}
         digests = {}
         for name in names:
@@ -28,6 +29,7 @@ class CombinedEvidenceTests(unittest.TestCase):
         record = {
             "experiment": combined.EXPERIMENT,
             "expected_objects": list(combined.STEMS),
+            "expected_jni_exports": list(combined.JNI_EXPORTS),
             "status": "source-prepared", "target_platform": "android-arm64",
             "mozconfig_sha256": combined.build_necko.sha256(config),
             "staged_sources": digests,
@@ -45,7 +47,61 @@ class CombinedEvidenceTests(unittest.TestCase):
         header[16:24] = b"\x01\x00\xb7\x00\x01\x00\x00\x00"
         for stem in combined.STEMS:
             (objects / (stem + ".o")).write_bytes(header)
+        library = out / "obj/dist/bin/libxul.so"
+        library.parent.mkdir(parents=True)
+        header[16] = 3  # ET_DYN
+        library.write_bytes(header)
         return source, out, objects
+
+    @staticmethod
+    def symbol_output():
+        return "\n".join(
+            f"  {i}: 0000000000010000 32 FUNC GLOBAL DEFAULT 12 {name}"
+            for i, name in enumerate(combined.JNI_EXPORTS, 1)
+        )
+
+    def test_exports_are_android_only(self):
+        original = "XRE_GetBootstrap\n#ifdef ANDROID\n*ffi*\nFT*\n#endif\n"
+        staged = combined.add_jni_exports(original)
+        self.assertIn("#ifdef ANDROID\n" + "\n".join(combined.JNI_EXPORTS) + "\n", staged)
+        with self.assertRaisesRegex(ValueError, "unexpected libxul"):
+            combined.add_jni_exports(staged)
+
+    def test_missing_dynamic_export(self):
+        with self.assertRaisesRegex(ValueError, "missing defined JNI export"):
+            combined.verify_dynamic_symbols(self.symbol_output().splitlines()[0])
+
+    def test_undefined_dynamic_export(self):
+        with self.assertRaisesRegex(ValueError, "missing defined JNI export"):
+            combined.verify_dynamic_symbols(self.symbol_output().replace("DEFAULT 12", "DEFAULT UND"))
+
+    def test_hidden_dynamic_export(self):
+        with self.assertRaisesRegex(ValueError, "missing defined JNI export"):
+            combined.verify_dynamic_symbols(self.symbol_output().replace("GLOBAL DEFAULT", "GLOBAL HIDDEN"))
+
+    def test_missing_linked_library(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source, out, _ = self.fixture(Path(folder))
+            (out / "obj/dist/bin/libxul.so").unlink()
+            with self.assertRaisesRegex(ValueError, "linked libxul.so is missing"):
+                combined.verify(source, out)
+
+    def test_wrong_linked_library_type(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source, out, _ = self.fixture(Path(folder))
+            library = out / "obj/dist/bin/libxul.so"
+            data = bytearray(library.read_bytes())
+            data[16] = 1  # ET_REL
+            library.write_bytes(data)
+            with self.assertRaisesRegex(ValueError, "AArch64 ET_DYN"):
+                combined.verify(source, out)
+
+    def test_export_source_change(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source, out, _ = self.fixture(Path(folder))
+            (source / combined.SYMBOLS).write_text("changed")
+            with self.assertRaisesRegex(ValueError, "changed staged source"):
+                combined.verify(source, out)
 
     def test_mozilla_source_order(self):
         names = [name for name in combined.EXTRA.values() if name.endswith(".cpp")]
@@ -61,9 +117,11 @@ class CombinedEvidenceTests(unittest.TestCase):
             self.assertEqual(len(combined.STEMS), 7)
             self.assertIn("VetroffNeckoProcessBridge", combined.STEMS)
             self.assertIn("VetroffNeckoExtractedBackend", combined.STEMS)
-            combined.verify(source, out)
+            with patch.object(combined.subprocess, "check_output", return_value=self.symbol_output()):
+                combined.verify(source, out)
             record = json.loads((out / "provenance.json").read_text())
             self.assertEqual(set(record["objects"]), set(combined.STEMS))
+            self.assertEqual(record["linked_library"]["jni_exports"], sorted(combined.JNI_EXPORTS))
             self.assertFalse(record["runtime_qualified"])
             self.assertFalse(record["standalone_runtime_built"])
 

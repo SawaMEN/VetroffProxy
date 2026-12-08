@@ -457,3 +457,18 @@ compilation of the JNI bridge and extracted backend alongside the
 existing five units. Actual platform initialization, dynamic JNI
 symbol resolution, standalone execution and integration remain open.
 The 0.5 lifecycle APK remains the completed reference control.
+
+## Android JNI link visibility gate
+
+All 13 workflows at f6e9172 passed, including repeated Neqo tests.
+The prior ticket failure did not reproduce; its root cause is open.
+The pinned toolkit/library/libxul.symbols only exposes the bootstrap
+and selected Android symbols. The extracted compile experiment now
+explicitly adds just the two NativeProcessBackend JNI functions under
+ANDROID, records the changed export manifest digest, and checks the
+actual linked ARM64 libxul dynamic symbol table for both defined global
+functions with default visibility. The existing seven-object evidence
+remains mandatory. This is diagnostic build configuration only, not a
+change to the production runtime. Export presence is necessary but not
+sufficient for Java native binding, backend registration, platform
+initialization or successful device execution. These remain open.

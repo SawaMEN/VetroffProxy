@@ -78,7 +78,7 @@ jobs:
           export MOZ_OBJDIR="$GITHUB_WORKSPACE/xpcom-experiment/obj"
           unset MOZ_ARTIFACT_BUILDS
           python3 mach --no-interactive build 2>&1 | tee "$GITHUB_WORKSPACE/xpcom-experiment/build.log"
-      - name: Verify seven native objects and staged source digests
+      - name: Verify seven ARM64 objects, linked JNI exports and source digests
         working-directory: vetroff
         run: python3 scripts/stage_necko_extracted_entry.py --source ../gecko --out ../xpcom-experiment --verify-objects
       - uses: actions/upload-artifact@v4
