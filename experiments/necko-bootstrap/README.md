@@ -472,3 +472,23 @@ remains mandatory. This is diagnostic build configuration only, not a
 change to the production runtime. Export presence is necessary but not
 sufficient for Java native binding, backend registration, platform
 initialization or successful device execution. These remain open.
+
+## Isolated ART JNI probe
+
+At d2202c3, all six workflows passed. Run 48117851020 verified both
+defined JNI exports in the linked ARM64 libxul and all seven objects.
+The compile gate now packages its own AAR, verifies exports again in
+that archive, and passes the exact candidate by digest to a separate
+APK job. The resulting Necko JNI Probe 0.1 uses a different application
+ID (org.vetroff.necko.jniprobe), with no INTERNET permission, and runs
+the load and calls in a non-exported dedicated service. It does not
+invoke GeckoRuntime.create, initialize XRE, register an actual backend,
+or exercise networking. System.loadLibrary("mozglue") followed by
+System.loadLibrary("xul") is the explicit loader hypothesis under test.
+A successful probe requires two nativeRun results of -1000 (unavailable)
+and nativeStop false, with a successful terminal service reply. This
+demonstrates ART lookup and the unregistered bridge's fail-closed
+behavior only. The existing Gecko Diagnostic 0.5 is unchanged and can
+coexist. If loading fails, use the displayed stage code and
+adb logcat -s NeckoJniProbe. Native initialization is not interruptible;
+retire the isolated process with force-stop before retrying.

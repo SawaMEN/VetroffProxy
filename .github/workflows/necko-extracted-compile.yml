@@ -7,6 +7,7 @@ on:
       - 'experiments/necko-bootstrap/*.h'
       - 'experiments/necko-bootstrap/*.cpp'
       - 'experiments/necko-bootstrap/android/native/**'
+      - 'experiments/necko-bootstrap/jni-probe-app/**'
       - 'scripts/build_necko.py'
       - 'scripts/stage_necko_android_module.py'
       - 'scripts/stage_necko_extracted_entry.py'
@@ -81,6 +82,58 @@ jobs:
       - name: Verify seven ARM64 objects, linked JNI exports and source digests
         working-directory: vetroff
         run: python3 scripts/stage_necko_extracted_entry.py --source ../gecko --out ../xpcom-experiment --verify-objects
+      - name: Package exact verified experimental Gecko AAR
+        working-directory: gecko
+        shell: bash
+        run: |
+          set -euo pipefail
+          export MOZCONFIG="$GITHUB_WORKSPACE/xpcom-experiment/mozconfig"
+          export MOZ_OBJDIR="$GITHUB_WORKSPACE/xpcom-experiment/obj"
+          unset MOZ_ARTIFACT_BUILDS
+          python3 mach --no-interactive package
+          python3 mach --no-interactive android archive-geckoview
+      - name: Verify packaged JNI exports and archive provenance
+        working-directory: vetroff
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, shutil, sys, tempfile, zipfile
+          from pathlib import Path
+          sys.path.insert(0, "scripts")
+          import build_necko_android as android
+          import stage_necko_extracted_entry as combined
+          out = Path("../xpcom-experiment").resolve()
+          candidates = list((out / "obj/gradle/build/mobile/android/geckoview/outputs/aar").glob("*.aar"))
+          if len(candidates) != 1:
+              raise ValueError("expected exactly one experimental AAR")
+          aar = candidates[0]
+          android.inspect_aar(aar)
+          with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(aar) as z:
+              xul = Path(tmp) / "libxul.so"
+              with z.open("jni/arm64-v8a/libxul.so") as src, xul.open("wb") as dst:
+                  shutil.copyfileobj(src, dst)
+              linked = combined.verify_linked_library(xul)
+          record = json.loads((out / "provenance.json").read_text())
+          if record["status"] != "android-objects-and-jni-exports-verified-not-runtime-tested":
+              raise ValueError("unverified source build")
+          packaged = out / "probe-candidate"
+          packaged.mkdir()
+          target = packaged / "geckoview-android-arm64.aar"
+          shutil.copyfile(aar, target)
+          record["packaged_aar"] = {"bytes": target.stat().st_size,
+              "sha256": combined.build_necko.sha256(target), "linked_library": linked}
+          record["status"] = "jni-probe-aar-verified-not-runtime-tested"
+          (out / "provenance.json").write_text(json.dumps(record, indent=2) + "\n")
+          shutil.copyfile(out / "provenance.json", packaged / "provenance.json")
+          PY
+          (cd ../xpcom-experiment/probe-candidate && sha256sum geckoview-android-arm64.aar provenance.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: necko-jni-probe-candidate
+          path: xpcom-experiment/probe-candidate/
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -90,4 +143,85 @@ jobs:
             xpcom-experiment/mozconfig
             xpcom-experiment/build.log
           if-no-files-found: warn
+          retention-days: 7
+
+  apk:
+    needs: compile
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.8.1'
+      - uses: actions/download-artifact@v4
+        with:
+          name: necko-jni-probe-candidate
+          path: candidate
+      - name: Check candidate and install pinned SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd candidate && sha256sum --strict --check SHA256SUMS)
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$sdk"
+          if [[ ! -f "$sdk/platforms/android-37.2/android.jar" || ! -d "$sdk/build-tools/37.0.0" ]]; then
+            sdkmanager "platforms;android-37.2" "build-tools;37.0.0"
+          fi
+          mkdir -p experiments/necko-bootstrap/jni-probe-app/libs
+          cp candidate/geckoview-android-arm64.aar experiments/necko-bootstrap/jni-probe-app/libs/
+      - name: Assemble offline JNI probe APK
+        working-directory: experiments/necko-bootstrap/jni-probe-app
+        run: gradle --no-daemon --stacktrace assembleDebug
+      - name: Verify APK signature, manifest and actual JNI exports
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p probe-output
+          mapfile -t apks < <(find experiments/necko-bootstrap/jni-probe-app/build/outputs/apk/debug -name '*.apk' -type f)
+          test "${#apks[@]}" -eq 1
+          cp "${apks[0]}" probe-output/necko-jni-probe-arm64.apk
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          "$sdk/build-tools/37.0.0/apksigner" verify probe-output/necko-jni-probe-arm64.apk
+          "$sdk/build-tools/37.0.0/aapt" dump badging probe-output/necko-jni-probe-arm64.apk > probe-output/APK-INFO.txt
+          grep -F "package: name='org.vetroff.necko.jniprobe'" probe-output/APK-INFO.txt
+          grep -F "launchable-activity: name='org.vetroff.necko.bootstrap.JniProbeActivity'" probe-output/APK-INFO.txt
+          grep -F "versionName='0.1-jni-probe'" probe-output/APK-INFO.txt
+          if grep -F "uses-permission: name='android.permission.INTERNET'" probe-output/APK-INFO.txt; then
+            echo "unexpected INTERNET permission" >&2
+            exit 1
+          fi
+          python3 - <<'PY'
+          import json, shutil, sys, tempfile, zipfile
+          from pathlib import Path
+          sys.path.insert(0, "scripts")
+          import stage_necko_extracted_entry as combined
+          with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile("probe-output/necko-jni-probe-arm64.apk") as z:
+              names = z.namelist()
+              assert len(names) == len(set(names))
+              assert "classes.dex" in names
+              assert "lib/arm64-v8a/libmozglue.so" in names
+              assert all(n.startswith("lib/arm64-v8a/") for n in names if n.startswith("lib/") and n.endswith(".so"))
+              xul = Path(tmp) / "libxul.so"
+              with z.open("lib/arm64-v8a/libxul.so") as src, xul.open("wb") as dst:
+                  shutil.copyfileobj(src, dst)
+              linked = combined.verify_linked_library(xul)
+          record = json.loads(Path("candidate/provenance.json").read_text())
+          record["probe_apk_linked_library"] = linked
+          record["probe_apk_sha256"] = combined.build_necko.sha256(Path("probe-output/necko-jni-probe-arm64.apk"))
+          record["status"] = "jni-probe-apk-verified-not-runtime-tested"
+          Path("probe-output/provenance.json").write_text(json.dumps(record, indent=2) + "\n")
+          PY
+          (cd probe-output && sha256sum necko-jni-probe-arm64.apk provenance.json APK-INFO.txt > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: necko-jni-probe-arm64
+          path: probe-output/
+          if-no-files-found: error
           retention-days: 7
