@@ -63,8 +63,8 @@ def verify_linked_library(path):
         raise ValueError("linked libxul.so is missing")
     with path.open("rb") as stream:
         header = stream.read(64)
-    if (len(header) != 64 or header[:7] != b"\\x7fELF\\x02\\x01\\x01"
-            or header[16:24] != b"\\x03\\x00\\xb7\\x00\\x01\\x00\\x00\\x00"
+    if (len(header) != 64 or header[:7] != b"\x7fELF\x02\x01\x01"
+            or header[16:24] != b"\x03\x00\xb7\x00\x01\x00\x00\x00"
             or path.stat().st_size <= 64):
         raise ValueError("linked libxul is not AArch64 ET_DYN")
     output = subprocess.check_output(
