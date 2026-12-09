@@ -587,3 +587,25 @@ shutdown or external command/script input. The first three blocks remain
 in the same APK. The custom extracted backend, standalone network runtime
 and VetroffProxy integration remain explicitly SKIP. This is a genuine
 upstream standalone XPCOM path, not qualification of the custom adapter.
+
+## Physical Android 16 unified suite 0.4 result
+
+Workflow 48304224302, artifact 16297655336, commit 7b0efc8.
+On Android 16 API 36 arm64-v8a, host preparation (PID 5425, 215 ms),
+registered JNI control (PID 5445, 215 ms), official GeckoView
+(PID 5471, 624 ms; ready 413 ms, shutdown 209 ms), and upstream
+XRE/XPCOM shell (PID 5604, 412 ms) all passed with exit 0.
+The new shell block returned all four required markers:
+VETROFF_IO_SERVICE=PASS, VETROFF_URI=PASS,
+VETROFF_XPCOM_SHUTDOWN=0x00000000, VETROFF_XPCSHELL_EXIT=0.
+Totals PASS=4 FAIL=0 SKIP=3. This confirms upstream XRE/XPCOM
+initialization and local Necko IO service/URI creation without
+GeckoRuntime on the tested device, not custom extracted adapter
+qualification or actual networking.
+
+Future diagnostic UI should default to newly introduced checks only,
+with a separate optional full regression run. Previously confirmed
+checks need not be repeated manually unless affected by changes.
+The next unresolved work is connecting the actual extracted adapter,
+standalone runtime and integration; do not treat the shell control
+as production qualification.
