@@ -568,3 +568,22 @@ This qualifies the offline diagnostic controls on the tested device,
 not standalone Necko or a production proxy runtime. Continue with
 actual platform initialization rather than repeating the completed
 fixture tests. Preserve the unified diagnostic app for later checks.
+
+## Diagnostic suite 0.4: real XRE/XPCOM shell path
+
+The fourth offline block starts Mozilla GeckoThread in xpcshell mode
+in its own private process, without GeckoRuntime.create. The pinned
+XRE_XPCShellMain initializes command-line state, resources and XPCOM.
+A fixed script gets the real nsIIOService and constructs an HTTPS URI
+without opening a channel or performing a request. The experimental
+stage patches exactly two pinned upstream locations to print the actual
+NS_ShutdownXPCOM status and XRE_XPCShellMain return code into the shell
+output; source digests include both modifications. PASS requires both
+script markers, zero shutdown status, zero XRE return code and a
+terminated GeckoThread with EXITED state. No synthetic XRE success is
+accepted. The process uses a private lease and a bounded wait; ambiguous
+startup/termination retains the lease until process retirement. No forced
+shutdown or external command/script input. The first three blocks remain
+in the same APK. The custom extracted backend, standalone network runtime
+and VetroffProxy integration remain explicitly SKIP. This is a genuine
+upstream standalone XPCOM path, not qualification of the custom adapter.

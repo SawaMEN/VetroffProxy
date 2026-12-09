@@ -39,6 +39,32 @@ JNI_EXPORTS = (
 )
 
 
+XRE_REPORT_PATCHES = {
+    "mozglue/android/APKOpen.cpp": (
+        "            gBootstrap->XRE_XPCShellMain(argc, argv, nullptr, &shellData);\n"
+        "        fclose(shellData.outFile);",
+        "            gBootstrap->XRE_XPCShellMain(argc, argv, nullptr, &shellData);\n"
+        '        fprintf(shellData.outFile, "\\nVETROFF_XPCSHELL_EXIT=%d\\n", result);\n'
+        "        fclose(shellData.outFile);",
+    ),
+    "js/xpconnect/src/XPCShellImpl.cpp": (
+        '  MOZ_ASSERT(NS_SUCCEEDED(rv), "NS_ShutdownXPCOM failed");',
+        '  MOZ_ASSERT(NS_SUCCEEDED(rv), "NS_ShutdownXPCOM failed");\n'
+        '#ifdef ANDROID\n'
+        '  fprintf(gOutFile, "\\nVETROFF_XPCOM_SHUTDOWN=0x%08x\\n",\n'
+        '          static_cast<unsigned>(rv));\n'
+        '#endif',
+    ),
+}
+
+
+def add_xre_report(path, original):
+    old, new = XRE_REPORT_PATCHES[path]
+    if original.count(old) != 1 or new in original:
+        raise ValueError("unexpected XRE report source: " + path)
+    return original.replace(old, new, 1)
+
+
 def add_jni_exports(original):
     marker = "#ifdef ANDROID\n"
     if original.count(marker) != 1 or any(name in original for name in JNI_EXPORTS):
@@ -83,7 +109,14 @@ def stage(source, out, jobs):
     symbols = build_necko.checked_path(source, SYMBOLS)
     original_symbols = symbols.read_text(encoding="utf-8")
     updated_symbols = add_jni_exports(original_symbols)
+    xre_sources = {name: build_necko.checked_path(source, name) for name in XRE_REPORT_PATCHES}
+    xre_original = {name: path.read_text(encoding="utf-8") for name, path in xre_sources.items()}
+    xre_updated = {name: add_xre_report(name, original) for name, original in xre_original.items()}
     base.stage(source, out, jobs)
+    for name, path in xre_sources.items():
+        if path.read_text(encoding="utf-8") != xre_original[name]:
+            raise ValueError("locked patches changed XRE report source: " + name)
+        path.write_text(xre_updated[name], encoding="utf-8")
     if symbols.read_text(encoding="utf-8") != original_symbols:
         raise ValueError("locked patches changed libxul exports")
     symbols.write_text(updated_symbols, encoding="utf-8")
@@ -110,7 +143,7 @@ def stage(source, out, jobs):
                   expected_jni_exports=list(JNI_EXPORTS))
     record["staged_sources"].update({
         str(path.relative_to(source)): build_necko.sha256(path)
-        for path in [manifest, symbols, *(dest / name for name in payloads)]
+        for path in [manifest, symbols, *xre_sources.values(), *(dest / name for name in payloads)]
     })
     record_path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
 
@@ -127,7 +160,7 @@ def verify(source, out):
         raise ValueError("unexpected combined experiment provenance")
     if build_necko.sha256(out / "mozconfig") != record.get("mozconfig_sha256"):
         raise ValueError("changed build configuration")
-    expected = {base.BUILD, SYMBOLS, *(base.SUBDIR + "/" + name
+    expected = {base.BUILD, SYMBOLS, *XRE_REPORT_PATCHES, *(base.SUBDIR + "/" + name
                               for name in (*base.FILES.values(), *EXTRA.values()))}
     if set(record["staged_sources"]) != expected:
         raise ValueError("incomplete staged source evidence")

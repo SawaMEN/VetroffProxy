@@ -14,7 +14,7 @@ class CombinedEvidenceTests(unittest.TestCase):
         out.mkdir()
         config = out / "mozconfig"
         config.write_text("fixture")
-        names = {combined.base.BUILD, combined.SYMBOLS, *(combined.base.SUBDIR + "/" + name
+        names = {combined.base.BUILD, combined.SYMBOLS, *combined.XRE_REPORT_PATCHES, *(combined.base.SUBDIR + "/" + name
                  for name in (*combined.base.FILES.values(), *combined.EXTRA.values()))}
         digests = {}
         for name in names:
@@ -59,6 +59,20 @@ class CombinedEvidenceTests(unittest.TestCase):
             f"  {i}: 0000000000010000 32 FUNC GLOBAL DEFAULT 12 {name}"
             for i, name in enumerate(combined.JNI_EXPORTS, 1)
         )
+
+    def test_xre_return_evidence_patches(self):
+        for path, (old, new) in combined.XRE_REPORT_PATCHES.items():
+            self.assertEqual(combined.add_xre_report(path, "before\n" + old), "before\n" + new)
+            with self.assertRaisesRegex(ValueError, "unexpected XRE report"):
+                combined.add_xre_report(path, new)
+
+    def test_changed_xre_report_source(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source, out, _ = self.fixture(Path(folder))
+            path = next(iter(combined.XRE_REPORT_PATCHES))
+            (source / path).write_text("changed")
+            with self.assertRaisesRegex(ValueError, "changed staged source"):
+                combined.verify(source, out)
 
     def test_exports_are_android_only(self):
         original = "XRE_GetBootstrap\n#ifdef ANDROID\n*ffi*\nFT*\n#endif\n"

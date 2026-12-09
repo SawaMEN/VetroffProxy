@@ -17,5 +17,7 @@
                  android:exported="false" android:process=":vetroff_host_probe" />
         <service android:name="org.vetroff.necko.bootstrap.OfficialGeckoService"
                  android:exported="false" android:process=":vetroff_necko" />
+        <service android:name="org.vetroff.necko.bootstrap.XreProbeService"
+                 android:exported="false" android:process=":vetroff_xre_probe" />
     </application>
 </manifest>
