@@ -505,3 +505,16 @@ The next run enables Gradle info output, disables the configuration
 cache for this experiment, and captures matching failure details from
 Gradle daemon logs. This is diagnostic isolation, not a confirmed
 root-cause fix. All native and packaged symbol checks remain required.
+
+## Physical Android 16 ART JNI probe result
+
+Necko JNI Probe 0.1, workflow 48138394967, APK artifact 16210938989,
+passed on Android 16 (API 36). The reported isolated service PID was
+18911, elapsed probe time 210 ms, terminal exit code 0. Both native
+libraries loaded successfully. The unregistered bridge returned
+nativeRun=-1000, nativeStop=false, repeat nativeRun=-1000, as required.
+This confirms actual ART native symbol resolution and fail-closed
+unregistered bridge behavior on the tested device. It does not
+establish Gecko thread JNI globals, register an extracted backend,
+initialize XRE/XPCOM, or qualify networking. No network test ran.
+The successful 0.5 lifecycle reference remains a separate control.
