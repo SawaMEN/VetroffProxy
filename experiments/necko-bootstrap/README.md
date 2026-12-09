@@ -609,3 +609,22 @@ checks need not be repeated manually unless affected by changes.
 The next unresolved work is connecting the actual extracted adapter,
 standalone runtime and integration; do not treat the shell control
 as production qualification.
+
+## Unified diagnostic suite 0.5: extracted adapter execution
+
+Keep one full suite button (user explicitly chose no separate modes).
+A fifth private process runs the actual extracted backend through
+RegisterExtractedBackend and RunProcessBridge on Mozilla's prepared
+GeckoThread. A pinned Android-only XPCShellMain hook branches before
+its ordinary XPCOM initialization; the adapter owns initialization
+and shutdown, never runs atop an existing XPCOM instance. The fixed
+local probe validates the real JNI environment, explicit Omnijar
+and directory preparation via the extracted entry, Necko IO/URI,
+a dispatched event, STOP, deactivation, ABI success and terminal
+bridge rejection. Both the actual ABI result and upstream XRE return
+code must be zero. No network request or externally supplied script.
+A crash or timeout is a failed block, not a PASS. Nine objects and
+four JNI exports remain subject to the build gates. This is a new
+experimental execution path requiring device validation; it still
+uses the Mozilla shell's platform setup and is not production runtime
+qualification. Standalone networking and integration remain SKIP.

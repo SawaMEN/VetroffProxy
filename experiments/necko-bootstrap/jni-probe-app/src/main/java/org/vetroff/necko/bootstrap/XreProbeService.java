@@ -23,7 +23,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /** Runs Mozilla's actual XRE_XPCShellMain, not GeckoRuntime.create or the extracted adapter. */
-public final class XreProbeService extends NeckoProcessService {
+public class XreProbeService extends NeckoProcessService {
+    protected boolean extractedProbe() { return false; }
     private volatile String report = "";
     private void note(String text) { report += text + "\n"; }
     private static final String SCRIPT =
@@ -55,11 +56,13 @@ public final class XreProbeService extends NeckoProcessService {
             // Keep the lease on ambiguous exits; only process retirement can recover.
             private ProfileLease lease;
             @Override public int run() throws Exception {
-                if (!(getPackageName() + ":vetroff_xre_probe").equals(Application.getProcessName())) {
+                final boolean extracted = extractedProbe();
+                final String process = extracted ? "vetroff_extracted_probe" : "vetroff_xre_probe";
+                if (!(getPackageName() + ":" + process).equals(Application.getProcessName())) {
                     note("FAIL: неверный процесс XRE"); return 40;
                 }
                 note("PASS: выделенный процесс XRE");
-                File root = getDir("vetroff_xre_probe", Context.MODE_PRIVATE).getCanonicalFile();
+                File root = getDir(process, Context.MODE_PRIVATE).getCanonicalFile();
                 lease = ProfileLease.acquire(root);
                 boolean clean = false;
                 try {
@@ -85,7 +88,9 @@ public final class XreProbeService extends NeckoProcessService {
                             if (cancelled.get()) throw new IllegalStateException("cancelled");
                             GeckoAppShell.setApplicationContext(getApplicationContext());
                             GeckoThread.InitInfo info = GeckoThread.InitInfo.builder()
-                                    .args(new String[] {"-xpcshell", "-g", gre.getPath(), "-a", gre.getPath(),
+                                    .args(extracted ? new String[] {"-xpcshell", "--vetroff-extracted-probe",
+                                            gre.getPath(), profile.getPath(), getApplicationInfo().sourceDir}
+                                            : new String[] {"-xpcshell", "-g", gre.getPath(), "-a", gre.getPath(),
                                             "--greomni", getApplicationInfo().sourceDir, "-e", SCRIPT})
                                     .extras(extras)
                                     .prefs(Collections.<String, Object>singletonMap("toolkit.shutdown.fastShutdownStage", 0))
@@ -120,6 +125,21 @@ public final class XreProbeService extends NeckoProcessService {
                     String shell = readOutput(output);
                     note("Вывод XRE:\n" + shell.trim());
                     java.util.List<String> lines = Arrays.asList(shell.split("\\r?\\n"));
+                    if (extracted) {
+                        String[] markers = {"VETROFF_EXTRACTED_REGISTER=PASS",
+                                "VETROFF_EXTRACTED_PLATFORM=PASS", "VETROFF_EXTRACTED_XPCOM=PASS",
+                                "VETROFF_EXTRACTED_URI=PASS", "VETROFF_EXTRACTED_EVENT=PASS",
+                                "VETROFF_EXTRACTED_STOP=PASS", "VETROFF_EXTRACTED_DEACTIVATE=PASS",
+                                "VETROFF_EXTRACTED_ABI_RESULT=0", "VETROFF_EXTRACTED_SHUTDOWN=PASS",
+                                "VETROFF_XPCSHELL_EXIT=0"};
+                        boolean ok = true;
+                        for (String marker : markers) {
+                            boolean found = lines.contains(marker);
+                            note((found ? "PASS: " : "FAIL: ") + marker);
+                            ok &= found;
+                        }
+                        return ok ? 0 : 45;
+                    }
                     boolean io = lines.contains("VETROFF_IO_SERVICE=PASS");
                     boolean uri = lines.contains("VETROFF_URI=PASS");
                     boolean shutdown = lines.contains("VETROFF_XPCOM_SHUTDOWN=0x00000000");

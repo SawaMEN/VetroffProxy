@@ -19,5 +19,7 @@
                  android:exported="false" android:process=":vetroff_necko" />
         <service android:name="org.vetroff.necko.bootstrap.XreProbeService"
                  android:exported="false" android:process=":vetroff_xre_probe" />
+        <service android:name="org.vetroff.necko.bootstrap.ExtractedProbeService"
+                 android:exported="false" android:process=":vetroff_extracted_probe" />
     </application>
 </manifest>

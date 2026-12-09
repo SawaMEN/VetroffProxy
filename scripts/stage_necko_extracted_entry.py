@@ -24,6 +24,7 @@ EXTRA = {
     "android/native/process_bridge.cpp": "android/native/VetroffNeckoProcessBridge.cpp",
     "android/native/extracted_backend.h": "android/native/extracted_backend.h",
     "android/native/extracted_backend.cpp": "android/native/VetroffNeckoExtractedBackend.cpp",
+    "android/native/extracted_probe.cpp": "android/native/VetroffNeckoExtractedProbe.cpp",
     "android/native/jni_probe_fixture.cpp": "android/native/VetroffNeckoJniProbeFixture.cpp",
     "android/native/stop_handoff.h": "android/native/stop_handoff.h",
 }
@@ -56,6 +57,30 @@ XRE_REPORT_PATCHES = {
         '#endif',
     ),
 }
+
+
+XRE_HOOK_ANCHOR = "  // The provider needs to outlive the call to shutting down XPCOM.\n"
+XRE_HOOK = (
+    '#ifdef ANDROID\n'
+    '  if (argc > 1 && !strcmp(argv[1], "--vetroff-extracted-probe")) {\n'
+    '    if (argc != 5) return 65;\n'
+    '    extern int VetroffRunExtractedProbe(FILE*, const char*, const char*, const char*);\n'
+    '    const int probe = VetroffRunExtractedProbe(gOutFile, argv[2], argv[3], argv[4]);\n'
+    '    if (probe == 0) {\n'
+    '      profiler_shutdown();\n'
+    '      NS_LogTerm();\n'
+    '      XRE_DeinitCommandLine();\n'
+    '    }\n'
+    '    return probe;\n'
+    '  }\n'
+    '#endif\n\n'
+)
+
+
+def add_xre_hook(original):
+    if original.count(XRE_HOOK_ANCHOR) != 1 or XRE_HOOK in original:
+        raise ValueError("unexpected extracted XRE hook source")
+    return original.replace(XRE_HOOK_ANCHOR, XRE_HOOK + XRE_HOOK_ANCHOR, 1)
 
 
 def add_xre_report(path, original):
@@ -112,6 +137,8 @@ def stage(source, out, jobs):
     xre_sources = {name: build_necko.checked_path(source, name) for name in XRE_REPORT_PATCHES}
     xre_original = {name: path.read_text(encoding="utf-8") for name, path in xre_sources.items()}
     xre_updated = {name: add_xre_report(name, original) for name, original in xre_original.items()}
+    shell = 'js/xpconnect/src/XPCShellImpl.cpp'
+    xre_updated[shell] = add_xre_hook(xre_updated[shell])
     base.stage(source, out, jobs)
     for name, path in xre_sources.items():
         if path.read_text(encoding="utf-8") != xre_original[name]:

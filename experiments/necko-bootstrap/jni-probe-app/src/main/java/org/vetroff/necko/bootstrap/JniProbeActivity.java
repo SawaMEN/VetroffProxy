@@ -20,8 +20,8 @@ import android.widget.TextView;
 
 /** Runs independent local checks sequentially, with one cumulative report. */
 public final class JniProbeActivity extends Activity {
-    private static final String[] NAMES = {"Подготовка файлов и профиля", "JNI и тестовый нативный движок", "Контроль GeckoView", "XRE/XPCOM без GeckoRuntime"};
-    private static final String[] SUFFIX = {":vetroff_host_probe", ":vetroff_jni_probe", ":vetroff_necko", ":vetroff_xre_probe"};
+    private static final String[] NAMES = {"Подготовка файлов и профиля", "JNI и тестовый нативный движок", "Контроль GeckoView", "XRE/XPCOM без GeckoRuntime", "Собственный извлечённый XPCOM-адаптер"};
+    private static final String[] SUFFIX = {":vetroff_host_probe", ":vetroff_jni_probe", ":vetroff_necko", ":vetroff_xre_probe", ":vetroff_extracted_probe"};
     private enum Phase { IDLE, BIND, CHECK, START, WAIT_READY, STOP, WAIT_EXIT, EXIT_EVIDENCE, BETWEEN, DONE }
     private Phase phase = Phase.IDLE;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -69,9 +69,9 @@ public final class JniProbeActivity extends Activity {
         layout.addView(copy);
         output = new TextView(this);
         output.setTextIsSelectable(true);
-        output.setText("Necko Diagnostic Suite 0.4\nAndroid " + Build.VERSION.RELEASE
+        output.setText("Necko Diagnostic Suite 0.5\nAndroid " + Build.VERSION.RELEASE
             + " (API " + Build.VERSION.SDK_INT + ")\nABI: " + java.util.Arrays.toString(Build.SUPPORTED_ABIS)
-            + "\nЧетыре независимых блока. Без сетевых запросов.\n");
+            + "\nПять независимых блоков. Без сетевых запросов.\n");
         layout.addView(output);
         setContentView(scroll);
         scroll.requestApplyInsets();
@@ -103,7 +103,7 @@ public final class JniProbeActivity extends Activity {
         final int token = ++generation;
         log("\n[" + (group + 1) + "/" + NAMES.length + "] " + NAMES[group]);
         Class<? extends NeckoProcessService> service = group == 0 ? HostProbeService.class :
-            group == 1 ? JniProbeService.class : group == 2 ? OfficialGeckoService.class : XreProbeService.class;
+            group == 1 ? JniProbeService.class : group == 2 ? OfficialGeckoService.class : group == 3 ? XreProbeService.class : ExtractedProbeService.class;
         client = new NeckoProcessClient(this, service, 10_000, new NeckoProcessClient.Listener() {
             @Override public void onConnected() {
                 if (token != generation || phase != Phase.BIND) return;
@@ -272,11 +272,10 @@ public final class JniProbeActivity extends Activity {
         closeClient();
         ui.removeCallbacks(next);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        log("\nSKIP: собственный извлечённый XPCOM-адаптер — пока не подключён");
         log("SKIP: самостоятельный Necko — не готов");
         log("SKIP: интеграция VetroffProxy и сетевые проверки — вне этого офлайн APK");
         log("\nИТОГ (блоки): PASS=" + passed + ", FAIL=" + failed +
-                ", SKIP=" + (skipped + 3) + ", всего=" + (NAMES.length + 3));
+                ", SKIP=" + (skipped + 2) + ", всего=" + (NAMES.length + 2));
         log("Для повторного теста принудительно остановите приложение.");
     }
 

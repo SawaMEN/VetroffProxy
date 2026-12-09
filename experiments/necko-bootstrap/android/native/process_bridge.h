@@ -16,6 +16,9 @@ struct ProcessBridgeBackend {
 // and may run concurrently with run. No callback may throw or reenter the
 // bridge. This contract does not establish Gecko JNI/XRE globals.
 bool RegisterProcessBridge(ProcessBridgeBackend backend);
+// Internal entry points used by the experimental native XRE owner.
+jint RunProcessBridge(JNIEnv* env);
+bool StopProcessBridge();
 constexpr jint kBridgeUnavailable = -1000;
 constexpr jint kBridgeAlreadyRun = -1001;
 }
