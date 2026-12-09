@@ -546,3 +546,25 @@ INTERNET permission in this suite; the previous 0.5 control had a
 separate manifest. No GeckoRuntime is created in the JNI process.
 The existing package ID is retained for the probe upgrade. Android
 physical verification of the full suite is still required.
+
+## Physical Android 16 unified suite 0.3 result
+
+Workflow 48247843376, APK artifact 16266089455, commit 7132ab7.
+On physical Android 16 (API 36), ABI arm64-v8a, the user reported:
+- Host preparation: PID 24252, exit 0, 211 ms. Private process,
+  exclusive profile lease/release, duplicate acquisition rejection,
+  SHA-256 fixture verification, incorrect digest/non-ELF/path rejection passed.
+- Registered JNI fixture: PID 24271, exit 0, 212 ms. mozglue/libxul
+  loading, unavailable unregistered bridge, one-time registration,
+  concurrent run rejection, cross-thread STOP, clean return and
+  post-termination run rejection passed.
+- Official GeckoView control: PID 24291, PROFILE_READY + RUNNING
+  at 410 ms, STOP acknowledged, shutdown 214 ms, exit 0, total 626 ms.
+- Group totals: PASS=3, FAIL=0, SKIP=3. The skips remain standalone
+  XRE/XPCOM initialization, standalone Necko, and VetroffProxy/network
+  integration. No network request was performed.
+
+This qualifies the offline diagnostic controls on the tested device,
+not standalone Necko or a production proxy runtime. Continue with
+actual platform initialization rather than repeating the completed
+fixture tests. Preserve the unified diagnostic app for later checks.
