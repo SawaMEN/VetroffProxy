@@ -1,6 +1,8 @@
 package org.vetroff.necko.bootstrap;
 
 import android.app.Activity;
+import android.app.ActivityManager;
+import android.app.ApplicationExitInfo;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -10,21 +12,27 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-/** Independent one-attempt diagnostic. No GeckoRuntime or network request. */
-public final class JniProbeActivity extends Activity implements NeckoProcessClient.Listener {
-    private enum Phase { IDLE, BIND, CHECK, START, WAIT, DONE }
+/** Runs independent local checks sequentially, with one cumulative report. */
+public final class JniProbeActivity extends Activity {
+    private static final String[] NAMES = {"Подготовка файлов и профиля", "JNI и тестовый нативный движок", "Контроль GeckoView"};
+    private static final String[] SUFFIX = {":vetroff_host_probe", ":vetroff_jni_probe", ":vetroff_necko"};
+    private enum Phase { IDLE, BIND, CHECK, START, WAIT_READY, STOP, WAIT_EXIT, EXIT_EVIDENCE, BETWEEN, DONE }
     private Phase phase = Phase.IDLE;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private NeckoProcessClient client;
     private TextView output;
     private Button start;
-    private long begun, deadline;
+    private int group = -1, passed, failed, skipped, generation, pid;
+    private long begun, deadline, stopping, wallStart;
+    private String seen = "";
     private final Runnable poll = () -> send(NeckoProcessService.STATUS);
+    private final Runnable next = this::nextGroup;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -45,24 +53,25 @@ public final class JniProbeActivity extends Activity implements NeckoProcessClie
             });
         } else scroll.setFitsSystemWindows(true);
         TextView title = new TextView(this);
-        title.setText("Проверка регистрации и остановки JNI");
+        title.setText("Единая диагностика Necko");
         title.setTextSize(20);
         layout.addView(title);
         start = new Button(this);
-        start.setText("Запустить тест");
+        start.setText("Запустить все проверки");
         start.setOnClickListener(v -> begin());
         layout.addView(start);
         Button copy = new Button(this);
-        copy.setText("Копировать результат");
+        copy.setText("Копировать полный отчёт");
         copy.setOnClickListener(v -> {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("JNI probe", output.getText()));
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Necko report", output.getText()));
         });
         layout.addView(copy);
         output = new TextView(this);
         output.setTextIsSelectable(true);
-        output.setText("Necko JNI Probe 0.2\nAndroid " + Build.VERSION.RELEASE
-            + " (API " + Build.VERSION.SDK_INT + ")\nБез запуска XRE и без сети.\n");
+        output.setText("Necko Diagnostic Suite 0.3\nAndroid " + Build.VERSION.RELEASE
+            + " (API " + Build.VERSION.SDK_INT + ")\nABI: " + java.util.Arrays.toString(Build.SUPPORTED_ABIS)
+            + "\nТри независимых блока. Без сетевых запросов.\n");
         layout.addView(output);
         setContentView(scroll);
         scroll.requestApplyInsets();
@@ -70,6 +79,7 @@ public final class JniProbeActivity extends Activity implements NeckoProcessClie
             phase = Phase.DONE;
             start.setEnabled(false);
             output.setText(state.getString("report", "Сессия прервана."));
+            log("Для нового теста принудительно остановите приложение.");
         }
     }
 
@@ -77,94 +87,192 @@ public final class JniProbeActivity extends Activity implements NeckoProcessClie
 
     private void begin() {
         if (phase != Phase.IDLE) return;
-        phase = Phase.BIND;
         start.setEnabled(false);
-        log("Подключение к выделенному процессу...");
-        client = new NeckoProcessClient(this, JniProbeService.class, 10_000, this);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        nextGroup();
+    }
+
+    private void nextGroup() {
+        if (phase == Phase.DONE) return;
+        if (++group >= NAMES.length) { finish(); return; }
+        seen = "";
+        pid = 0;
+        begun = SystemClock.elapsedRealtime();
+        wallStart = System.currentTimeMillis();
+        phase = Phase.BIND;
+        final int token = ++generation;
+        log("\n[" + (group + 1) + "/" + NAMES.length + "] " + NAMES[group]);
+        Class<? extends NeckoProcessService> service = group == 0 ? HostProbeService.class :
+            group == 1 ? JniProbeService.class : OfficialGeckoService.class;
+        client = new NeckoProcessClient(this, service, 10_000, new NeckoProcessClient.Listener() {
+            @Override public void onConnected() {
+                if (token != generation || phase != Phase.BIND) return;
+                phase = Phase.CHECK;
+                send(NeckoProcessService.STATUS);
+            }
+            @Override public void onReply(int id, int result, String state, Integer exit, boolean bad) {
+                if (token == generation) reply(result, state, exit, bad, false, false);
+            }
+            @Override public void onReplyWithDiagnostics(int id, int result, String state,
+                    Integer exit, boolean bad, boolean ready, boolean running) {
+                if (token == generation) reply(result, state, exit, bad, ready, running);
+            }
+            @Override public void onDisconnected(String reason) {
+                if (token == generation) disconnected(reason);
+            }
+        });
         client.bind();
     }
 
-    @Override public void onConnected() {
-        if (phase != Phase.BIND) return;
-        phase = Phase.CHECK;
-        send(NeckoProcessService.STATUS);
-    }
-
     private void send(int cmd) {
-        if (phase == Phase.DONE || client == null) return;
-        if (client.send(cmd) == 0 && phase != Phase.DONE) end(false, "Команда не отправлена");
+        if (phase == Phase.DONE || phase == Phase.BETWEEN || phase == Phase.EXIT_EVIDENCE || client == null) return;
+        int token = generation;
+        if (client.send(cmd) == 0 && token == generation && phase != Phase.EXIT_EVIDENCE
+                && phase != Phase.BETWEEN && phase != Phase.DONE) complete(false, "Команда не отправлена");
     }
 
-    @Override public void onReply(int id, int result, String state, Integer exit, boolean failed) {
-        if (phase == Phase.DONE) return;
-        if (result != NeckoProcessService.OK || failed) {
-            end(false, "Ошибка сервиса: " + result + ", " + state);
+    private void readReport() {
+        if (client == null) return;
+        String s = client.diagnosticReport();
+        if (s.startsWith(seen)) output.append(s.substring(seen.length()));
+        else if (!s.equals(seen)) log(s);
+        seen = s;
+    }
+
+    private void reply(int result, String state, Integer exit, boolean bad, boolean ready, boolean running) {
+        if (phase == Phase.DONE || phase == Phase.BETWEEN) return;
+        readReport();
+        if (result != NeckoProcessService.OK || bad) {
+            complete(false, "Ошибка сервиса: " + result + ", " + state + ", exit=" + exit);
             return;
         }
+        long now = SystemClock.elapsedRealtime();
         switch (phase) {
             case CHECK:
-                if (!"NEW".equals(state)) { end(false, "Требуется новый процесс"); return; }
-                log("PID: " + client.processPid());
-                log("Загрузка библиотек и запуск тестового нативного движка...");
+                if (!"NEW".equals(state)) { complete(false, "Требуется новый процесс"); return; }
+                pid = client.processPid();
+                log("PID: " + pid);
+                begun = now;
+                deadline = now + 60_000;
                 phase = Phase.START;
-                begun = SystemClock.elapsedRealtime();
-                deadline = begun + 60_000;
                 send(NeckoProcessService.START);
                 break;
             case START:
-            case WAIT:
+            case WAIT_READY:
+                if (group < 2) {
+                    if ("TERMINATED".equals(state)) {
+                        complete(exit != null && exit == 0, "Код завершения: " + exit);
+                    } else if (now >= deadline) complete(false, "Тайм-аут");
+                    else { phase = Phase.WAIT_READY; ui.postDelayed(poll, 200); }
+                } else if ("ACTIVE".equals(state) && ready && running) {
+                    log("PASS: PROFILE_READY + RUNNING, " + (now - begun) + " мс");
+                    phase = Phase.STOP;
+                    stopping = now;
+                    deadline = now + 30_000;
+                    send(NeckoProcessService.STOP);
+                } else if ("TERMINATED".equals(state) || now >= deadline) {
+                    complete(false, "Gecko не достиг RUNNING; exit=" + exit);
+                } else { phase = Phase.WAIT_READY; ui.postDelayed(poll, 200); }
+                break;
+            case STOP:
+                log("STOP принят");
+                phase = Phase.WAIT_EXIT;
+                ui.postDelayed(poll, 200);
+                break;
+            case WAIT_EXIT:
                 if ("TERMINATED".equals(state)) {
-                    log("Время: " + (SystemClock.elapsedRealtime() - begun) + " мс; код: " + exit);
-                    if (exit != null && exit == 0) {
-                        end(true, "JNI: регистрация, запуск, STOP и запрет повторного запуска подтверждены");
-                    } else end(false, describe(exit));
-                } else if (SystemClock.elapsedRealtime() >= deadline) {
-                    end(false, "Тайм-аут загрузки");
-                } else {
-                    phase = Phase.WAIT;
-                    ui.postDelayed(poll, 200);
-                }
+                    complete(exit != null && exit == 0 && !running,
+                            "Завершение Gecko: " + (now - stopping) + " мс; код " + exit);
+                } else if (now >= deadline) complete(false, "Тайм-аут остановки");
+                else ui.postDelayed(poll, 200);
                 break;
             default:
-                end(false, "Неожиданное состояние");
+                complete(false, "Неожиданная фаза: " + phase);
         }
     }
 
-    private static String describe(Integer code) {
-        if (code == null) return "Нет кода завершения";
-        switch (code) {
-            case 10: return "Неверный процесс";
-            case 11: return "Ошибка загрузки mozglue";
-            case 12: return "Ошибка загрузки libxul";
-            case 13: return "Ошибка вызова JNI";
-            case 14: return "Неожиданный результат незарегистрированного моста";
-            case 15: return "Ошибка регистрации или повторная регистрация разрешена";
-            case 16: return "Тайм-аут контроллера";
-            case 17: return "Повторный запуск во время работы не отклонён";
-            case 18: return "Команда STOP отклонена";
-            case 19: return "Тест отменён";
-            case 20: return "Нативный цикл завершился с ошибкой";
-            case 21: return "Неверное состояние после завершения";
-            default: return "Неизвестный код " + code;
+    private void disconnected(String reason) {
+        if (phase == Phase.DONE || phase == Phase.BETWEEN || phase == Phase.EXIT_EVIDENCE) return;
+        if (Build.VERSION.SDK_INT < 30 || pid <= 0 ||
+            !("service_disconnected".equals(reason) || "binding_died".equals(reason) || "send_failed".equals(reason))) {
+            complete(false, "Связь потеряна: " + reason); return;
         }
+        phase = Phase.EXIT_EVIDENCE;
+        ui.removeCallbacks(poll);
+        final int token = generation, targetPid = pid;
+        final String expected = getPackageName() + SUFFIX[group];
+        final long since = wallStart;
+        final ActivityManager manager = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+        new Thread(() -> {
+            String detail = "нет записи Android exit";
+            try {
+                long until = SystemClock.elapsedRealtime() + 5000;
+                while (manager != null && SystemClock.elapsedRealtime() < until) {
+                    boolean found = false;
+                    for (ApplicationExitInfo info : manager.getHistoricalProcessExitReasons(getPackageName(), targetPid, 8)) {
+                        if (info.getPid() == targetPid && expected.equals(info.getProcessName()) && info.getTimestamp() >= since) {
+                            detail = "reason=" + info.getReason() + ", status=" + info.getStatus() + ", " + info.getDescription();
+                            found = true; break;
+                        }
+                    }
+                    if (found) break;
+                    Thread.sleep(250);
+                }
+            } catch (RuntimeException | InterruptedException ex) { detail = ex.getClass().getSimpleName(); }
+            final String report = detail;
+            ui.post(() -> {
+                if (token == generation && phase == Phase.EXIT_EVIDENCE) {
+                    complete(false, "Binder: " + reason + "; " + report + "; завершение не подтверждено");
+                }
+            });
+        }, "NeckoSuiteExitEvidence").start();
     }
 
-    @Override public void onDisconnected(String reason) {
-        end(false, "Связь потеряна: " + reason);
-    }
-
-    private void end(boolean passed, String reason) {
-        if (phase == Phase.DONE) return;
-        phase = Phase.DONE;
+    private void closeClient() {
+        ++generation;
         ui.removeCallbacks(poll);
         if (client != null) { client.close(); client = null; }
-        log((passed ? "PASS: " : "FAIL: ") + reason);
-        if (!passed) log("Подробности загрузчика: adb logcat -s NeckoJniProbe");
+    }
+
+    private void complete(boolean ok, String detail) {
+        if (phase == Phase.DONE || phase == Phase.BETWEEN) return;
+        readReport();
+        phase = Phase.BETWEEN;
+        closeClient();
+        if (ok) passed++; else failed++;
+        log((ok ? "PASS: " : "FAIL: ") + NAMES[group] + "; " + detail +
+                " (" + (SystemClock.elapsedRealtime() - begun) + " мс)");
+        log("Блоки выполнены: " + (passed + failed) + "/" + NAMES.length +
+                "; осталось: " + (NAMES.length - passed - failed));
+        ui.post(next);
+    }
+
+    private void finish() {
+        phase = Phase.DONE;
+        closeClient();
+        ui.removeCallbacks(next);
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        log("\nSKIP: самостоятельная инициализация XRE/XPCOM — не реализована");
+        log("SKIP: самостоятельный Necko — не готов");
+        log("SKIP: интеграция VetroffProxy и сетевые проверки — вне этого офлайн APK");
+        log("\nИТОГ (блоки): PASS=" + passed + ", FAIL=" + failed +
+                ", SKIP=" + (skipped + 3) + ", всего=6");
         log("Для повторного теста принудительно остановите приложение.");
     }
 
     @Override protected void onStop() {
-        if (phase != Phase.IDLE && phase != Phase.DONE) end(false, "Тест прерван");
+        if (phase != Phase.IDLE && phase != Phase.DONE) {
+            ui.removeCallbacks(next);
+            if (phase != Phase.BETWEEN && group >= 0 && group < NAMES.length) {
+                log("FAIL: " + NAMES[group] + " — тест прерван");
+                failed++;
+            }
+            for (int i = group + 1; i < NAMES.length; i++) {
+                log("SKIP: " + NAMES[i] + " — тест прерван");
+                skipped++;
+            }
+            finish();
+        }
         super.onStop();
     }
 

@@ -11,19 +11,25 @@ android {
         applicationId "org.vetroff.necko.jniprobe"
         minSdk 28
         targetSdk 37
-        versionCode 2
-        versionName "0.2-jni-probe"
+        versionCode 3
+        versionName "0.3-diagnostic-suite"
         ndk { abiFilters "arm64-v8a" }
     }
     sourceSets {
         main {
             manifest.srcFile "src/main/AndroidManifest.xml"
-            java.srcDirs = ["../android", "src/main/java"]
+            java.srcDirs = ["../android", "../android/reference", "src/main/java"]
             java.includes = [
                 "org/vetroff/necko/bootstrap/ProcessSession.java",
                 "org/vetroff/necko/bootstrap/NeckoProcessService.java",
                 "org/vetroff/necko/bootstrap/NeckoProcessClient.java",
                 "org/vetroff/necko/bootstrap/NativeProcessBackend.java",
+                "org/vetroff/necko/bootstrap/ProfileLease.java",
+                "org/vetroff/necko/bootstrap/RuntimeArtifactVerifier.java",
+                "org/vetroff/necko/bootstrap/AndroidHostPreparation.java",
+                "org/vetroff/necko/bootstrap/OfficialGeckoBackend.java",
+                "org/vetroff/necko/bootstrap/OfficialGeckoService.java",
+                "org/vetroff/necko/bootstrap/HostProbeService.java",
                 "org/vetroff/necko/bootstrap/JniProbeService.java",
                 "org/vetroff/necko/bootstrap/JniProbeActivity.java"
             ] as Set

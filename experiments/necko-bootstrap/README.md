@@ -531,3 +531,18 @@ objects and four JNI exports must pass all existing link and archive
 checks. The fixture is diagnostic-only; it does not register the actual
 extracted XPCOM backend or initialize Gecko globals. Version 0.2
 requires a fresh process and physical-device verification.
+
+## Unified offline diagnostic suite 0.3
+
+One launcher runs host lease/verifier fixtures, registered JNI lifecycle,
+and official GeckoView lifecycle in three separate non-exported processes.
+The report accumulates sub-checks, process IDs, elapsed times, group
+results and Android exit evidence when available. It continues after a
+failed group, never claims a missing terminal reply as PASS, and prints
+explicit SKIP for not-yet-implemented standalone XRE/Necko and network
+integration. The file verifier checks a known local fixture (not the
+installed runtime's complete digest). The official control runs without
+INTERNET permission in this suite; the previous 0.5 control had a
+separate manifest. No GeckoRuntime is created in the JNI process.
+The existing package ID is retained for the probe upgrade. Android
+physical verification of the full suite is still required.

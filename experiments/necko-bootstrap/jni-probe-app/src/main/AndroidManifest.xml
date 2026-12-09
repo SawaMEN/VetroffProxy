@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
           xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
-    <application android:label="Necko JNI Probe" android:allowBackup="false">
+    <application android:label="Necko Diagnostic Suite" android:allowBackup="false">
         <activity android:name="org.vetroff.necko.bootstrap.JniProbeActivity"
                   android:theme="@android:style/Theme.Material.NoActionBar"
                   android:exported="true">
@@ -12,6 +12,10 @@
             </intent-filter>
         </activity>
         <service android:name="org.vetroff.necko.bootstrap.JniProbeService"
+                 android:exported="false" android:process=":vetroff_jni_probe" />
+        <service android:name="org.vetroff.necko.bootstrap.HostProbeService"
+                 android:exported="false" android:process=":vetroff_host_probe" />
+        <service android:name="org.vetroff.necko.bootstrap.OfficialGeckoService"
                  android:exported="false" android:process=":vetroff_necko" />
     </application>
 </manifest>
