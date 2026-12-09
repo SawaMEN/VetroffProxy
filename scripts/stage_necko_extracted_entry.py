@@ -24,6 +24,7 @@ EXTRA = {
     "android/native/process_bridge.cpp": "android/native/VetroffNeckoProcessBridge.cpp",
     "android/native/extracted_backend.h": "android/native/extracted_backend.h",
     "android/native/extracted_backend.cpp": "android/native/VetroffNeckoExtractedBackend.cpp",
+    "android/native/jni_probe_fixture.cpp": "android/native/VetroffNeckoJniProbeFixture.cpp",
     "android/native/stop_handoff.h": "android/native/stop_handoff.h",
 }
 STEMS = tuple(Path(name).stem for name in (*base.FILES.values(), *EXTRA.values())
@@ -33,6 +34,8 @@ SYMBOLS = "toolkit/library/libxul.symbols"
 JNI_EXPORTS = (
     "Java_org_vetroff_necko_bootstrap_NativeProcessBackend_nativeRun",
     "Java_org_vetroff_necko_bootstrap_NativeProcessBackend_nativeStop",
+    "Java_org_vetroff_necko_bootstrap_JniProbeService_nativeRegisterFixture",
+    "Java_org_vetroff_necko_bootstrap_JniProbeService_nativeAwaitFixture",
 )
 
 

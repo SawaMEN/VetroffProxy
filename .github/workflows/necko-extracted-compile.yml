@@ -100,7 +100,7 @@ jobs:
           Path("xpcom-experiment/gradle-failure.txt").write_text(report)
           print(report)
           PY
-      - name: Verify seven ARM64 objects, linked JNI exports and source digests
+      - name: Verify eight ARM64 objects, linked JNI exports and source digests
         working-directory: vetroff
         run: python3 scripts/stage_necko_extracted_entry.py --source ../gecko --out ../xpcom-experiment --verify-objects
       - name: Package exact verified experimental Gecko AAR
@@ -214,7 +214,7 @@ jobs:
           "$sdk/build-tools/37.0.0/aapt" dump badging probe-output/necko-jni-probe-arm64.apk > probe-output/APK-INFO.txt
           grep -F "package: name='org.vetroff.necko.jniprobe'" probe-output/APK-INFO.txt
           grep -F "launchable-activity: name='org.vetroff.necko.bootstrap.JniProbeActivity'" probe-output/APK-INFO.txt
-          grep -F "versionName='0.1-jni-probe'" probe-output/APK-INFO.txt
+          grep -F "versionName='0.2-jni-probe'" probe-output/APK-INFO.txt
           if grep -F "uses-permission: name='android.permission.INTERNET'" probe-output/APK-INFO.txt; then
             echo "unexpected INTERNET permission" >&2
             exit 1

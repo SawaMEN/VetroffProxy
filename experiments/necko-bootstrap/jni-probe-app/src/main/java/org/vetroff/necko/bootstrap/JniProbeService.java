@@ -4,9 +4,12 @@ import android.app.Application;
 import android.os.Bundle;
 import android.util.Log;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** Tests ART native lookup in a disposable process; never starts XRE or networking. */
 public final class JniProbeService extends NeckoProcessService {
+    private static native boolean nativeRegisterFixture();
+    private static native boolean nativeAwaitFixture();
     @Override protected ProcessSession.Backend createBackend() {
         return new ProcessSession.Backend() {
             private final AtomicBoolean cancelled = new AtomicBoolean();
@@ -39,6 +42,38 @@ public final class JniProbeService extends NeckoProcessService {
                     if (first != -1000 || second != -1000 || stop) {
                         Log.e("NeckoJniProbe", "unexpected results: " + first + "/" + stop + "/" + second);
                         return 14;
+                    }
+                    if (cancelled.get()) return 19;
+                    if (!nativeRegisterFixture() || nativeRegisterFixture()) return 15;
+                    AtomicInteger controllerResult = new AtomicInteger(16);
+                    Thread controller = new Thread(() -> {
+                        try {
+                            if (!nativeAwaitFixture()) return;
+                            if (bridge.run() != -1001) { controllerResult.set(17); return; }
+                            controllerResult.set(bridge.requestStop() ? 0 : 18);
+                        } catch (RuntimeException | LinkageError ex) {
+                            Log.e("NeckoJniProbe", "fixture controller failed", ex);
+                            controllerResult.set(13);
+                        } finally {
+                            bridge.requestStop();
+                        }
+                    }, "VetroffJniProbeController");
+                    controller.start();
+                    int runResult = bridge.run();
+                    try {
+                        controller.join(7000);
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        return 19;
+                    }
+                    if (controller.isAlive()) return 16;
+                    if (controllerResult.get() != 0) return controllerResult.get();
+                    if (runResult != 0) {
+                        Log.e("NeckoJniProbe", "fixture run result: " + runResult);
+                        return 20;
+                    }
+                    if (bridge.run() != -1001 || !bridge.requestStop() || nativeRegisterFixture()) {
+                        return 21;
                     }
                 } catch (RuntimeException | LinkageError ex) {
                     Log.e("NeckoJniProbe", "JNI lookup or call failed", ex);

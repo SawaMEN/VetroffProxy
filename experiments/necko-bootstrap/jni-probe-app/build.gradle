@@ -11,8 +11,8 @@ android {
         applicationId "org.vetroff.necko.jniprobe"
         minSdk 28
         targetSdk 37
-        versionCode 1
-        versionName "0.1-jni-probe"
+        versionCode 2
+        versionName "0.2-jni-probe"
         ndk { abiFilters "arm64-v8a" }
     }
     sourceSets {

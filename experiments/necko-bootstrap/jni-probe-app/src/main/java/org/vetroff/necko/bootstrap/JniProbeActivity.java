@@ -45,7 +45,7 @@ public final class JniProbeActivity extends Activity implements NeckoProcessClie
             });
         } else scroll.setFitsSystemWindows(true);
         TextView title = new TextView(this);
-        title.setText("Проверка загрузки libxul и JNI");
+        title.setText("Проверка регистрации и остановки JNI");
         title.setTextSize(20);
         layout.addView(title);
         start = new Button(this);
@@ -61,7 +61,7 @@ public final class JniProbeActivity extends Activity implements NeckoProcessClie
         layout.addView(copy);
         output = new TextView(this);
         output.setTextIsSelectable(true);
-        output.setText("Necko JNI Probe 0.1\nAndroid " + Build.VERSION.RELEASE
+        output.setText("Necko JNI Probe 0.2\nAndroid " + Build.VERSION.RELEASE
             + " (API " + Build.VERSION.SDK_INT + ")\nБез запуска XRE и без сети.\n");
         layout.addView(output);
         setContentView(scroll);
@@ -105,7 +105,7 @@ public final class JniProbeActivity extends Activity implements NeckoProcessClie
             case CHECK:
                 if (!"NEW".equals(state)) { end(false, "Требуется новый процесс"); return; }
                 log("PID: " + client.processPid());
-                log("Загрузка mozglue и libxul, проверка JNI...");
+                log("Загрузка библиотек и запуск тестового нативного движка...");
                 phase = Phase.START;
                 begun = SystemClock.elapsedRealtime();
                 deadline = begun + 60_000;
@@ -116,7 +116,7 @@ public final class JniProbeActivity extends Activity implements NeckoProcessClie
                 if ("TERMINATED".equals(state)) {
                     log("Время: " + (SystemClock.elapsedRealtime() - begun) + " мс; код: " + exit);
                     if (exit != null && exit == 0) {
-                        end(true, "libxul загружена; JNI run=-1000, stop=false, repeat run=-1000");
+                        end(true, "JNI: регистрация, запуск, STOP и запрет повторного запуска подтверждены");
                     } else end(false, describe(exit));
                 } else if (SystemClock.elapsedRealtime() >= deadline) {
                     end(false, "Тайм-аут загрузки");
@@ -138,7 +138,13 @@ public final class JniProbeActivity extends Activity implements NeckoProcessClie
             case 12: return "Ошибка загрузки libxul";
             case 13: return "Ошибка вызова JNI";
             case 14: return "Неожиданный результат незарегистрированного моста";
+            case 15: return "Ошибка регистрации или повторная регистрация разрешена";
+            case 16: return "Тайм-аут контроллера";
+            case 17: return "Повторный запуск во время работы не отклонён";
+            case 18: return "Команда STOP отклонена";
             case 19: return "Тест отменён";
+            case 20: return "Нативный цикл завершился с ошибкой";
+            case 21: return "Неверное состояние после завершения";
             default: return "Неизвестный код " + code;
         }
     }

@@ -106,15 +106,18 @@ class CombinedEvidenceTests(unittest.TestCase):
     def test_mozilla_source_order(self):
         names = [name for name in combined.EXTRA.values() if name.endswith(".cpp")]
         ordered = sorted(names, key=str.lower)
-        self.assertEqual(ordered[:2], [
+        self.assertEqual(ordered[:3], [
             "android/native/VetroffNeckoExtractedBackend.cpp",
+            "android/native/VetroffNeckoJniProbeFixture.cpp",
             "android/native/VetroffNeckoProcessBridge.cpp",
         ])
 
     def test_complete_evidence(self):
         with tempfile.TemporaryDirectory() as folder:
             source, out, _ = self.fixture(Path(folder))
-            self.assertEqual(len(combined.STEMS), 7)
+            self.assertEqual(len(combined.STEMS), 8)
+            self.assertEqual(len(combined.JNI_EXPORTS), 4)
+            self.assertIn("VetroffNeckoJniProbeFixture", combined.STEMS)
             self.assertIn("VetroffNeckoProcessBridge", combined.STEMS)
             self.assertIn("VetroffNeckoExtractedBackend", combined.STEMS)
             with patch.object(combined.subprocess, "check_output", return_value=self.symbol_output()):

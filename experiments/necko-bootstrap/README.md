@@ -518,3 +518,16 @@ unregistered bridge behavior on the tested device. It does not
 establish Gecko thread JNI globals, register an extracted backend,
 initialize XRE/XPCOM, or qualify networking. No network test ran.
 The successful 0.5 lifecycle reference remains a separate control.
+
+## Registered native bridge control (JNI Probe 0.2)
+
+The 0.1 unregistered bridge test passed on physical Android 16.
+The next diagnostic adds a bounded condition-variable fixture inside
+experimental libxul. It validates JNI ownership, registration exactly
+once, rejection of a concurrent run, cross-thread STOP, clean return,
+and rejection of a subsequent run and registration. The Java
+controller waits for actual entry before requesting STOP. Eight native
+objects and four JNI exports must pass all existing link and archive
+checks. The fixture is diagnostic-only; it does not register the actual
+extracted XPCOM backend or initialize Gecko globals. Version 0.2
+requires a fresh process and physical-device verification.
