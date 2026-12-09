@@ -94,7 +94,7 @@ public final class JniProbeActivity extends Activity {
 
     private void nextGroup() {
         if (phase == Phase.DONE) return;
-        if (++group >= NAMES.length) { finish(); return; }
+        if (++group >= NAMES.length) { finishSuite(); return; }
         seen = "";
         pid = 0;
         begun = SystemClock.elapsedRealtime();
@@ -161,7 +161,7 @@ public final class JniProbeActivity extends Activity {
             case WAIT_READY:
                 if (group < 2) {
                     if ("TERMINATED".equals(state)) {
-                        complete(exit != null && exit == 0, "Код завершения: " + exit);
+                        complete(exit != null && exit == 0, "Код завершения: " + exit + (group == 1 ? "; " + describeJni(exit) : ""));
                     } else if (now >= deadline) complete(false, "Тайм-аут");
                     else { phase = Phase.WAIT_READY; ui.postDelayed(poll, 200); }
                 } else if ("ACTIVE".equals(state) && ready && running) {
@@ -228,6 +228,26 @@ public final class JniProbeActivity extends Activity {
         }, "NeckoSuiteExitEvidence").start();
     }
 
+    private static String describeJni(Integer code) {
+        if (code == null) return "нет кода";
+        switch (code) {
+            case 0: return "все JNI-проверки выполнены";
+            case 10: return "неверный процесс";
+            case 11: return "загрузка mozglue";
+            case 12: return "загрузка libxul";
+            case 13: return "вызов JNI";
+            case 14: return "незарегистрированный мост";
+            case 15: return "регистрация";
+            case 16: return "тайм-аут контроллера";
+            case 17: return "параллельный запуск";
+            case 18: return "STOP";
+            case 19: return "отмена";
+            case 20: return "нативный цикл";
+            case 21: return "состояние после завершения";
+            default: return "неизвестная ошибка";
+        }
+    }
+
     private void closeClient() {
         ++generation;
         ui.removeCallbacks(poll);
@@ -247,7 +267,7 @@ public final class JniProbeActivity extends Activity {
         ui.post(next);
     }
 
-    private void finish() {
+    private void finishSuite() {
         phase = Phase.DONE;
         closeClient();
         ui.removeCallbacks(next);
@@ -271,7 +291,7 @@ public final class JniProbeActivity extends Activity {
                 log("SKIP: " + NAMES[i] + " — тест прерван");
                 skipped++;
             }
-            finish();
+            finishSuite();
         }
         super.onStop();
     }

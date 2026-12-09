@@ -20,7 +20,13 @@ public final class HostProbeService extends NeckoProcessService {
                     note("FAIL: выделенный процесс"); return 10;
                 }
                 note("PASS: выделенный процесс");
-                File root = getDir("vetroff_host_probe", Context.MODE_PRIVATE);
+                final File root;
+                try {
+                    root = getDir("vetroff_host_probe", Context.MODE_PRIVATE).getCanonicalFile();
+                } catch (IOException | RuntimeException ex) {
+                    note("FAIL: приватный каталог: " + ex.getClass().getSimpleName());
+                    return 30;
+                }
                 int errors = 0;
                 try {
                     try (ProfileLease lease = ProfileLease.acquire(root)) {
