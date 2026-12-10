@@ -22,15 +22,19 @@ jint Run(void* raw, JavaVM* vm, JNIEnv* env) {
         StopHandoff& handoff;
         ~Finish() { handoff.Finish(); }
     } finish{state.handoff};
+    const auto& module = state.config.module;
+    if (module.trace) module.trace(module.context, "EXTRACTED_PREFLIGHT_BEGIN");
     const auto owner = std::this_thread::get_id();
     RuntimePaths resolved;
     if (CheckJni(vm, env, owner) != JniPreflight::ready ||
         CheckRuntimePaths(state.config.paths, resolved) != PathPreflight::ready) {
         return kExtractedPreflightFailure;
     }
+    if (module.trace) module.trace(module.context, "EXTRACTED_PREFLIGHT_OK");
     if (state.config.preparePlatform(state.config.platformContext, vm, env) != 0) {
         return kExtractedPlatformFailure;
     }
+    if (module.trace) module.trace(module.context, "EXTRACTED_ENTRY_BEGIN");
     const auto result = RunExtractedGecko(vm, env, owner, resolved,
                                          *loop, state.config.module);
     return result.host.stage == HostStage::entry

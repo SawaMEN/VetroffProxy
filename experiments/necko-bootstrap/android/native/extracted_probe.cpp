@@ -28,6 +28,11 @@ void Mark(const char* marker) {
     fflush(state.output);
 }
 
+void Trace(void*, const char* stage) {
+    fprintf(state.output, "STAGE: %s\n", stage);
+    fflush(state.output);
+}
+
 // XRE's Android loader already established its actual JNI environment.
 // Do not attach a new thread, call SetGeckoThreadEnv again, or init XPCOM here.
 jint PreparePlatform(void*, JavaVM* vm, JNIEnv* env) {
@@ -84,8 +89,9 @@ int VetroffRunExtractedProbe(FILE* output, const char* binary,
     if (!output || !binary || !profile || !archive ||
         !mozilla::jni::IsAvailable()) return 60;
     state.output = output;
+    Trace(&state, "EXTRACTED_REGISTER_BEGIN");
     ExtractedBackendConfig config{
-        {binary, profile, archive}, {&state, Activate, Deactivate},
+        {binary, profile, archive}, {&state, Activate, Deactivate, Trace},
         PreparePlatform, &state
     };
     if (!RegisterExtractedBackend(std::move(config))) return 61;

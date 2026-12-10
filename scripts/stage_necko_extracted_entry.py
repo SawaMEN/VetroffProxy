@@ -63,6 +63,8 @@ XRE_HOOK_ANCHOR = "  // The provider needs to outlive the call to shutting down 
 XRE_HOOK = (
     '#ifdef ANDROID\n'
     '  if (argc > 1 && !strcmp(argv[1], "--vetroff-extracted-probe")) {\n'
+    '    fprintf(gOutFile, "STAGE: EXTRACTED_XRE_HOOK\\n");\n'
+    '    fflush(gOutFile);\n'
     '    if (argc != 5) return 65;\n'
     '    extern int VetroffRunExtractedProbe(FILE*, const char*, const char*, const char*);\n'
     '    const int probe = VetroffRunExtractedProbe(gOutFile, argv[2], argv[3], argv[4]);\n'

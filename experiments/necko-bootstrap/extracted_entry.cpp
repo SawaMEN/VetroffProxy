@@ -21,8 +21,14 @@ struct State {
     bool moduleEntered = false;
 };
 
+void Trace(void* raw, const char* stage) {
+    auto& state = *static_cast<State*>(raw);
+    if (state.module.trace) state.module.trace(state.module.context, stage);
+}
+
 nsresult PrepareResources(State& state, nsIFile** binary,
                           nsIDirectoryServiceProvider** provider) {
+    Trace(&state, "RESOURCE_FILES_BEGIN");
     nsCOMPtr<nsIFile> bin, profile, archive;
     nsresult rv = NS_NewNativeLocalFile(
         nsDependentCString(state.paths.binary_dir.c_str()), getter_AddRefs(bin));
@@ -33,12 +39,17 @@ nsresult PrepareResources(State& state, nsIFile** binary,
     rv = NS_NewNativeLocalFile(
         nsDependentCString(state.paths.runtime_archive.c_str()), getter_AddRefs(archive));
     if (NS_FAILED(rv)) return rv;
+    Trace(&state, "RESOURCE_FILES_OK");
+    Trace(&state, "DIRECTORY_PROVIDER_BEGIN");
     nsCOMPtr<nsIDirectoryServiceProvider> directories;
     rv = VetroffCreateDirectoryProvider(bin, bin, profile, profile,
                                         getter_AddRefs(directories));
     if (NS_FAILED(rv)) return rv;
+    Trace(&state, "DIRECTORY_PROVIDER_OK");
+    Trace(&state, "OMNIJAR_BEGIN");
     const auto omni = VetroffInitializeOmnijar(archive, archive);
     if (NS_FAILED(omni.status)) return omni.status;
+    Trace(&state, "OMNIJAR_OK");
     bin.forget(binary);
     directories.forget(provider);
     return NS_OK;
@@ -82,7 +93,7 @@ ExtractedResult RunExtractedGecko(JavaVM* vm, JNIEnv* env,
     }
     State state{resolved, loop, module};
     const VetroffNeckoXPCOMBackend backend{
-        &state, Prepare, Activate, Run, Deactivate
+        &state, Prepare, Activate, Run, Deactivate, Trace
     };
     // XPCOM adapter is the sole owner of the process claim. Never call
     // RunHost around it; that would acquire the same claim twice.

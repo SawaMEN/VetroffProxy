@@ -10,6 +10,7 @@ struct ExtractedModule {
     void* context;
     vetroff_necko_step_v1 activate;
     vetroff_necko_step_v1 deactivate;
+    void (*trace)(void*, const char*) = nullptr;
 };
 
 struct ExtractedResult {

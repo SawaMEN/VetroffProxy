@@ -628,3 +628,22 @@ four JNI exports remain subject to the build gates. This is a new
 experimental execution path requiring device validation; it still
 uses the Mozilla shell's platform setup and is not production runtime
 qualification. Standalone networking and integration remain SKIP.
+
+## Physical 0.5 result and 0.6 crash isolation
+
+Workflow 48405779163 second attempt succeeded, artifact 16386093153.
+Physical Android 16 reported host 224 ms, JNI 215 ms, GeckoView 619 ms,
+upstream XRE 420 ms, all PASS. The extracted block PID 6249 terminated
+in 187 ms: service_disconnected, Android reason=2 status=11 (SIGSEGV).
+Totals PASS=4 FAIL=1 SKIP=2. No native backtrace or last completed stage
+was present, so the exact crash root cause is not established.
+The custom provider omitted two properties present in the working
+upstream shell: XRE_EXECUTABLE_FILE and NS_APP_PREF_DEFAULTS_50_DIR.
+Preferences.cpp explicitly requests the latter. Supply both using the
+actual XRE binary and GRE/defaults/pref. This corrects the observed
+contract discrepancy, not a proven SIGSEGV fix. Add optional synchronous
+native progress callbacks through the real backend and adapter, flushed
+at each stage. The suite reads the current PID's output file after
+Binder death, with process/time correlation, canonical path and size
+checks. Keep one full suite; no separate modes. Physical verification
+of the fix is still required; no networking changes.

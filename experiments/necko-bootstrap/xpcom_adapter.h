@@ -18,6 +18,7 @@ struct VetroffNeckoXPCOMBackend {
     vetroff_necko_step_v1 activate;
     vetroff_necko_step_v1 run_loop;
     vetroff_necko_step_v1 deactivate;
+    void (*trace)(void*, const char*) = nullptr;
 };
 
 // No JNI export, no Java/production caller, no automatic activation.

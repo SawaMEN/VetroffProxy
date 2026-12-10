@@ -8,6 +8,7 @@
 #include "nsAppDirectoryServiceDefs.h"
 #include "nsCOMPtr.h"
 #include "nsDirectoryServiceDefs.h"
+#include "nsDependentString.h"
 #include "nsIDirectoryService.h"
 #include "nsIFile.h"
 #include "nsISupportsImpl.h"
@@ -42,12 +43,15 @@ public:
                 if (same) return NS_ERROR_INVALID_ARG;
             }
         }
+        // Match the upstream shell's executable property before initialization.
+        nsresult rv = XRE_GetBinaryPath(getter_AddRefs(executable_));
+        if (NS_FAILED(rv) || !executable_) return NS_ERROR_FAILURE;
         return NS_OK;
     }
 
 private:
     ~DirectoryProvider() = default;
-    nsCOMPtr<nsIFile> gre_, binaries_, profile_, local_;
+    nsCOMPtr<nsIFile> gre_, binaries_, profile_, local_, executable_;
 };
 
 NS_IMPL_ISUPPORTS(DirectoryProvider, nsIDirectoryServiceProvider)
@@ -63,6 +67,19 @@ NS_IMETHODIMP DirectoryProvider::GetFile(const char* property,
         selected = gre_;
     } else if (!std::strcmp(property, NS_GRE_BIN_DIR)) {
         selected = binaries_;
+    } else if (!std::strcmp(property, XRE_EXECUTABLE_FILE)) {
+        selected = executable_;
+    } else if (!std::strcmp(property, NS_APP_PREF_DEFAULTS_50_DIR)) {
+        nsCOMPtr<nsIFile> defaults;
+        nsresult rv = gre_->Clone(getter_AddRefs(defaults));
+        if (NS_FAILED(rv) || !defaults) return NS_ERROR_FAILURE;
+        rv = defaults->AppendNative(nsDependentCString("defaults"));
+        if (NS_FAILED(rv)) return rv;
+        rv = defaults->AppendNative(nsDependentCString("pref"));
+        if (NS_FAILED(rv)) return rv;
+        defaults.forget(result);
+        *persistent = true;
+        return NS_OK;
     } else if (!std::strcmp(property, NS_APP_USER_PROFILE_50_DIR) ||
                !std::strcmp(property, NS_APP_PROFILE_DIR_STARTUP)) {
         selected = profile_;

@@ -38,7 +38,7 @@ public class XreProbeService extends NeckoProcessService {
             + "if(uri.scheme!='https'||uri.host!='example.invalid') throw Error('URI mismatch');"
             + "print('VETROFF_URI=PASS');";
 
-    private static String readOutput(File file) throws IOException {
+    static String readOutput(File file) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (FileInputStream in = new FileInputStream(file)) {
             byte[] buffer = new byte[4096];
@@ -69,7 +69,7 @@ public class XreProbeService extends NeckoProcessService {
                     File profile = new File(root, "profile");
                     if (!profile.getCanonicalFile().equals(profile) ||
                             (!profile.isDirectory() && !profile.mkdir())) throw new IOException("profile directory");
-                    File output = new File(root, "xpcshell-output.txt");
+                    File output = new File(root, "xpcshell-output-" + android.os.Process.myPid() + ".txt");
                     if (!output.getCanonicalFile().equals(output)) throw new IOException("output alias");
                     if (output.exists() && !output.delete()) throw new IOException("stale output");
                     File gre = GeckoLoader.getGREDir(XreProbeService.this).getCanonicalFile();

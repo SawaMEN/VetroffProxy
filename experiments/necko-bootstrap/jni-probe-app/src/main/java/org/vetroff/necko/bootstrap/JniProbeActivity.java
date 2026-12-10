@@ -69,7 +69,7 @@ public final class JniProbeActivity extends Activity {
         layout.addView(copy);
         output = new TextView(this);
         output.setTextIsSelectable(true);
-        output.setText("Necko Diagnostic Suite 0.5\nAndroid " + Build.VERSION.RELEASE
+        output.setText("Necko Diagnostic Suite 0.6\nAndroid " + Build.VERSION.RELEASE
             + " (API " + Build.VERSION.SDK_INT + ")\nABI: " + java.util.Arrays.toString(Build.SUPPORTED_ABIS)
             + "\nПять независимых блоков. Без сетевых запросов.\n");
         layout.addView(output);
@@ -201,6 +201,8 @@ public final class JniProbeActivity extends Activity {
         ui.removeCallbacks(poll);
         final int token = generation, targetPid = pid;
         final String expected = getPackageName() + SUFFIX[group];
+        final String probeDirectory = group == 3 ? "vetroff_xre_probe" :
+                group == 4 ? "vetroff_extracted_probe" : null;
         final long since = wallStart;
         final ActivityManager manager = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
         new Thread(() -> {
@@ -219,6 +221,19 @@ public final class JniProbeActivity extends Activity {
                     Thread.sleep(250);
                 }
             } catch (RuntimeException | InterruptedException ex) { detail = ex.getClass().getSimpleName(); }
+            if (probeDirectory != null) {
+                try {
+                    java.io.File root = getDir(probeDirectory, Context.MODE_PRIVATE).getCanonicalFile();
+                    java.io.File file = new java.io.File(root, "xpcshell-output-" + targetPid + ".txt");
+                    if (file.equals(file.getCanonicalFile()) && file.isFile() &&
+                            file.lastModified() >= since) {
+                        String partial = XreProbeService.readOutput(file);
+                        detail += "\nНативный журнал до сбоя:\n" + partial.trim();
+                    } else detail += "\nНативный журнал текущего PID отсутствует";
+                } catch (java.io.IOException | RuntimeException ex) {
+                    detail += "\nОшибка чтения журнала: " + ex.getClass().getSimpleName();
+                }
+            }
             final String report = detail;
             ui.post(() -> {
                 if (token == generation && phase == Phase.EXIT_EVIDENCE) {
