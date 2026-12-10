@@ -1,5 +1,8 @@
 #include "runtime_paths.h"
 #include <cassert>
+#include <fstream>
+#include <vector>
+#include <string>
 
 using namespace vetroff::necko;
 namespace fs = std::filesystem;
@@ -16,7 +19,14 @@ int main(int argc, char** argv) {
     std::ofstream(archive) << "fixture";
     RuntimePaths good{bin, profile, archive};
     RuntimePaths resolved;
-    assert(CheckRuntimePaths(good, resolved) == PathPreflight::ready);
+    std::vector<std::string> stages;
+    const auto trace = [](void* raw, const char* stage) {
+        static_cast<std::vector<std::string>*>(raw)->emplace_back(stage);
+    };
+    assert(CheckRuntimePaths(good, resolved, trace, &stages) == PathPreflight::ready);
+    assert(stages.front() == "PATH_BINARY_REALPATH_BEGIN");
+    assert(stages.back() == "PATH_PREFLIGHT_OK");
+    assert(stages.size() == 11);
     assert(resolved.binary_dir == bin && resolved.profile_dir == profile &&
            resolved.runtime_archive == archive);
     const auto reject = [&](RuntimePaths input, PathPreflight expected) {
@@ -33,6 +43,9 @@ int main(int argc, char** argv) {
     reject({bin, profile, root / "missing"}, PathPreflight::invalid_runtime_archive);
     reject({bin, profile, bin}, PathPreflight::invalid_runtime_archive);
     reject({bin, profile, "omni.ja"}, PathPreflight::invalid_runtime_archive);
+    const auto fifo = bin / "fifo";
+    assert(::mkfifo(fifo.c_str(), 0600) == 0);
+    reject({bin, profile, fifo}, PathPreflight::invalid_runtime_archive);
     const auto empty = bin / "empty";
     std::ofstream(empty).close();
     reject({bin, profile, empty}, PathPreflight::invalid_runtime_archive);

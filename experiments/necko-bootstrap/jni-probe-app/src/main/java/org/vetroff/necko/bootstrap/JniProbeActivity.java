@@ -69,7 +69,7 @@ public final class JniProbeActivity extends Activity {
         layout.addView(copy);
         output = new TextView(this);
         output.setTextIsSelectable(true);
-        output.setText("Necko Diagnostic Suite 0.6\nAndroid " + Build.VERSION.RELEASE
+        output.setText("Necko Diagnostic Suite 0.7\nAndroid " + Build.VERSION.RELEASE
             + " (API " + Build.VERSION.SDK_INT + ")\nABI: " + java.util.Arrays.toString(Build.SUPPORTED_ABIS)
             + "\nПять независимых блоков. Без сетевых запросов.\n");
         layout.addView(output);

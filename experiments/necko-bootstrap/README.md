@@ -647,3 +647,24 @@ at each stage. The suite reads the current PID's output file after
 Binder death, with process/time correlation, canonical path and size
 checks. Keep one full suite; no separate modes. Physical verification
 of the fix is still required; no networking changes.
+
+## Physical 0.6 and preflight isolation (0.7)
+
+Workflow 48596493402 succeeded, artifact 16440446451. On Android 16
+arm64-v8a, host 227 ms, JNI 215 ms, GeckoView 622 ms and upstream XRE
+411 ms all passed. Extracted PID 24448 failed after 129 ms with
+Android reason=2 status=11. Recovered log: EXTRACTED_XRE_HOOK,
+EXTRACTED_REGISTER_BEGIN, VETROFF_EXTRACTED_REGISTER=PASS,
+EXTRACTED_PREFLIGHT_BEGIN. The crash occurred before completion of
+JNI/path preflight, before resource provider or NS_InitXPCOM. The
+previous provider changes therefore remain untested on device.
+Replace std::filesystem canonical/status and std::ifstream operations
+with POSIX realpath/stat/open/fstat/read during preflight, retaining
+path objects for the public contract and atomic output assignment.
+Check directory identity by device/inode, reject special/empty files,
+check the opened file identity, preserve canonical path resolution.
+Add separate JNI and individual filesystem operation markers in both
+preflight passes, and exercise the new path code in existing host
+fixtures with a FIFO rejection and trace-order test. The suspected
+C++ filesystem/stream startup incompatibility is not a proven cause;
+physical validation is required. One full offline suite remains.

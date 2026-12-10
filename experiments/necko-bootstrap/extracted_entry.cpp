@@ -84,10 +84,12 @@ ExtractedResult RunExtractedGecko(JavaVM* vm, JNIEnv* env,
     if (!module.context || !module.activate || !module.deactivate) {
         return {{HostStage::invalid_backend}};
     }
+    if (module.trace) module.trace(module.context, "ENTRY_JNI_BEGIN");
     const auto jni = CheckJni(vm, env, owner);
     if (jni != JniPreflight::ready) return {{HostStage::jni, jni}};
     RuntimePaths resolved;
-    const auto checked = CheckRuntimePaths(paths, resolved);
+    if (module.trace) module.trace(module.context, "ENTRY_JNI_OK");
+    const auto checked = CheckRuntimePaths(paths, resolved, module.trace, module.context);
     if (checked != PathPreflight::ready) {
         return {{HostStage::resources, jni, checked}};
     }

@@ -1,5 +1,6 @@
 #include "host_entry.h"
 #include <cassert>
+#include <fstream>
 #include <string>
 
 using namespace vetroff::necko;

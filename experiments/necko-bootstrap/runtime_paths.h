@@ -2,9 +2,14 @@
 #define VETROFF_NECKO_RUNTIME_PATHS_H
 
 #include <filesystem>
-#include <fstream>
-#include <system_error>
+#include <string>
 #include <utility>
+#include <cerrno>
+#include <cstdlib>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <limits.h>
 
 namespace vetroff::necko {
 struct RuntimePaths {
@@ -17,41 +22,84 @@ enum class PathPreflight {
     invalid_runtime_archive
 };
 
-// Validate existing host-provided paths without creating files or changing
-// process globals. The host must keep resources stable through initialization.
-// This does not support APK-internal archive URIs or verify archive contents.
+using PathTrace = void (*)(void*, const char*);
+
+// Use the OS directly, before Gecko's C++ stream/locale and filesystem
+// machinery is known to be initialized. Keep the existing path contract.
+// No implicit file creation, no special files, and no embedded NULs.
+// The host must keep resources stable through initialization.
 inline PathPreflight CheckRuntimePaths(const RuntimePaths& input,
-                                       RuntimePaths& resolved) {
+                                       RuntimePaths& resolved,
+                                       PathTrace trace = nullptr,
+                                       void* context = nullptr) {
     namespace fs = std::filesystem;
-    std::error_code ec;
-    RuntimePaths candidate;
-    const auto directory = [&](const fs::path& path, fs::path& out) {
-        if (!path.is_absolute() || path.native().find(fs::path::value_type{}) != fs::path::string_type::npos) return false;
-        out = fs::canonical(path, ec);
-        return !ec && fs::is_directory(out, ec) && !ec;
+    const auto mark = [&](const char* stage) {
+        if (trace) trace(context, stage);
     };
-    if (!directory(input.binary_dir, candidate.binary_dir)) {
+    RuntimePaths candidate;
+    const auto canonical = [](const fs::path& path, char (&buffer)[PATH_MAX]) {
+        const auto& value = path.native();
+        return !value.empty() && value.front() == '/' &&
+               value.find('\0') == fs::path::string_type::npos &&
+               ::realpath(value.c_str(), buffer) != nullptr;
+    };
+    char binary[PATH_MAX], profile[PATH_MAX], archive[PATH_MAX];
+    struct stat binaryInfo{}, profileInfo{};
+    mark("PATH_BINARY_REALPATH_BEGIN");
+    if (!canonical(input.binary_dir, binary)) {
         return PathPreflight::invalid_binary_dir;
     }
-    if (!directory(input.profile_dir, candidate.profile_dir)) {
+    mark("PATH_BINARY_STAT_BEGIN");
+    if (::stat(binary, &binaryInfo) != 0 || !S_ISDIR(binaryInfo.st_mode)) {
+        return PathPreflight::invalid_binary_dir;
+    }
+    mark("PATH_PROFILE_REALPATH_BEGIN");
+    if (!canonical(input.profile_dir, profile)) {
         return PathPreflight::invalid_profile_dir;
     }
-    if (candidate.binary_dir == candidate.profile_dir) {
+    mark("PATH_PROFILE_STAT_BEGIN");
+    if (::stat(profile, &profileInfo) != 0 || !S_ISDIR(profileInfo.st_mode)) {
+        return PathPreflight::invalid_profile_dir;
+    }
+    if (binaryInfo.st_dev == profileInfo.st_dev &&
+        binaryInfo.st_ino == profileInfo.st_ino) {
         return PathPreflight::shared_directory;
     }
-    if (!input.runtime_archive.is_absolute() ||
-        input.runtime_archive.native().find(fs::path::value_type{}) != fs::path::string_type::npos) {
+    mark("PATH_ARCHIVE_REALPATH_BEGIN");
+    if (!canonical(input.runtime_archive, archive)) {
         return PathPreflight::invalid_runtime_archive;
     }
-    candidate.runtime_archive = fs::canonical(input.runtime_archive, ec);
-    if (ec || !fs::is_regular_file(candidate.runtime_archive, ec) || ec) {
+    // Reject special files before open, and validate the opened descriptor.
+    // O_NONBLOCK prevents a swapped FIFO from blocking this process.
+    struct stat archiveInfo{};
+    mark("PATH_ARCHIVE_STAT_BEGIN");
+    if (::stat(archive, &archiveInfo) != 0 ||
+        !S_ISREG(archiveInfo.st_mode) || archiveInfo.st_size <= 0) {
         return PathPreflight::invalid_runtime_archive;
     }
-    std::ifstream archive(candidate.runtime_archive, std::ios::binary);
-    if (!archive || archive.peek() == std::char_traits<char>::eof()) {
-        return PathPreflight::invalid_runtime_archive;
+    mark("PATH_ARCHIVE_OPEN_BEGIN");
+    const int fd = ::open(archive, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return PathPreflight::invalid_runtime_archive;
+    struct stat opened{};
+    mark("PATH_ARCHIVE_FSTAT_BEGIN");
+    bool valid = ::fstat(fd, &opened) == 0 && S_ISREG(opened.st_mode) &&
+                 opened.st_size > 0 && opened.st_dev == archiveInfo.st_dev &&
+                 opened.st_ino == archiveInfo.st_ino;
+    if (valid) {
+        mark("PATH_ARCHIVE_READ_BEGIN");
+        char byte;
+        ssize_t count;
+        do { count = ::read(fd, &byte, 1); } while (count < 0 && errno == EINTR);
+        valid = count == 1;
     }
+    ::close(fd);
+    if (!valid) return PathPreflight::invalid_runtime_archive;
+    mark("PATH_ASSIGN_BEGIN");
+    candidate.binary_dir = binary;
+    candidate.profile_dir = profile;
+    candidate.runtime_archive = archive;
     resolved = std::move(candidate);
+    mark("PATH_PREFLIGHT_OK");
     return PathPreflight::ready;
 }
 }

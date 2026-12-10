@@ -26,8 +26,15 @@ jint Run(void* raw, JavaVM* vm, JNIEnv* env) {
     if (module.trace) module.trace(module.context, "EXTRACTED_PREFLIGHT_BEGIN");
     const auto owner = std::this_thread::get_id();
     RuntimePaths resolved;
-    if (CheckJni(vm, env, owner) != JniPreflight::ready ||
-        CheckRuntimePaths(state.config.paths, resolved) != PathPreflight::ready) {
+    if (module.trace) module.trace(module.context, "EXTRACTED_JNI_BEGIN");
+    if (CheckJni(vm, env, owner) != JniPreflight::ready) {
+        if (module.trace) module.trace(module.context, "EXTRACTED_JNI_FAILED");
+        return kExtractedPreflightFailure;
+    }
+    if (module.trace) module.trace(module.context, "EXTRACTED_JNI_OK");
+    if (CheckRuntimePaths(state.config.paths, resolved, module.trace, module.context) !=
+        PathPreflight::ready) {
+        if (module.trace) module.trace(module.context, "EXTRACTED_PATHS_FAILED");
         return kExtractedPreflightFailure;
     }
     if (module.trace) module.trace(module.context, "EXTRACTED_PREFLIGHT_OK");
