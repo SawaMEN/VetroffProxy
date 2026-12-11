@@ -11,8 +11,8 @@ android {
         applicationId "org.vetroff.necko.jniprobe"
         minSdk 28
         targetSdk 37
-        versionCode 7
-        versionName "0.7-diagnostic-suite"
+        versionCode 8
+        versionName "0.8-diagnostic-suite"
         ndk { abiFilters "arm64-v8a" }
     }
     sourceSets {
@@ -32,6 +32,8 @@ android {
                 "org/vetroff/necko/bootstrap/HostProbeService.java",
                 "org/vetroff/necko/bootstrap/XreProbeService.java",
                 "org/vetroff/necko/bootstrap/ExtractedProbeService.java",
+                "org/vetroff/necko/bootstrap/LoopbackFixture.java",
+                "org/vetroff/necko/bootstrap/LoopbackProbeService.java",
                 "org/vetroff/necko/bootstrap/JniProbeService.java",
                 "org/vetroff/necko/bootstrap/JniProbeActivity.java"
             ] as Set

@@ -691,3 +691,21 @@ The custom adapter is now device-tested for the offline lifecycle
 on the prepared Mozilla GeckoThread. This does not qualify a network
 transport, independent production runtime, or VetroffProxy integration.
 Keep the single complete diagnostic suite. No repeat of 0.7 is required.
+
+## Diagnostic suite 0.8: actual loopback HTTP channel
+
+Keep all five device-tested regression groups and add a sixth private
+process. The extracted adapter now optionally opens a native Necko
+HTTP channel to an ephemeral IPv4 loopback server inside the app.
+The Java server validates the fixed request path and sends a fixed
+body; native callbacks must observe HTTP 200, the exact body, the
+terminal NS_OK result, and successful adapter shutdown. The same
+one-shot owner-thread event loop handles the request. Bounded header
+and body sizes, timeouts, no redirects and no cache reuse. No external
+URL input or network target, no change to proxy protocol or TLS behavior.
+Android INTERNET permission is now required for loopback sockets and
+is app-wide; captive-portal/connectivity checks are disabled in the
+private test preferences, but this is not an OS-level egress sandbox.
+The intended request is loopback-only. Do not equate this local HTTP
+fixture with external TLS/HTTP2/HTTP3 or production integration.
+The new code requires build and physical-device verification.

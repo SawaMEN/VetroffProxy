@@ -7,6 +7,16 @@
 #include "mozilla/jni/Utils.h"
 #include "nsCOMPtr.h"
 #include "nsIIOService.h"
+#include "nsContentUtils.h"
+#include "nsIPrincipal.h"
+#include "nsIChannel.h"
+#include "nsIContentPolicy.h"
+#include "nsIHttpChannel.h"
+#include "nsIInputStream.h"
+#include "nsILoadInfo.h"
+#include "nsIStreamListener.h"
+#include "nsITimer.h"
+#include "nsNetUtil.h"
 #include "nsIURI.h"
 #include "nsServiceManagerUtils.h"
 #include "nsString.h"
@@ -20,6 +30,10 @@ struct ProbeState {
     bool eventRan = false;
     bool stopAccepted = false;
     bool deactivated = false;
+    unsigned port = 0;
+    bool networkStarted = false, networkDone = false, networkOk = false, timedOut = false;
+    nsCOMPtr<nsIChannel> channel;
+    nsCOMPtr<nsITimer> timer;
 };
 ProbeState state;
 
@@ -42,6 +56,116 @@ jint PreparePlatform(void*, JavaVM* vm, JNIEnv* env) {
             vetroff::necko::JniPreflight::ready) return -1;
     Mark("VETROFF_EXTRACTED_PLATFORM=PASS");
     return 0;
+}
+
+
+void StopProbe() {
+    state.stopAccepted = vetroff::necko::StopProcessBridge();
+    if (state.stopAccepted) Mark("VETROFF_EXTRACTED_STOP=PASS");
+}
+
+class LoopbackListener final : public nsIStreamListener {
+public:
+    NS_DECL_ISUPPORTS
+    NS_DECL_NSIREQUESTOBSERVER
+    NS_DECL_NSISTREAMLISTENER
+private:
+    ~LoopbackListener() = default;
+    nsCString body_;
+    bool started_ = false;
+};
+NS_IMPL_ISUPPORTS(LoopbackListener, nsIStreamListener, nsIRequestObserver)
+
+NS_IMETHODIMP LoopbackListener::OnStartRequest(nsIRequest* request) {
+    nsCOMPtr<nsIHttpChannel> http = do_QueryInterface(request);
+    uint32_t status = 0;
+    started_ = http && NS_SUCCEEDED(http->GetResponseStatus(&status)) && status == 200;
+    if (started_) Mark("VETROFF_LOOPBACK_HTTP_200=PASS");
+    return started_ ? NS_OK : NS_ERROR_FAILURE;
+}
+
+NS_IMETHODIMP LoopbackListener::OnDataAvailable(nsIRequest*, nsIInputStream* stream,
+                                               uint64_t offset, uint32_t count) {
+    constexpr uint32_t kMaxBody = 1024;
+    if (offset != body_.Length() || count > kMaxBody - body_.Length()) {
+        return NS_ERROR_FAILURE;
+    }
+    char buffer[kMaxBody];
+    while (count != 0) {
+        uint32_t read = 0;
+        nsresult rv = stream->Read(buffer, count, &read);
+        if (NS_FAILED(rv) || read == 0 || read > count) return NS_ERROR_FAILURE;
+        body_.Append(buffer, read);
+        count -= read;
+    }
+    return NS_OK;
+}
+
+NS_IMETHODIMP LoopbackListener::OnStopRequest(nsIRequest*, nsresult status) {
+    state.networkDone = true;
+    if (state.timer) {
+        state.timer->Cancel();
+        state.timer = nullptr;
+    }
+    state.channel = nullptr;
+    state.networkOk = started_ && NS_SUCCEEDED(status) && !state.timedOut &&
+                      body_.EqualsLiteral("vetroff-necko-loopback-v1");
+    fprintf(state.output, "VETROFF_LOOPBACK_STATUS=0x%08x; bytes=%u\n",
+            static_cast<unsigned>(status), static_cast<unsigned>(body_.Length()));
+    fflush(state.output);
+    if (state.networkOk) Mark("VETROFF_LOOPBACK_BODY=PASS");
+    StopProbe();
+    return NS_OK;
+}
+
+bool BeginLoopback() {
+    // All endpoints are fixed to local loopback. No redirects, credentials,
+    // cache reuse, custom TLS behavior or remote host input.
+    Trace(&state, "LOOPBACK_CHANNEL_BEGIN");
+    mozilla::Preferences::SetInt("network.proxy.type", 0);
+    nsresult rv = NS_OK;
+    nsCOMPtr<nsIIOService> io = do_GetService("@mozilla.org/network/io-service;1", &rv);
+    if (NS_FAILED(rv) || !io) return false;
+    rv = io->SetOffline(false);
+    if (NS_FAILED(rv)) return false;
+    nsAutoCString spec("http://127.0.0.1:");
+    spec.AppendInt(state.port);
+    spec.AppendLiteral("/vetroff-necko-probe");
+    nsCOMPtr<nsIURI> uri;
+    rv = io->NewURI(spec, nullptr, nullptr, getter_AddRefs(uri));
+    if (NS_FAILED(rv) || !uri) return false;
+    nsCOMPtr<nsIChannel> channel;
+    rv = NS_NewChannel(getter_AddRefs(channel), uri, nsContentUtils::GetSystemPrincipal(),
+        nsILoadInfo::SEC_ALLOW_CROSS_ORIGIN_SEC_CONTEXT_IS_NULL, nsIContentPolicy::TYPE_OTHER,
+        nullptr, nullptr, nullptr, nullptr,
+        nsIRequest::LOAD_ANONYMOUS | nsIRequest::LOAD_BYPASS_CACHE | nsIRequest::INHIBIT_CACHING);
+    if (NS_FAILED(rv) || !channel) return false;
+    nsCOMPtr<nsIHttpChannel> http = do_QueryInterface(channel);
+    if (!http || NS_FAILED(http->SetRedirectionLimit(0))) return false;
+    rv = NS_NewTimerWithFuncCallback(getter_AddRefs(state.timer),
+        [](nsITimer*, void*) {
+            state.timedOut = true;
+            Mark("VETROFF_LOOPBACK_TIMEOUT=FAIL");
+            if (state.channel) {
+                nsresult cancel = state.channel->Cancel(NS_ERROR_NET_TIMEOUT);
+                if (NS_FAILED(cancel)) Mark("VETROFF_LOOPBACK_CANCEL=FAIL");
+            }
+        }, nullptr, 10000, nsITimer::TYPE_ONE_SHOT, nsDependentCString("VetroffLoopbackTimeout"));
+    if (NS_FAILED(rv)) return false;
+    state.channel = channel;
+    nsCOMPtr<nsIStreamListener> listener = new LoopbackListener();
+    rv = channel->AsyncOpen(listener);
+    if (NS_FAILED(rv)) {
+        state.timer->Cancel();
+        state.timer = nullptr;
+        state.channel = nullptr;
+        fprintf(state.output, "VETROFF_LOOPBACK_OPEN_FAILED=0x%08x\n", static_cast<unsigned>(rv));
+        fflush(state.output);
+        return false;
+    }
+    state.networkStarted = true;
+    Mark("VETROFF_LOOPBACK_OPEN=PASS");
+    return true;
 }
 
 int32_t Activate(void*) {
@@ -67,14 +191,20 @@ int32_t Activate(void*) {
         "VetroffExtractedDiagnosticStop", [] {
             state.eventRan = true;
             Mark("VETROFF_EXTRACTED_EVENT=PASS");
-            state.stopAccepted = vetroff::necko::StopProcessBridge();
-            if (state.stopAccepted) Mark("VETROFF_EXTRACTED_STOP=PASS");
+            if (state.port != 0) {
+                if (!BeginLoopback()) {
+                    Mark("VETROFF_LOOPBACK_SETUP=FAIL");
+                    StopProbe();
+                }
+            } else StopProbe();
         }), NS_DISPATCH_NORMAL | NS_DISPATCH_FALLIBLE);
     return NS_SUCCEEDED(rv) ? 0 : -1;
 }
 
 int32_t Deactivate(void*) {
     if (!NS_IsMainThread()) return -1;
+    // Do not tear down XPCOM with an unconfirmed pending channel callback.
+    if (state.networkStarted && !state.networkDone) return -1;
     state.deactivated = true;
     Mark("VETROFF_EXTRACTED_DEACTIVATE=PASS");
     return 0;
@@ -84,11 +214,13 @@ int32_t Deactivate(void*) {
 // Not exported through the dynamic symbol table. Called inside libxul by
 // XRE_XPCShellMain before its ordinary XPCOM initialization.
 int VetroffRunExtractedProbe(FILE* output, const char* binary,
-                             const char* profile, const char* archive) {
+                             const char* profile, const char* archive, unsigned port) {
     using namespace vetroff::necko;
     if (!output || !binary || !profile || !archive ||
         !mozilla::jni::IsAvailable()) return 60;
     state.output = output;
+    if (port > 65535) return 65;
+    state.port = port;
     Trace(&state, "EXTRACTED_REGISTER_BEGIN");
     ExtractedBackendConfig config{
         {binary, profile, archive}, {&state, Activate, Deactivate, Trace},
@@ -106,5 +238,6 @@ int VetroffRunExtractedProbe(FILE* output, const char* binary,
     if (RunProcessBridge(mozilla::jni::sGeckoThreadEnv) != kBridgeAlreadyRun ||
         !StopProcessBridge()) return 64;
     Mark("VETROFF_EXTRACTED_SHUTDOWN=PASS");
+    if (state.port != 0 && !state.networkOk) return 66;
     return 0;
 }

@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicReference;
 /** Runs Mozilla's actual XRE_XPCShellMain, not GeckoRuntime.create or the extracted adapter. */
 public class XreProbeService extends NeckoProcessService {
     protected boolean extractedProbe() { return false; }
+    protected boolean loopbackProbe() { return false; }
     private volatile String report = "";
     private void note(String text) { report += text + "\n"; }
     private static final String SCRIPT =
@@ -57,7 +58,8 @@ public class XreProbeService extends NeckoProcessService {
             private ProfileLease lease;
             @Override public int run() throws Exception {
                 final boolean extracted = extractedProbe();
-                final String process = extracted ? "vetroff_extracted_probe" : "vetroff_xre_probe";
+                final boolean network = loopbackProbe();
+                final String process = network ? "vetroff_loopback_probe" : extracted ? "vetroff_extracted_probe" : "vetroff_xre_probe";
                 if (!(getPackageName() + ":" + process).equals(Application.getProcessName())) {
                     note("FAIL: неверный процесс XRE"); return 40;
                 }
@@ -65,7 +67,7 @@ public class XreProbeService extends NeckoProcessService {
                 File root = getDir(process, Context.MODE_PRIVATE).getCanonicalFile();
                 lease = ProfileLease.acquire(root);
                 boolean clean = false;
-                try {
+                try (LoopbackFixture fixture = network ? new LoopbackFixture() : null) {
                     File profile = new File(root, "profile");
                     if (!profile.getCanonicalFile().equals(profile) ||
                             (!profile.isDirectory() && !profile.mkdir())) throw new IOException("profile directory");
@@ -79,6 +81,14 @@ public class XreProbeService extends NeckoProcessService {
                     extras.putString("env1", "TMPDIR=" + profile.getPath());
                     extras.putString("env2", "XPCSHELL_TEST_PROFILE_DIR=" + profile.getPath());
                     extras.putString("env3", "XPCSHELL_TEST_TEMP_DIR=" + profile.getPath());
+                    final String[] extractedArgs = network
+                            ? new String[] {"-xpcshell", "--vetroff-extracted-probe", gre.getPath(), profile.getPath(), getApplicationInfo().sourceDir, Integer.toString(fixture.port())}
+                            : new String[] {"-xpcshell", "--vetroff-extracted-probe", gre.getPath(), profile.getPath(), getApplicationInfo().sourceDir};
+                    if (network) note("Loopback fixture: 127.0.0.1:" + fixture.port());
+                    java.util.Map<String, Object> prefs = new java.util.HashMap<>();
+                    prefs.put("toolkit.shutdown.fastShutdownStage", 0);
+                    prefs.put("network.captive-portal-service.enabled", false);
+                    prefs.put("network.connectivity-service.enabled", false);
                     AtomicReference<Throwable> launchError = new AtomicReference<>();
                     CountDownLatch launched = new CountDownLatch(1);
                     Handler ui = new Handler(Looper.getMainLooper());
@@ -88,12 +98,11 @@ public class XreProbeService extends NeckoProcessService {
                             if (cancelled.get()) throw new IllegalStateException("cancelled");
                             GeckoAppShell.setApplicationContext(getApplicationContext());
                             GeckoThread.InitInfo info = GeckoThread.InitInfo.builder()
-                                    .args(extracted ? new String[] {"-xpcshell", "--vetroff-extracted-probe",
-                                            gre.getPath(), profile.getPath(), getApplicationInfo().sourceDir}
+                                    .args(extracted ? extractedArgs
                                             : new String[] {"-xpcshell", "-g", gre.getPath(), "-a", gre.getPath(),
                                             "--greomni", getApplicationInfo().sourceDir, "-e", SCRIPT})
                                     .extras(extras)
-                                    .prefs(Collections.<String, Object>singletonMap("toolkit.shutdown.fastShutdownStage", 0))
+                                    .prefs(prefs)
                                     .flags(GeckoThread.FLAG_DISABLE_LOW_MEMORY_DETECTION)
                                     .fds(new int[] {-1, -1})
                                     .outFilePath(output.getPath())
@@ -137,6 +146,17 @@ public class XreProbeService extends NeckoProcessService {
                             boolean found = lines.contains(marker);
                             note((found ? "PASS: " : "FAIL: ") + marker);
                             ok &= found;
+                        }
+                        if (network) {
+                            for (String marker : new String[] {"VETROFF_LOOPBACK_OPEN=PASS",
+                                    "VETROFF_LOOPBACK_HTTP_200=PASS", "VETROFF_LOOPBACK_BODY=PASS"}) {
+                                boolean found = lines.contains(marker);
+                                note((found ? "PASS: " : "FAIL: ") + marker);
+                                ok &= found;
+                            }
+                            boolean served = fixture.awaitSuccess();
+                            note((served ? "PASS: " : "FAIL: ") + "локальный HTTP-сервер: " + fixture.result());
+                            ok &= served;
                         }
                         return ok ? 0 : 45;
                     }

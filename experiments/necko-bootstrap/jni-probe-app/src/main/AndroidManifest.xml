@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
           xmlns:tools="http://schemas.android.com/tools">
-    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <uses-permission android:name="android.permission.INTERNET" />
     <application android:label="Necko Diagnostic Suite" android:allowBackup="false">
         <activity android:name="org.vetroff.necko.bootstrap.JniProbeActivity"
                   android:theme="@android:style/Theme.Material.NoActionBar"
@@ -21,5 +21,7 @@
                  android:exported="false" android:process=":vetroff_xre_probe" />
         <service android:name="org.vetroff.necko.bootstrap.ExtractedProbeService"
                  android:exported="false" android:process=":vetroff_extracted_probe" />
+        <service android:name="org.vetroff.necko.bootstrap.LoopbackProbeService"
+                 android:exported="false" android:process=":vetroff_loopback_probe" />
     </application>
 </manifest>

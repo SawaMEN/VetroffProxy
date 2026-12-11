@@ -73,7 +73,9 @@ public final class OfficialGeckoBackend implements ProcessSession.Backend {
             throw new IOException("unexpected diagnostic preference alias");
         }
         byte[] prefs = ("// Vetroff diagnostic profile only\n"
-                + "user_pref(\"toolkit.shutdown.fastShutdownStage\", 0);\n")
+                + "user_pref(\"toolkit.shutdown.fastShutdownStage\", 0);\n"
+                + "user_pref(\"network.captive-portal-service.enabled\", false);\n"
+                + "user_pref(\"network.connectivity-service.enabled\", false);\n")
                 .getBytes(StandardCharsets.UTF_8);
         try (FileOutputStream stream = new FileOutputStream(userPrefs)) {
             stream.write(prefs);
