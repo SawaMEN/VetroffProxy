@@ -709,3 +709,26 @@ private test preferences, but this is not an OS-level egress sandbox.
 The intended request is loopback-only. Do not equate this local HTTP
 fixture with external TLS/HTTP2/HTTP3 or production integration.
 The new code requires build and physical-device verification.
+
+## Physical Android 16 suite 0.8: loopback HTTP PASS
+
+Workflow 48737820469 second attempt, artifact 16529426059, commit e9fae45.
+User-reported Android 16 API 36 arm64-v8a results:
+- Host preparation PID 29604, 212 ms, exit 0.
+- JNI fixture PID 29624, 219 ms, exit 0.
+- Official GeckoView PID 29647, 1024 ms, ready 405 ms,
+  shutdown 617 ms, exit 0.
+- Upstream XRE/XPCOM PID 29728, 419 ms, exit 0.
+- Extracted adapter PID 29777, 232 ms, exit 0.
+- Native loopback HTTP PID 29827, 852 ms, exit 0.
+
+The sixth block opened a Necko channel to 127.0.0.1:44215,
+received HTTP 200, returned NS_OK (0x00000000) and received all
+25 expected bytes. The local fixture independently confirmed the
+response was sent. All extracted lifecycle markers were present,
+including successful event loop, STOP, deactivation, NS_ShutdownXPCOM,
+ABI result 0 and XRE exit 0. Totals PASS=6 FAIL=0 SKIP=1.
+This verifies actual local HTTP on the extracted runtime on the
+tested device. It does not establish external connectivity, TLS,
+HTTP/2, HTTP/3, cancellation under failure or production integration.
+Keep the full suite. No repeat of 0.8 is required.
