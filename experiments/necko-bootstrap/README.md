@@ -668,3 +668,26 @@ preflight passes, and exercise the new path code in existing host
 fixtures with a FIFO rejection and trace-order test. The suspected
 C++ filesystem/stream startup incompatibility is not a proven cause;
 physical validation is required. One full offline suite remains.
+
+## Physical Android 16 suite 0.7: extracted adapter PASS
+
+Workflow 48654420218, artifact 16466391466, commit 3561e80.
+On Android 16 API 36 arm64-v8a the user reported:
+- Host preparation PID 18264, 207 ms, exit 0.
+- JNI fixture PID 18291, 298 ms, exit 0.
+- Official GeckoView PID 18311, 620 ms, ready 409 ms, shutdown 209 ms.
+- Upstream XRE/XPCOM PID 18380, 412 ms, exit 0.
+- Extracted adapter PID 18433, 423 ms, exit 0.
+Both JNI/path preflights completed, resource files, directory provider
+and Omnijar initialized, NS_InitXPCOM succeeded, IO service and local
+URI creation passed, the actual event pump dispatched its event,
+STOP and deactivation passed, NS_ShutdownXPCOM succeeded, ABI result
+and XRE shell exit were both zero. All ten required extracted markers
+were present. Totals PASS=5 FAIL=0 SKIP=2.
+The POSIX preflight replacement resolved the previously observed
+SIGSEGV on this device. The individual faulting instruction in 0.6
+was not independently established by a backtrace.
+The custom adapter is now device-tested for the offline lifecycle
+on the prepared Mozilla GeckoThread. This does not qualify a network
+transport, independent production runtime, or VetroffProxy integration.
+Keep the single complete diagnostic suite. No repeat of 0.7 is required.
