@@ -1,4 +1,4 @@
-// Offline diagnostic entry reached only from the experimental XRE shell hook.
+// Diagnostic entry reached only from the experimental XRE shell hook.
 #include "extracted_backend.h"
 #include "../../jni_preflight.h"
 
@@ -31,6 +31,7 @@ struct ProbeState {
     bool stopAccepted = false;
     bool deactivated = false;
     unsigned port = 0;
+    unsigned requestCount = 1, completed = 0;
     bool networkStarted = false, networkDone = false, networkOk = false, timedOut = false;
     nsCOMPtr<nsIChannel> channel;
     nsCOMPtr<nsITimer> timer;
@@ -64,6 +65,8 @@ void StopProbe() {
     if (state.stopAccepted) Mark("VETROFF_EXTRACTED_STOP=PASS");
 }
 
+bool BeginLoopback();
+
 class LoopbackListener final : public nsIStreamListener {
 public:
     NS_DECL_ISUPPORTS
@@ -79,8 +82,10 @@ NS_IMPL_ISUPPORTS(LoopbackListener, nsIStreamListener, nsIRequestObserver)
 NS_IMETHODIMP LoopbackListener::OnStartRequest(nsIRequest* request) {
     nsCOMPtr<nsIHttpChannel> http = do_QueryInterface(request);
     uint32_t status = 0;
-    started_ = http && NS_SUCCEEDED(http->GetResponseStatus(&status)) && status == 200;
-    if (started_) Mark("VETROFF_LOOPBACK_HTTP_200=PASS");
+    const uint32_t expected = state.requestCount == 3 && state.completed == 1 ? 404 : 200;
+    started_ = http && NS_SUCCEEDED(http->GetResponseStatus(&status)) && status == expected;
+    if (started_) Mark(expected == 200 ? "VETROFF_LOOPBACK_HTTP_200=PASS" :
+                                              "VETROFF_LOOPBACK_HTTP_404=PASS");
     return started_ ? NS_OK : NS_ERROR_FAILURE;
 }
 
@@ -108,19 +113,53 @@ NS_IMETHODIMP LoopbackListener::OnStopRequest(nsIRequest*, nsresult status) {
         state.timer = nullptr;
     }
     state.channel = nullptr;
-    state.networkOk = started_ && NS_SUCCEEDED(status) && !state.timedOut &&
-                      body_.EqualsLiteral("vetroff-necko-loopback-v1");
+    nsAutoCString expected("vetroff-necko-loopback-v1");
+    if (state.requestCount == 3) {
+        expected.AppendLiteral("/");
+        expected.AppendInt(state.completed);
+    }
+    const bool success = started_ && NS_SUCCEEDED(status) && !state.timedOut && body_.Equals(expected);
     fprintf(state.output, "VETROFF_LOOPBACK_STATUS=0x%08x; bytes=%u\n",
             static_cast<unsigned>(status), static_cast<unsigned>(body_.Length()));
     fflush(state.output);
-    if (state.networkOk) Mark("VETROFF_LOOPBACK_BODY=PASS");
-    StopProbe();
+    if (!success) {
+        Mark("VETROFF_LOOPBACK_RESULT=FAIL");
+        StopProbe();
+        return NS_OK;
+    }
+    Mark("VETROFF_LOOPBACK_BODY=PASS");
+    ++state.completed;
+    if (state.requestCount == 3) {
+        fprintf(state.output, "VETROFF_LOOPBACK_BATCH_STEP=%u\n", state.completed);
+        fflush(state.output);
+    }
+    if (state.completed == state.requestCount) {
+        state.networkOk = true;
+        if (state.requestCount == 3) Mark("VETROFF_LOOPBACK_BATCH=PASS");
+        StopProbe();
+    } else {
+        // Leave the terminal callback before opening another channel.
+        // The same initialized XPCOM and event loop own every request.
+        nsresult next = NS_DispatchToMainThread(NS_NewRunnableFunction(
+            "VetroffLoopbackNext", [] {
+                if (!BeginLoopback()) {
+                    Mark("VETROFF_LOOPBACK_SETUP=FAIL");
+                    StopProbe();
+                }
+            }), NS_DISPATCH_NORMAL | NS_DISPATCH_FALLIBLE);
+        if (NS_FAILED(next)) {
+            Mark("VETROFF_LOOPBACK_DISPATCH=FAIL");
+            StopProbe();
+        }
+    }
     return NS_OK;
 }
 
 bool BeginLoopback() {
     // All endpoints are fixed to local loopback. No redirects, credentials,
     // cache reuse, custom TLS behavior or remote host input.
+    if (state.channel || state.timer || state.completed >= state.requestCount) return false;
+    state.timedOut = false;
     Trace(&state, "LOOPBACK_CHANNEL_BEGIN");
     mozilla::Preferences::SetInt("network.proxy.type", 0);
     nsresult rv = NS_OK;
@@ -131,6 +170,10 @@ bool BeginLoopback() {
     nsAutoCString spec("http://127.0.0.1:");
     spec.AppendInt(state.port);
     spec.AppendLiteral("/vetroff-necko-probe");
+    if (state.requestCount == 3) {
+        spec.AppendLiteral("/");
+        spec.AppendInt(state.completed);
+    }
     nsCOMPtr<nsIURI> uri;
     rv = io->NewURI(spec, nullptr, nullptr, getter_AddRefs(uri));
     if (NS_FAILED(rv) || !uri) return false;
@@ -164,6 +207,7 @@ bool BeginLoopback() {
         return false;
     }
     state.networkStarted = true;
+    state.networkDone = false;
     Mark("VETROFF_LOOPBACK_OPEN=PASS");
     return true;
 }
@@ -214,12 +258,13 @@ int32_t Deactivate(void*) {
 // Not exported through the dynamic symbol table. Called inside libxul by
 // XRE_XPCShellMain before its ordinary XPCOM initialization.
 int VetroffRunExtractedProbe(FILE* output, const char* binary,
-                             const char* profile, const char* archive, unsigned port) {
+                             const char* profile, const char* archive, unsigned port, unsigned count) {
     using namespace vetroff::necko;
     if (!output || !binary || !profile || !archive ||
         !mozilla::jni::IsAvailable()) return 60;
     state.output = output;
-    if (port > 65535) return 65;
+    if (port > 65535 || (count != 1 && count != 3) || (!port && count != 1)) return 65;
+    state.requestCount = count;
     state.port = port;
     Trace(&state, "EXTRACTED_REGISTER_BEGIN");
     ExtractedBackendConfig config{

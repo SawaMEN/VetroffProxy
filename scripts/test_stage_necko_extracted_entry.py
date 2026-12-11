@@ -70,6 +70,8 @@ class CombinedEvidenceTests(unittest.TestCase):
         original = combined.XRE_HOOK_ANCHOR
         result = combined.add_xre_hook(original)
         self.assertIn("--vetroff-extracted-probe", result)
+        self.assertIn('strcmp(argv[6], "3")', result)
+        self.assertIn("argv[4], port, count)", result)
         self.assertLess(result.index("VetroffRunExtractedProbe"), result.index(original))
         with self.assertRaisesRegex(ValueError, "unexpected extracted"):
             combined.add_xre_hook(result)

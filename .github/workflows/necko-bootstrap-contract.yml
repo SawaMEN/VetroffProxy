@@ -163,6 +163,16 @@ jobs:
             org/vetroff/necko/bootstrap/ProcessSessionTest.java
           timeout 30s java -cp "$RUNNER_TEMP/necko-java" org.vetroff.necko.bootstrap.ProcessSessionTest
 
+      - name: Validate bounded loopback HTTP regression fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd experiments/necko-bootstrap/jni-probe-app
+          javac --release 8 -Xlint:all,-options -Werror -d "$RUNNER_TEMP/necko-java" \
+            src/main/java/org/vetroff/necko/bootstrap/LoopbackFixture.java \
+            src/test/java/org/vetroff/necko/bootstrap/LoopbackFixtureTest.java
+          timeout 30s java -cp "$RUNNER_TEMP/necko-java" org.vetroff.necko.bootstrap.LoopbackFixtureTest
+
       - name: Validate Java to native process bridge on real JVM
         shell: bash
         run: |

@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public class XreProbeService extends NeckoProcessService {
     protected boolean extractedProbe() { return false; }
     protected boolean loopbackProbe() { return false; }
+    protected boolean loopbackBatchProbe() { return false; }
     private volatile String report = "";
     private void note(String text) { report += text + "\n"; }
     private static final String SCRIPT =
@@ -59,7 +60,8 @@ public class XreProbeService extends NeckoProcessService {
             @Override public int run() throws Exception {
                 final boolean extracted = extractedProbe();
                 final boolean network = loopbackProbe();
-                final String process = network ? "vetroff_loopback_probe" : extracted ? "vetroff_extracted_probe" : "vetroff_xre_probe";
+                final boolean batch = loopbackBatchProbe();
+                final String process = batch ? "vetroff_batch_probe" : network ? "vetroff_loopback_probe" : extracted ? "vetroff_extracted_probe" : "vetroff_xre_probe";
                 if (!(getPackageName() + ":" + process).equals(Application.getProcessName())) {
                     note("FAIL: неверный процесс XRE"); return 40;
                 }
@@ -67,7 +69,7 @@ public class XreProbeService extends NeckoProcessService {
                 File root = getDir(process, Context.MODE_PRIVATE).getCanonicalFile();
                 lease = ProfileLease.acquire(root);
                 boolean clean = false;
-                try (LoopbackFixture fixture = network ? new LoopbackFixture() : null) {
+                try (LoopbackFixture fixture = network ? new LoopbackFixture(batch) : null) {
                     File profile = new File(root, "profile");
                     if (!profile.getCanonicalFile().equals(profile) ||
                             (!profile.isDirectory() && !profile.mkdir())) throw new IOException("profile directory");
@@ -81,8 +83,9 @@ public class XreProbeService extends NeckoProcessService {
                     extras.putString("env1", "TMPDIR=" + profile.getPath());
                     extras.putString("env2", "XPCSHELL_TEST_PROFILE_DIR=" + profile.getPath());
                     extras.putString("env3", "XPCSHELL_TEST_TEMP_DIR=" + profile.getPath());
-                    final String[] extractedArgs = network
-                            ? new String[] {"-xpcshell", "--vetroff-extracted-probe", gre.getPath(), profile.getPath(), getApplicationInfo().sourceDir, Integer.toString(fixture.port())}
+                    final String[] extractedArgs = batch
+                            ? new String[] {"-xpcshell", "--vetroff-extracted-probe", gre.getPath(), profile.getPath(), getApplicationInfo().sourceDir, Integer.toString(fixture.port()), "3"}
+                            : network ? new String[] {"-xpcshell", "--vetroff-extracted-probe", gre.getPath(), profile.getPath(), getApplicationInfo().sourceDir, Integer.toString(fixture.port())}
                             : new String[] {"-xpcshell", "--vetroff-extracted-probe", gre.getPath(), profile.getPath(), getApplicationInfo().sourceDir};
                     if (network) note("Loopback fixture: 127.0.0.1:" + fixture.port());
                     java.util.Map<String, Object> prefs = new java.util.HashMap<>();
@@ -153,6 +156,15 @@ public class XreProbeService extends NeckoProcessService {
                                 boolean found = lines.contains(marker);
                                 note((found ? "PASS: " : "FAIL: ") + marker);
                                 ok &= found;
+                            }
+                            if (batch) {
+                                for (String marker : new String[] {"VETROFF_LOOPBACK_HTTP_404=PASS",
+                                        "VETROFF_LOOPBACK_BATCH_STEP=1", "VETROFF_LOOPBACK_BATCH_STEP=2",
+                                        "VETROFF_LOOPBACK_BATCH_STEP=3", "VETROFF_LOOPBACK_BATCH=PASS"}) {
+                                    boolean found = lines.contains(marker);
+                                    note((found ? "PASS: " : "FAIL: ") + marker);
+                                    ok &= found;
+                                }
                             }
                             boolean served = fixture.awaitSuccess();
                             note((served ? "PASS: " : "FAIL: ") + "локальный HTTP-сервер: " + fixture.result());

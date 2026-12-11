@@ -23,5 +23,7 @@
                  android:exported="false" android:process=":vetroff_extracted_probe" />
         <service android:name="org.vetroff.necko.bootstrap.LoopbackProbeService"
                  android:exported="false" android:process=":vetroff_loopback_probe" />
+        <service android:name="org.vetroff.necko.bootstrap.LoopbackBatchProbeService"
+                 android:exported="false" android:process=":vetroff_batch_probe" />
     </application>
 </manifest>

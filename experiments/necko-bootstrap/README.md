@@ -732,3 +732,23 @@ This verifies actual local HTTP on the extracted runtime on the
 tested device. It does not establish external connectivity, TLS,
 HTTP/2, HTTP/3, cancellation under failure or production integration.
 Keep the full suite. No repeat of 0.8 is required.
+
+## Diagnostic suite 0.9: repeated channel lifecycle
+
+The existing Android host (android/necko-host) currently uses
+GeckoRuntimeEngine and EventDispatcher module events. The extracted
+XRE adapter cannot be substituted for that engine without an explicit
+module activation and lifecycle boundary. Before changing the host,
+validate that a single extracted XPCOM runtime can process multiple
+independent requests and survive an ordinary HTTP application error.
+Suite 0.9 retains the six previous groups and adds a seventh private
+process. It opens three fixed loopback channels sequentially with
+unique paths and bodies, expects HTTP 200, 404, 200 respectively and
+checks each completed callback and exact body. A new channel is opened
+only after the previous terminal callback has returned, on the same
+owner event loop; STOP and XPCOM shutdown occur after the final result.
+The server independently verifies all three request paths. Desktop
+contract tests exercise the local fixture, including wrong-path rejection.
+No external endpoints, proxy configuration, TLS or production host
+changes. Compile and device tests are pending. This is a prerequisite
+for integration, not the integration itself.
