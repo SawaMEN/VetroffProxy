@@ -752,3 +752,26 @@ contract tests exercise the local fixture, including wrong-path rejection.
 No external endpoints, proxy configuration, TLS or production host
 changes. Compile and device tests are pending. This is a prerequisite
 for integration, not the integration itself.
+
+## Physical Android 16 suite 0.9: repeated local HTTP PASS
+
+Workflow 48855656905, artifact 16568197003, commit 44fcaf2.
+User-reported Android 16 API 36 arm64-v8a results:
+- Host preparation PID 32263, 211 ms, exit 0.
+- JNI fixture PID 32283, 231 ms, exit 0.
+- Official GeckoView PID 32305, 1028 ms, exit 0.
+- Upstream XRE/XPCOM PID 32395, 213 ms, exit 0.
+- Extracted adapter PID 32451, 216 ms, exit 0.
+- Native local HTTP PID 32499, 627 ms, exit 0.
+- Repeated local HTTP PID 32557, 631 ms, exit 0.
+
+The seventh block observed HTTP 200, 404, 200 in order, with NS_OK
+and the expected 27-byte body for each request. The fixture independently
+confirmed 3/3 responses. All three completion markers and the final
+batch marker were present. The same runtime completed the event loop,
+STOP, deactivation and NS_ShutdownXPCOM with ABI and shell exit 0.
+Totals PASS=7 FAIL=0 SKIP=1; summed block durations 3157 ms.
+This verifies sequential requests and handling of an ordinary HTTP
+404 response on the tested device, not network failure recovery,
+concurrent requests, external connectivity or production integration.
+No repeat of this diagnostic suite is required.
