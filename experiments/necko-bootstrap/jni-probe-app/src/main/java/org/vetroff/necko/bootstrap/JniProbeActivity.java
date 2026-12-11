@@ -20,8 +20,8 @@ import android.widget.TextView;
 
 /** Runs independent local checks sequentially, with one cumulative report. */
 public final class JniProbeActivity extends Activity {
-    private static final String[] NAMES = {"Подготовка файлов и профиля", "JNI и тестовый нативный движок", "Контроль GeckoView", "XRE/XPCOM без GeckoRuntime", "Собственный извлечённый XPCOM-адаптер", "Necko: локальный HTTP-запрос", "Necko: три запроса и HTTP-ошибка"};
-    private static final String[] SUFFIX = {":vetroff_host_probe", ":vetroff_jni_probe", ":vetroff_necko", ":vetroff_xre_probe", ":vetroff_extracted_probe", ":vetroff_loopback_probe", ":vetroff_batch_probe"};
+    private static final String[] NAMES = {"Подготовка файлов и профиля", "JNI и тестовый нативный движок", "Контроль GeckoView", "XRE/XPCOM без GeckoRuntime", "Собственный извлечённый XPCOM-адаптер", "Necko: локальный HTTP-запрос", "Necko: три запроса и HTTP-ошибка", "Necko: параллельные запросы и транспортные сбои"};
+    private static final String[] SUFFIX = {":vetroff_host_probe", ":vetroff_jni_probe", ":vetroff_necko", ":vetroff_xre_probe", ":vetroff_extracted_probe", ":vetroff_loopback_probe", ":vetroff_batch_probe", ":vetroff_failure_probe"};
     private enum Phase { IDLE, BIND, CHECK, START, WAIT_READY, STOP, WAIT_EXIT, EXIT_EVIDENCE, BETWEEN, DONE }
     private Phase phase = Phase.IDLE;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -69,9 +69,9 @@ public final class JniProbeActivity extends Activity {
         layout.addView(copy);
         output = new TextView(this);
         output.setTextIsSelectable(true);
-        output.setText("Necko Diagnostic Suite 0.9\nAndroid " + Build.VERSION.RELEASE
+        output.setText("Necko Diagnostic Suite 0.10\nAndroid " + Build.VERSION.RELEASE
             + " (API " + Build.VERSION.SDK_INT + ")\nABI: " + java.util.Arrays.toString(Build.SUPPORTED_ABIS)
-            + "\nСемь независимых блоков. Сетевой тест: только локальный HTTP.\n");
+            + "\nВосемь независимых блоков. Сетевой тест: только локальный HTTP.\n");
         layout.addView(output);
         setContentView(scroll);
         scroll.requestApplyInsets();
@@ -103,7 +103,7 @@ public final class JniProbeActivity extends Activity {
         final int token = ++generation;
         log("\n[" + (group + 1) + "/" + NAMES.length + "] " + NAMES[group]);
         Class<? extends NeckoProcessService> service = group == 0 ? HostProbeService.class :
-            group == 1 ? JniProbeService.class : group == 2 ? OfficialGeckoService.class : group == 3 ? XreProbeService.class : group == 4 ? ExtractedProbeService.class : group == 5 ? LoopbackProbeService.class : LoopbackBatchProbeService.class;
+            group == 1 ? JniProbeService.class : group == 2 ? OfficialGeckoService.class : group == 3 ? XreProbeService.class : group == 4 ? ExtractedProbeService.class : group == 5 ? LoopbackProbeService.class : group == 6 ? LoopbackBatchProbeService.class : LoopbackFailureProbeService.class;
         client = new NeckoProcessClient(this, service, 10_000, new NeckoProcessClient.Listener() {
             @Override public void onConnected() {
                 if (token != generation || phase != Phase.BIND) return;
@@ -202,7 +202,7 @@ public final class JniProbeActivity extends Activity {
         final int token = generation, targetPid = pid;
         final String expected = getPackageName() + SUFFIX[group];
         final String probeDirectory = group == 3 ? "vetroff_xre_probe" :
-                group == 4 ? "vetroff_extracted_probe" : group == 5 ? "vetroff_loopback_probe" : group == 6 ? "vetroff_batch_probe" : null;
+                group == 4 ? "vetroff_extracted_probe" : group == 5 ? "vetroff_loopback_probe" : group == 6 ? "vetroff_batch_probe" : group == 7 ? "vetroff_failure_probe" : null;
         final long since = wallStart;
         final ActivityManager manager = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
         new Thread(() -> {

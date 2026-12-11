@@ -775,3 +775,18 @@ This verifies sequential requests and handling of an ordinary HTTP
 404 response on the tested device, not network failure recovery,
 concurrent requests, external connectivity or production integration.
 No repeat of this diagnostic suite is required.
+
+## Diagnostic suite 0.10: bounded parallel local failure regression
+
+Retain all seven previous diagnostic groups. Add a private eighth
+process with four fixed loopback HTTP channels opened in one event-loop
+turn. The server waits for four distinct paths before replying to prove
+concurrency. Expected results: one complete response, one incomplete
+Content-Length response, one explicit cancellation after receiving data,
+and one application-enforced deadline (4 s) cancelling a stalled response.
+Each channel has an independent timer and terminal callback. No new
+external endpoints, relay, protocol settings or production integration.
+All opened channels must deliver terminal callbacks before STOP and
+shutdown; a missing callback fails the existing host deadline rather
+than attempting unsafe native shutdown. Server independently reports
+four completed handlers. Compile and physical tests are pending.

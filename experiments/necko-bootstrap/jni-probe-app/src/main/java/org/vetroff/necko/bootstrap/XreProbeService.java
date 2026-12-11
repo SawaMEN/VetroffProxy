@@ -27,6 +27,7 @@ public class XreProbeService extends NeckoProcessService {
     protected boolean extractedProbe() { return false; }
     protected boolean loopbackProbe() { return false; }
     protected boolean loopbackBatchProbe() { return false; }
+    protected boolean loopbackFailureProbe() { return false; }
     private volatile String report = "";
     private void note(String text) { report += text + "\n"; }
     private static final String SCRIPT =
@@ -61,7 +62,8 @@ public class XreProbeService extends NeckoProcessService {
                 final boolean extracted = extractedProbe();
                 final boolean network = loopbackProbe();
                 final boolean batch = loopbackBatchProbe();
-                final String process = batch ? "vetroff_batch_probe" : network ? "vetroff_loopback_probe" : extracted ? "vetroff_extracted_probe" : "vetroff_xre_probe";
+                final boolean failureBatch = loopbackFailureProbe();
+                final String process = failureBatch ? "vetroff_failure_probe" : batch ? "vetroff_batch_probe" : network ? "vetroff_loopback_probe" : extracted ? "vetroff_extracted_probe" : "vetroff_xre_probe";
                 if (!(getPackageName() + ":" + process).equals(Application.getProcessName())) {
                     note("FAIL: неверный процесс XRE"); return 40;
                 }
@@ -69,7 +71,8 @@ public class XreProbeService extends NeckoProcessService {
                 File root = getDir(process, Context.MODE_PRIVATE).getCanonicalFile();
                 lease = ProfileLease.acquire(root);
                 boolean clean = false;
-                try (LoopbackFixture fixture = network ? new LoopbackFixture(batch) : null) {
+                try (LoopbackFixture fixture = network && !failureBatch ? new LoopbackFixture(batch) : null;
+                     LoopbackFailureFixture failureFixture = failureBatch ? new LoopbackFailureFixture() : null) {
                     File profile = new File(root, "profile");
                     if (!profile.getCanonicalFile().equals(profile) ||
                             (!profile.isDirectory() && !profile.mkdir())) throw new IOException("profile directory");
@@ -83,11 +86,13 @@ public class XreProbeService extends NeckoProcessService {
                     extras.putString("env1", "TMPDIR=" + profile.getPath());
                     extras.putString("env2", "XPCSHELL_TEST_PROFILE_DIR=" + profile.getPath());
                     extras.putString("env3", "XPCSHELL_TEST_TEMP_DIR=" + profile.getPath());
-                    final String[] extractedArgs = batch
+                    final String[] extractedArgs = failureBatch
+                            ? new String[] {"-xpcshell", "--vetroff-extracted-probe", gre.getPath(), profile.getPath(), getApplicationInfo().sourceDir, Integer.toString(failureFixture.port()), "4"}
+                            : batch
                             ? new String[] {"-xpcshell", "--vetroff-extracted-probe", gre.getPath(), profile.getPath(), getApplicationInfo().sourceDir, Integer.toString(fixture.port()), "3"}
                             : network ? new String[] {"-xpcshell", "--vetroff-extracted-probe", gre.getPath(), profile.getPath(), getApplicationInfo().sourceDir, Integer.toString(fixture.port())}
                             : new String[] {"-xpcshell", "--vetroff-extracted-probe", gre.getPath(), profile.getPath(), getApplicationInfo().sourceDir};
-                    if (network) note("Loopback fixture: 127.0.0.1:" + fixture.port());
+                    if (network) note("Loopback fixture: 127.0.0.1:" + (failureBatch ? failureFixture.port() : fixture.port()));
                     java.util.Map<String, Object> prefs = new java.util.HashMap<>();
                     prefs.put("toolkit.shutdown.fastShutdownStage", 0);
                     prefs.put("network.captive-portal-service.enabled", false);
@@ -150,7 +155,19 @@ public class XreProbeService extends NeckoProcessService {
                             note((found ? "PASS: " : "FAIL: ") + marker);
                             ok &= found;
                         }
-                        if (network) {
+                        if (failureBatch) {
+                            for (String marker : new String[] {"VETROFF_PARALLEL_OPEN_4=PASS",
+                                    "VETROFF_PARALLEL_SUCCESS=PASS", "VETROFF_TRUNCATED=PASS",
+                                    "VETROFF_CANCELLED=PASS", "VETROFF_DEADLINE=PASS",
+                                    "VETROFF_FAILURE_BATCH=PASS"}) {
+                                boolean found = lines.contains(marker);
+                                note((found ? "PASS: " : "FAIL: ") + marker);
+                                ok &= found;
+                            }
+                            boolean served = failureFixture.awaitSuccess();
+                            note((served ? "PASS: " : "FAIL: ") + "локальный сервер: " + failureFixture.result());
+                            ok &= served;
+                        } else if (network) {
                             for (String marker : new String[] {"VETROFF_LOOPBACK_OPEN=PASS",
                                     "VETROFF_LOOPBACK_HTTP_200=PASS", "VETROFF_LOOPBACK_BODY=PASS"}) {
                                 boolean found = lines.contains(marker);
