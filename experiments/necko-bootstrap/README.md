@@ -906,3 +906,35 @@ lease. No process killing, in-process restart, network changes or
 production transport integration. The tenth block is offline; the
 existing network regression blocks still use fixed local HTTP only.
 Build and device confirmation pending.
+
+## Physical Android 16 suite 0.13: offline lifecycle reuse PASS
+
+Workflow 49013089152, artifact 16638960544, source commit 7319ec2.
+User-reported Android 16 API 36 arm64-v8a device results:
+- Host preparation PID 7673, 213 ms, exit 0.
+- JNI fixture PID 7702, 225 ms, exit 0.
+- Official GeckoView PID 7724, 828 ms, exit 0.
+- Upstream XRE/XPCOM PID 7818, 419 ms, exit 0.
+- Extracted adapter PID 7877, 220 ms, exit 0.
+- Native local HTTP PID 7934, 625 ms, exit 0.
+- Repeated local HTTP PID 7996, 631 ms, exit 0.
+- Parallel local failure regression PID 8071, 4271 ms, exit 0.
+- Offline host lifecycle PID 8162, 440 ms, exit 0.
+- Offline profile reuse PID 8211, 15598 ms, exit 0.
+
+The tenth block acquired the shared workspace lease in a distinct PID
+following clean completion of the ninth block. Readiness remained
+stable for 15156 ms with 31 observations. The owner loop completed
+through Binder/JNI STOP; ABI and shell exit were zero, and the workspace
+lease was released. Host-observed shutdown took 230 ms.
+
+Resource samples (PSS KiB / file descriptors / threads):
+- READY: 71762 / 130 / 33.
+- BEFORE_STOP: 71511 / 130 / 32.
+- AFTER_EXIT: 46164 / 103 / 20.
+
+Totals PASS=10 FAIL=0 SKIP=1; summed block durations 23470 ms.
+These observations support short offline lifecycle stability and
+resource release in the tested process. They do not prove absence of
+long-term leaks, process death, external network qualification or
+production transport integration. No repetition of this suite is needed.
