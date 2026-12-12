@@ -790,3 +790,29 @@ All opened channels must deliver terminal callbacks before STOP and
 shutdown; a missing callback fails the existing host deadline rather
 than attempting unsafe native shutdown. Server independently reports
 four completed handlers. Compile and physical tests are pending.
+
+## Physical Android 16 suite 0.10: parallel local failure regression PASS
+
+Workflow 48895260894, artifact 16586977936, commit a117c98.
+User-reported Android 16 API 36 arm64-v8a results:
+- Host preparation PID 10061, 212 ms, exit 0.
+- JNI fixture PID 10083, 209 ms, exit 0.
+- Official GeckoView PID 10109, 1036 ms, exit 0.
+- Upstream XRE/XPCOM PID 10204, 214 ms, exit 0.
+- Extracted adapter PID 10256, 222 ms, exit 0.
+- Native local HTTP PID 10307, 628 ms, exit 0.
+- Repeated local HTTP PID 10370, 462 ms, exit 0.
+- Parallel local failure regression PID 10437, 4340 ms, exit 0.
+
+All four parallel channels opened. Slot 0 completed with NS_OK
+(0x00000000), 11 bytes; slot 1 detected a truncated response
+(0x804b004c), 4 bytes; slot 2 confirmed explicit cancellation
+(0x804b0002), 4 bytes; slot 3 confirmed the application deadline
+(0x804b000e), 4 bytes. The local fixture independently confirmed
+4/4 completed handlers without failure. Event loop, STOP,
+deactivation and NS_ShutdownXPCOM succeeded, with ABI and shell exit
+both zero. Totals PASS=8 FAIL=0 SKIP=1; summed block durations 7323 ms.
+This verifies the bounded local concurrent HTTP and failure scenarios
+on the tested device, not sustained load, absence of memory leaks,
+external TLS/HTTP2/HTTP3 or production integration.
+No repeat of this diagnostic suite is required.
