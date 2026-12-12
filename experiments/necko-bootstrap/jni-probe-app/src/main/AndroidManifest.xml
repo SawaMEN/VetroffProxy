@@ -31,5 +31,9 @@
                  android:exported="false" android:process=":vetroff_lifecycle_probe" />
         <service android:name="org.vetroff.necko.bootstrap.LifecycleReuseProbeService"
                  android:exported="false" android:process=":vetroff_lifecycle_reuse_probe" />
+        <service android:name="org.vetroff.necko.bootstrap.ExitLeaseProbeService"
+                 android:exported="false" android:process=":vetroff_exit_probe" />
+        <service android:name="org.vetroff.necko.bootstrap.ExitRecoveryProbeService"
+                 android:exported="false" android:process=":vetroff_exit_recovery_probe" />
     </application>
 </manifest>

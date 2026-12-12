@@ -21,8 +21,8 @@ import android.widget.TextView;
 
 /** Runs independent local checks sequentially, with one cumulative report. */
 public final class JniProbeActivity extends Activity {
-    private static final String[] NAMES = {"Подготовка файлов и профиля", "JNI и тестовый нативный движок", "Контроль GeckoView", "XRE/XPCOM без GeckoRuntime", "Собственный извлечённый XPCOM-адаптер", "Necko: локальный HTTP-запрос", "Necko: три запроса и HTTP-ошибка", "Necko: параллельные запросы и транспортные сбои", "Android-хост: START / READY / STOP", "Android-хост: повторный запуск и стабильность"};
-    private static final String[] SUFFIX = {":vetroff_host_probe", ":vetroff_jni_probe", ":vetroff_necko", ":vetroff_xre_probe", ":vetroff_extracted_probe", ":vetroff_loopback_probe", ":vetroff_batch_probe", ":vetroff_failure_probe", ":vetroff_lifecycle_probe", ":vetroff_lifecycle_reuse_probe"};
+    private static final String[] NAMES = {"Подготовка файлов и профиля", "JNI и тестовый нативный движок", "Контроль GeckoView", "XRE/XPCOM без GeckoRuntime", "Собственный извлечённый XPCOM-адаптер", "Necko: локальный HTTP-запрос", "Necko: три запроса и HTTP-ошибка", "Necko: параллельные запросы и транспортные сбои", "Android-хост: START / READY / STOP", "Android-хост: повторный запуск и стабильность", "Android-хост: потеря процесса при STOP (офлайн)", "Android-хост: восстановление тестовой блокировки"};
+    private static final String[] SUFFIX = {":vetroff_host_probe", ":vetroff_jni_probe", ":vetroff_necko", ":vetroff_xre_probe", ":vetroff_extracted_probe", ":vetroff_loopback_probe", ":vetroff_batch_probe", ":vetroff_failure_probe", ":vetroff_lifecycle_probe", ":vetroff_lifecycle_reuse_probe", ":vetroff_exit_probe", ":vetroff_exit_recovery_probe"};
     private enum Phase { IDLE, BIND, CHECK, START, WAIT_READY, STOP, WAIT_EXIT, EXIT_EVIDENCE, BETWEEN, DONE }
     private Phase phase = Phase.IDLE;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -33,7 +33,8 @@ public final class JniProbeActivity extends Activity {
     private long begun, deadline, stopping, wallStart;
     private String seen = "";
     private IsolatedRuntimeLifecycle isolated;
-    private int priorLifecyclePid, stableSamples;
+    private int priorLifecyclePid, stableSamples, exitedFixturePid;
+    private boolean fixtureExitArmed, fixtureExitConfirmed;
     private long stableSince;
     private static final long STABILITY_MS = 15_000;
     private final Runnable poll = () -> send(NeckoProcessService.STATUS);
@@ -74,9 +75,9 @@ public final class JniProbeActivity extends Activity {
         layout.addView(copy);
         output = new TextView(this);
         output.setTextIsSelectable(true);
-        output.setText("Necko Diagnostic Suite 0.13\nAndroid " + Build.VERSION.RELEASE
+        output.setText("Necko Diagnostic Suite 0.14\nAndroid " + Build.VERSION.RELEASE
             + " (API " + Build.VERSION.SDK_INT + ")\nABI: " + java.util.Arrays.toString(Build.SUPPORTED_ABIS)
-            + "\nДесять независимых блоков. Сетевой тест: только локальный HTTP.\n");
+            + "\nДвенадцать диагностических блоков. Сетевой тест: только локальный HTTP.\n");
         layout.addView(output);
         setContentView(scroll);
         scroll.requestApplyInsets();
@@ -101,7 +102,7 @@ public final class JniProbeActivity extends Activity {
         if (phase == Phase.DONE) return;
         if (++group >= NAMES.length) { finishSuite(); return; }
         seen = "";
-        isolated = group >= 8 ? new IsolatedRuntimeLifecycle() : null;
+        isolated = group >= 8 && group <= 10 ? new IsolatedRuntimeLifecycle() : null;
         stableSince = 0;
         stableSamples = 0;
         pid = 0;
@@ -111,7 +112,15 @@ public final class JniProbeActivity extends Activity {
         final int token = ++generation;
         log("\n[" + (group + 1) + "/" + NAMES.length + "] " + NAMES[group]);
         Class<? extends NeckoProcessService> service = group == 0 ? HostProbeService.class :
-            group == 1 ? JniProbeService.class : group == 2 ? OfficialGeckoService.class : group == 3 ? XreProbeService.class : group == 4 ? ExtractedProbeService.class : group == 5 ? LoopbackProbeService.class : group == 6 ? LoopbackBatchProbeService.class : group == 7 ? LoopbackFailureProbeService.class : group == 8 ? LifecycleProbeService.class : LifecycleReuseProbeService.class;
+            group == 1 ? JniProbeService.class : group == 2 ? OfficialGeckoService.class : group == 3 ? XreProbeService.class : group == 4 ? ExtractedProbeService.class : group == 5 ? LoopbackProbeService.class : group == 6 ? LoopbackBatchProbeService.class : group == 7 ? LoopbackFailureProbeService.class : group == 8 ? LifecycleProbeService.class : group == 9 ? LifecycleReuseProbeService.class : group == 10 ? ExitLeaseProbeService.class : ExitRecoveryProbeService.class;
+        if (group >= 10 && Build.VERSION.SDK_INT < 30) {
+            skipGroup("Для подтверждения завершения процесса требуется Android 11+");
+            return;
+        }
+        if (group == 11 && !fixtureExitConfirmed) {
+            skipGroup("Завершение тестового процесса не подтверждено; восстановление запрещено");
+            return;
+        }
         if (group == 9 && priorLifecyclePid <= 0) {
             complete(false, "Предыдущая сессия не подтвердила завершение; повторный запуск запрещён");
             return;
@@ -178,6 +187,10 @@ public final class JniProbeActivity extends Activity {
                     complete(false, "Новый выделенный процесс не подтверждён"); return;
                 }
                 if (group == 9) log("PASS: новый PID после завершённой сессии " + priorLifecyclePid);
+                if (group == 11) {
+                    if (pid <= 0 || pid == exitedFixturePid) { complete(false, "Новый PID не подтверждён"); return; }
+                    log("PASS: восстановление в новом процессе после PID " + exitedFixturePid);
+                }
                 begun = now;
                 deadline = now + 60_000;
                 if (isolated != null) isolated.start(now);
@@ -206,11 +219,32 @@ public final class JniProbeActivity extends Activity {
                         }
                         log("PASS: стабильная готовность " + (now - stableSince) + " мс; STATUS=" + stableSamples);
                     }
+                    if (group == 10) {
+                        // The fixture must actually hold its OS lock before
+                        // the intentional process-loss scenario is armed.
+                        try {
+                            java.io.File root = getDir(ExitLeaseProbeService.WORKSPACE, Context.MODE_PRIVATE).getCanonicalFile();
+                            try (ProfileLease unexpected = ProfileLease.acquire(root)) {
+                                complete(false, "Тестовая блокировка ошибочно доступна до выхода");
+                                return;
+                            }
+                        } catch (java.io.IOException ex) {
+                            if (!"workspace already leased".equals(ex.getMessage())) {
+                                complete(false, "Неожиданная ошибка проверки блокировки: " + ex.getMessage());
+                                return;
+                            }
+                        } catch (RuntimeException ex) {
+                            complete(false, "Ошибка проверки блокировки: " + ex.getClass().getSimpleName());
+                            return;
+                        }
+                        log("PASS: другой процесс не может захватить занятую блокировку");
+                    }
                     if (isolated != null && (!"runtime-ready".equals(isolated.state()) || !isolated.requestStop(now))) {
                         complete(false, "Изолированный runtime не готов к STOP");
                         return;
                     }
-                    log("PASS: " + (isolated == null ? "PROFILE_READY + RUNNING" : "HOST RUNTIME_READY") + ", " + (now - begun) + " мс");
+                    log("PASS: " + (group == 10 ? "OFFLINE FIXTURE READY" : isolated == null ? "PROFILE_READY + RUNNING" : "HOST RUNTIME_READY") + ", " + (now - begun) + " мс");
+                    if (group == 10) fixtureExitArmed = true;
                     phase = Phase.STOP;
                     stopping = now;
                     deadline = now + 30_000;
@@ -226,7 +260,7 @@ public final class JniProbeActivity extends Activity {
                 break;
             case WAIT_EXIT:
                 if ("TERMINATED".equals(state)) {
-                    complete(exit != null && exit == 0 && !running &&
+                    complete(group != 10 && exit != null && exit == 0 && !running &&
                                     (isolated == null || (isolated.shutdownConfirmed() && "stopped".equals(isolated.state()))),
                             "Завершение Gecko: " + (now - stopping) + " мс; код " + exit);
                 } else if (now >= deadline) complete(false, "Тайм-аут остановки");
@@ -247,13 +281,16 @@ public final class JniProbeActivity extends Activity {
         phase = Phase.EXIT_EVIDENCE;
         ui.removeCallbacks(poll);
         final int token = generation, targetPid = pid;
+        final boolean expectedFixtureLoss = group == 10 && fixtureExitArmed && isolated != null
+                && "failed".equals(isolated.state()) && !isolated.shutdownConfirmed();
         final String expected = getPackageName() + SUFFIX[group];
         final String probeDirectory = group == 3 ? "vetroff_xre_probe" :
-                group == 4 ? "vetroff_extracted_probe" : group == 5 ? "vetroff_loopback_probe" : group == 6 ? "vetroff_batch_probe" : group == 7 ? "vetroff_failure_probe" : group >= 8 ? "vetroff_lifecycle_probe" : null;
+                group == 4 ? "vetroff_extracted_probe" : group == 5 ? "vetroff_loopback_probe" : group == 6 ? "vetroff_batch_probe" : group == 7 ? "vetroff_failure_probe" : group == 8 || group == 9 ? "vetroff_lifecycle_probe" : null;
         final long since = wallStart;
         final ActivityManager manager = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
         new Thread(() -> {
             String detail = "нет записи Android exit";
+            boolean verifiedFixtureExit = false;
             try {
                 long until = SystemClock.elapsedRealtime() + 5000;
                 while (manager != null && SystemClock.elapsedRealtime() < until) {
@@ -261,6 +298,8 @@ public final class JniProbeActivity extends Activity {
                     for (ApplicationExitInfo info : manager.getHistoricalProcessExitReasons(getPackageName(), targetPid, 8)) {
                         if (info.getPid() == targetPid && expected.equals(info.getProcessName()) && info.getTimestamp() >= since) {
                             detail = "reason=" + info.getReason() + ", status=" + info.getStatus() + ", " + info.getDescription();
+                            verifiedFixtureExit = expectedFixtureLoss && info.getReason() == ApplicationExitInfo.REASON_EXIT_SELF
+                                    && info.getStatus() == ExitLeaseProbeService.EXPECTED_EXIT;
                             found = true; break;
                         }
                     }
@@ -282,9 +321,17 @@ public final class JniProbeActivity extends Activity {
                 }
             }
             final String report = detail;
+            final boolean confirmed = verifiedFixtureExit;
             ui.post(() -> {
                 if (token == generation && phase == Phase.EXIT_EVIDENCE) {
-                    complete(false, "Binder: " + reason + "; " + report + "; завершение не подтверждено");
+                    if (confirmed) {
+                        fixtureExitConfirmed = true;
+                        exitedFixturePid = targetPid;
+                        log("PASS: Binder потерян, состояние FAILED, штатный shutdown не подтверждён");
+                        complete(true, "Подтверждён намеренный выход тестового процесса: " + report);
+                    } else {
+                        complete(false, "Binder: " + reason + "; " + report + "; завершение не подтверждено");
+                    }
                 }
             });
         }, "NeckoSuiteExitEvidence").start();
@@ -316,6 +363,16 @@ public final class JniProbeActivity extends Activity {
         if (client != null) { client.close(); client = null; }
     }
 
+    private void skipGroup(String detail) {
+        phase = Phase.BETWEEN;
+        closeClient();
+        skipped++;
+        log("SKIP: " + NAMES[group] + "; " + detail);
+        log("Блоки выполнены: " + (passed + failed + skipped) + "/" + NAMES.length
+                + "; осталось: " + (NAMES.length - passed - failed - skipped));
+        ui.post(next);
+    }
+
     private void complete(boolean ok, String detail) {
         if (phase == Phase.DONE || phase == Phase.BETWEEN) return;
         readReport();
@@ -325,8 +382,8 @@ public final class JniProbeActivity extends Activity {
         if (ok) passed++; else failed++;
         log((ok ? "PASS: " : "FAIL: ") + NAMES[group] + "; " + detail +
                 " (" + (SystemClock.elapsedRealtime() - begun) + " мс)");
-        log("Блоки выполнены: " + (passed + failed) + "/" + NAMES.length +
-                "; осталось: " + (NAMES.length - passed - failed));
+        log("Блоки выполнены: " + (passed + failed + skipped) + "/" + NAMES.length +
+                "; осталось: " + (NAMES.length - passed - failed - skipped));
         ui.post(next);
     }
 

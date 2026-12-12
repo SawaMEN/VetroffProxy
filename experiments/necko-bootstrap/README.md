@@ -938,3 +938,22 @@ These observations support short offline lifecycle stability and
 resource release in the tested process. They do not prove absence of
 long-term leaks, process death, external network qualification or
 production transport integration. No repetition of this suite is needed.
+
+## Diagnostic suite 0.14: offline process-loss and lock recovery fixture
+
+Retain all ten prior groups. Two new groups test a disposable Java
+fixture in non-exported private processes, not the actual Gecko runtime
+or VPN. The first acquires a separate fixture workspace lease. The
+host verifies cross-process exclusion, then sends STOP. The fixture
+intentionally exits its own process with status 73 without normal
+cleanup or a terminal reply. The host must observe Binder loss, FAILED
+lifecycle state, no clean shutdown confirmation, and Android exit
+history matching the fixture PID, process name, session time,
+REASON_EXIT_SELF and status 73. The second group runs only after this
+evidence and verifies a distinct PID can reacquire and release the
+same fixture lease. It never deletes lock files or touches a runtime
+profile. Android below API 30 skips these two groups. A failed or
+ambiguous observation is not converted into successful shutdown.
+These are controlled process-loss and OS-lock recovery tests, not
+native crash recovery, production transport integration or external
+connectivity. No native changes. Build and device confirmation pending.
