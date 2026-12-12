@@ -216,7 +216,7 @@ jobs:
           "$sdk/build-tools/37.0.0/aapt" dump badging probe-output/necko-jni-probe-arm64.apk > probe-output/APK-INFO.txt
           grep -F "package: name='org.vetroff.necko.jniprobe'" probe-output/APK-INFO.txt
           grep -F "launchable-activity: name='org.vetroff.necko.bootstrap.JniProbeActivity'" probe-output/APK-INFO.txt
-          grep -F "versionName='0.11-diagnostic-suite'" probe-output/APK-INFO.txt
+          grep -F "versionName='0.12-diagnostic-suite'" probe-output/APK-INFO.txt
           grep -F "uses-permission: name='android.permission.INTERNET'" probe-output/APK-INFO.txt
           python3 - <<'PY'
           import json, shutil, sys, tempfile, zipfile

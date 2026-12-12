@@ -835,3 +835,32 @@ existing production-facing GeckoRuntimeEngine and transport wiring
 remain unchanged. This is a lifecycle integration checkpoint, not a
 production replacement for GeckoRuntime or a qualified VPN backend.
 Build and device confirmation are pending.
+
+## Physical Android 16 suite 0.11: host STOP failure
+
+Workflow 48951307247, artifact 16611851761, commit 0fdd7f0.
+On the tested Android 16 API 36 arm64-v8a device, all eight local
+regression blocks passed. The ninth block (PID 20221) reached native
+owner-loop readiness in 209 ms and accepted Binder STOP, then returned
+TERMINATED with failed=true and no exit code at 422 ms. No native STOP
+forwarding marker or final shutdown evidence was reported. Totals
+PASS=8 FAIL=1 SKIP=1. The exception type was not preserved in the reply.
+The failure occurred after readiness, before confirmed JNI STOP, not
+in the existing HTTP regression blocks.
+
+## Diagnostic suite 0.12: targeted offline JNI lookup correction
+
+The prior JNI fixture explicitly loads mozglue and xul with
+System.loadLibrary, whereas the XRE probe relies on Gecko's native
+loader. ART lookup of the private Java native method may therefore
+fail despite the native symbol existing; this is a hypothesis, not a
+confirmed exception type. In the offline hold probe only, explicitly
+load the same libraries before GeckoThread launch, then require the
+unregistered native STOP call to return false. A successful preflight
+only proves Java lookup, not that the eventual XRE backend shares the
+same registration. Do not retry failed native STOP or fake shutdown.
+Capture exact exception class/message and the available native report
+on STOP failure, retain the profile lease on ambiguous exits, and
+include the service exception class in correlated Binder diagnostics.
+All nine blocks retained. No native source, transport, TLS or network
+configuration changes. Build and physical validation pending.

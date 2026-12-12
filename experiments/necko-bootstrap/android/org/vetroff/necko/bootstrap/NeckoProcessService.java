@@ -100,7 +100,9 @@ public abstract class NeckoProcessService extends Service {
                 data.putString("state", session.state().name());
                 Integer exit = session.exitCode();
                 if (exit != null) data.putInt("exit_code", exit);
-                data.putBoolean("failed", session.failure() != null);
+                Throwable failure = session.failure();
+                data.putBoolean("failed", failure != null);
+                if (failure != null) data.putString("failure_type", failure.getClass().getName());
             }
         }
         // ACTIVE is not proof of network readiness.

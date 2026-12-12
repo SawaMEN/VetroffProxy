@@ -106,6 +106,24 @@ public class XreProbeService extends NeckoProcessService {
                     CountDownLatch launched = new CountDownLatch(1);
                     Handler ui = new Handler(Looper.getMainLooper());
                     if (cancelled.get()) { clean = true; return 19; }
+                    if (hold) {
+                        // Only the offline lifecycle probe needs Java native lookup.
+                        // Register both libraries with ART before GeckoThread starts,
+                        // using the order already exercised in the JNI fixture.
+                        try {
+                            System.loadLibrary("mozglue");
+                            System.loadLibrary("xul");
+                            if (new NativeProcessBackend().requestStop()) {
+                                note("FAIL: JNI bridge unexpectedly registered before launch");
+                                return 47;
+                            }
+                            note("PASS: ART JNI lookup before launch; bridge unregistered");
+                        } catch (RuntimeException | LinkageError ex) {
+                            note("FAIL: ART JNI lookup: " + ex.getClass().getName() + ": " + ex.getMessage());
+                            android.util.Log.e("NeckoLifecycleProbe", "ART lookup failed", ex);
+                            return 48;
+                        }
+                    }
                     if (!ui.post(() -> {
                         try {
                             if (cancelled.get()) throw new IllegalStateException("cancelled");
@@ -153,9 +171,17 @@ public class XreProbeService extends NeckoProcessService {
                             }
                             if (cancelled.get() && readyObserved && !stopForwarded) {
                                 hostReady = false;
-                                if (!new NativeProcessBackend().requestStop()) {
-                                    note("FAIL: JNI STOP не принят");
-                                    return 46;
+                                try {
+                                    if (!new NativeProcessBackend().requestStop()) {
+                                        note("FAIL: JNI STOP не принят");
+                                        note("Нативный журнал до сбоя:\n" + readOutput(output).trim());
+                                        return 46;
+                                    }
+                                } catch (RuntimeException | LinkageError ex) {
+                                    note("FAIL: JNI STOP: " + ex.getClass().getName() + ": " + ex.getMessage());
+                                    android.util.Log.e("NeckoLifecycleProbe", "JNI STOP failed", ex);
+                                    note("Нативный журнал до сбоя:\n" + readOutput(output).trim());
+                                    return 49;
                                 }
                                 stopForwarded = true;
                                 note("PASS: команда хоста передана через JNI STOP");
@@ -163,7 +189,11 @@ public class XreProbeService extends NeckoProcessService {
                         } else if (cancelled.get()) return 19;
                         Thread.sleep(100);
                     }
-                    if (!clean) { note("FAIL: XRE не подтвердил завершение"); return 43; }
+                    if (!clean) {
+                        note("FAIL: XRE не подтвердил завершение");
+                        if (output.isFile()) note("Нативный журнал до тайм-аута:\n" + readOutput(output).trim());
+                        return 43;
+                    }
                     String shell = readOutput(output);
                     note("Вывод XRE:\n" + shell.trim());
                     java.util.List<String> lines = Arrays.asList(shell.split("\\r?\\n"));

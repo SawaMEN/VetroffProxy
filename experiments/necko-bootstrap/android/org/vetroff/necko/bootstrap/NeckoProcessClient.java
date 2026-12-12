@@ -44,6 +44,8 @@ public final class NeckoProcessClient implements AutoCloseable {
     private int pending;
     private int processPid;
     private String diagnosticReport = "";
+    private String failureType = "";
+    public String failureType() { requireMain(); return failureType; }
     public String diagnosticReport() { requireMain(); return diagnosticReport; }
 
     /** PID reported by the authenticated service, retained after disconnect. */
@@ -148,6 +150,7 @@ public final class NeckoProcessClient implements AutoCloseable {
         Integer exit = data.containsKey("exit_code") ? data.getInt("exit_code") : null;
         processPid = data.getInt("process_pid", 0);
         diagnosticReport = data.getString("diagnostic_report", "");
+        failureType = data.getString("failure_type", "");
         int id = pending;
         pending = 0;
         handler.removeCallbacks(timeout);

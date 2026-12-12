@@ -71,7 +71,7 @@ public final class JniProbeActivity extends Activity {
         layout.addView(copy);
         output = new TextView(this);
         output.setTextIsSelectable(true);
-        output.setText("Necko Diagnostic Suite 0.11\nAndroid " + Build.VERSION.RELEASE
+        output.setText("Necko Diagnostic Suite 0.12\nAndroid " + Build.VERSION.RELEASE
             + " (API " + Build.VERSION.SDK_INT + ")\nABI: " + java.util.Arrays.toString(Build.SUPPORTED_ABIS)
             + "\nДевять независимых блоков. Сетевой тест: только локальный HTTP.\n");
         layout.addView(output);
@@ -146,7 +146,9 @@ public final class JniProbeActivity extends Activity {
         if (phase == Phase.DONE || phase == Phase.BETWEEN) return;
         readReport();
         if (result != NeckoProcessService.OK || bad) {
-            complete(false, "Ошибка сервиса: " + result + ", " + state + ", exit=" + exit);
+            String failure = client == null ? "" : client.failureType();
+            complete(false, "Ошибка сервиса: " + result + ", " + state + ", exit=" + exit
+                    + (failure.isEmpty() ? "" : ", exception=" + failure));
             return;
         }
         long now = SystemClock.elapsedRealtime();
