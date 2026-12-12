@@ -29,6 +29,7 @@ public class XreProbeService extends NeckoProcessService {
     protected boolean loopbackBatchProbe() { return false; }
     protected boolean loopbackFailureProbe() { return false; }
     protected boolean lifecycleProbe() { return false; }
+    protected boolean lifecycleReuseProbe() { return false; }
     private volatile boolean hostReady;
     private volatile String report = "";
     private void note(String text) { report += text + "\n"; }
@@ -66,13 +67,15 @@ public class XreProbeService extends NeckoProcessService {
                 final boolean batch = loopbackBatchProbe();
                 final boolean failureBatch = loopbackFailureProbe();
                 final boolean hold = lifecycleProbe();
-                final String process = hold ? "vetroff_lifecycle_probe" : failureBatch ? "vetroff_failure_probe" : batch ? "vetroff_batch_probe" : network ? "vetroff_loopback_probe" : extracted ? "vetroff_extracted_probe" : "vetroff_xre_probe";
+                final boolean reuse = lifecycleReuseProbe();
+                final String process = reuse ? "vetroff_lifecycle_reuse_probe" : hold ? "vetroff_lifecycle_probe" : failureBatch ? "vetroff_failure_probe" : batch ? "vetroff_batch_probe" : network ? "vetroff_loopback_probe" : extracted ? "vetroff_extracted_probe" : "vetroff_xre_probe";
                 if (!(getPackageName() + ":" + process).equals(Application.getProcessName())) {
                     note("FAIL: неверный процесс XRE"); return 40;
                 }
                 note("PASS: выделенный процесс XRE");
-                File root = getDir(process, Context.MODE_PRIVATE).getCanonicalFile();
+                File root = getDir(reuse ? "vetroff_lifecycle_probe" : process, Context.MODE_PRIVATE).getCanonicalFile();
                 lease = ProfileLease.acquire(root);
+                if (hold) note("PASS: эксклюзивная блокировка рабочего каталога получена");
                 boolean clean = false;
                 try (LoopbackFixture fixture = network && !failureBatch ? new LoopbackFixture(batch) : null;
                      LoopbackFailureFixture failureFixture = failureBatch ? new LoopbackFailureFixture() : null) {
@@ -166,11 +169,13 @@ public class XreProbeService extends NeckoProcessService {
                                 if (partial.contains("VETROFF_EXTRACTED_HOLD_READY=PASS\n")) {
                                     readyObserved = true;
                                     note("PASS: нативный цикл готов к команде хоста");
+                                    if (reuse) note(resourceSample("READY"));
                                     hostReady = true;
                                 }
                             }
                             if (cancelled.get() && readyObserved && !stopForwarded) {
                                 hostReady = false;
+                                if (reuse) note(resourceSample("BEFORE_STOP"));
                                 try {
                                     if (!new NativeProcessBackend().requestStop()) {
                                         note("FAIL: JNI STOP не принят");
@@ -194,6 +199,7 @@ public class XreProbeService extends NeckoProcessService {
                         if (output.isFile()) note("Нативный журнал до тайм-аута:\n" + readOutput(output).trim());
                         return 43;
                     }
+                    if (reuse) note(resourceSample("AFTER_EXIT"));
                     String shell = readOutput(output);
                     note("Вывод XRE:\n" + shell.trim());
                     java.util.List<String> lines = Arrays.asList(shell.split("\\r?\\n"));
@@ -261,7 +267,11 @@ public class XreProbeService extends NeckoProcessService {
                     return io && uri && shutdown && exit ? 0 : 44;
                 } finally {
                     hostReady = false;
-                    if (clean && lease != null) { lease.close(); lease = null; }
+                    if (clean && lease != null) {
+                        lease.close();
+                        lease = null;
+                        if (hold) note("PASS: блокировка рабочего каталога освобождена");
+                    }
                 }
             }
             @Override public boolean requestStop() {
@@ -269,6 +279,20 @@ public class XreProbeService extends NeckoProcessService {
                 return true; // No forced shutdown of partially initialized XRE.
             }
         };
+    }
+
+    // Observations only: cached pages, Java GC and background Android
+    // threads make single-run deltas unsuitable as leak assertions.
+    private static String resourceSample(String stage) {
+        try {
+            String[] fds = new File("/proc/self/fd").list();
+            String[] tasks = new File("/proc/self/task").list();
+            return "RESOURCES " + stage + ": PSS_KiB=" + android.os.Debug.getPss()
+                    + "; fd=" + (fds == null ? "unavailable" : Integer.toString(fds.length))
+                    + "; threads=" + (tasks == null ? "unavailable" : Integer.toString(tasks.length));
+        } catch (RuntimeException ex) {
+            return "RESOURCES " + stage + ": unavailable (" + ex.getClass().getSimpleName() + ")";
+        }
     }
 
     @Override protected void appendDiagnostics(Bundle data) {

@@ -888,3 +888,21 @@ The 0.11 STOP failure did not recur after explicit ART library loading;
 the exact exception in 0.11 remains unknown. This qualifies the offline
 host-control diagnostic on the tested device, not production transport
 integration, external connectivity, or long-running stability.
+
+## Diagnostic suite 0.13: offline lifecycle reuse and resource observations
+
+Keep the nine verified regression groups. The tenth starts a separate
+private process only after group nine confirms a clean exit. It acquires
+the same workspace lease and uses the same profile directory, checks a
+distinct PID and requires stable readiness for at least 15 seconds with
+at least 30 correlated observations before forwarding STOP. A lost
+readiness state, changed PID, failed startup or ambiguous exit fails the
+check. Both lifecycle groups log successful lease acquisition/release.
+The tenth logs PSS, file descriptor and thread counts at readiness,
+before STOP and after GeckoThread exit, when accessible. These samples
+are observations, not proof of no leaks. The former process need not
+have died; it must have completed its native runtime and released the
+lease. No process killing, in-process restart, network changes or
+production transport integration. The tenth block is offline; the
+existing network regression blocks still use fixed local HTTP only.
+Build and device confirmation pending.
