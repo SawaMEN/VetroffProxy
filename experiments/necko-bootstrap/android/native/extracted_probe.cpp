@@ -410,7 +410,10 @@ int32_t Activate(void*) {
         "VetroffExtractedDiagnosticStop", [] {
             state.eventRan = true;
             Mark("VETROFF_EXTRACTED_EVENT=PASS");
-            if (state.requestCount == 4) {
+            if (state.requestCount == 0) {
+                // Real event-loop readiness; wait for the host JNI STOP.
+                Mark("VETROFF_EXTRACTED_HOLD_READY=PASS");
+            } else if (state.requestCount == 4) {
                 BeginFailureBatch();
             } else if (state.port != 0) {
                 if (!BeginLoopback()) {
@@ -426,6 +429,7 @@ int32_t Deactivate(void*) {
     if (!NS_IsMainThread()) return -1;
     // Do not tear down XPCOM with an unconfirmed pending channel callback.
     if (state.networkStarted && !state.networkDone) return -1;
+    if (state.requestCount == 0) Mark("VETROFF_EXTRACTED_HOLD_DRAIN=PASS");
     state.deactivated = true;
     Mark("VETROFF_EXTRACTED_DEACTIVATE=PASS");
     return 0;
@@ -440,7 +444,8 @@ int VetroffRunExtractedProbe(FILE* output, const char* binary,
     if (!output || !binary || !profile || !archive ||
         !mozilla::jni::IsAvailable()) return 60;
     state.output = output;
-    if (port > 65535 || (count != 1 && count != 3 && count != 4) || (!port && count != 1)) return 65;
+    if (port > 65535 || (count != 0 && count != 1 && count != 3 && count != 4) ||
+        (!port && count != 0 && count != 1) || (port && count == 0)) return 65;
     state.requestCount = count;
     state.port = port;
     Trace(&state, "EXTRACTED_REGISTER_BEGIN");
@@ -454,7 +459,7 @@ int VetroffRunExtractedProbe(FILE* output, const char* binary,
     fprintf(output, "VETROFF_EXTRACTED_ABI_RESULT=%d\n", static_cast<int>(code));
     fflush(output);
     if (code != VETROFF_NECKO_OK) return 62;
-    if (!state.eventRan || !state.stopAccepted || !state.deactivated) return 63;
+    if (!state.eventRan || (count != 0 && !state.stopAccepted) || !state.deactivated) return 63;
     // ABI OK is only returned after the real adapter's NS_ShutdownXPCOM
     // returns successfully. Check the bridge's terminal state as well.
     if (RunProcessBridge(mozilla::jni::sGeckoThreadEnv) != kBridgeAlreadyRun ||

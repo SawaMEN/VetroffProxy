@@ -27,5 +27,7 @@
                  android:exported="false" android:process=":vetroff_batch_probe" />
         <service android:name="org.vetroff.necko.bootstrap.LoopbackFailureProbeService"
                  android:exported="false" android:process=":vetroff_failure_probe" />
+        <service android:name="org.vetroff.necko.bootstrap.LifecycleProbeService"
+                 android:exported="false" android:process=":vetroff_lifecycle_probe" />
     </application>
 </manifest>

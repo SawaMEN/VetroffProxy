@@ -1,6 +1,7 @@
 package org.vetroff.necko.bootstrap;
 
 import android.app.Activity;
+import com.vetroff.necko.IsolatedRuntimeLifecycle;
 import android.app.ActivityManager;
 import android.app.ApplicationExitInfo;
 import android.content.ClipData;
@@ -20,8 +21,8 @@ import android.widget.TextView;
 
 /** Runs independent local checks sequentially, with one cumulative report. */
 public final class JniProbeActivity extends Activity {
-    private static final String[] NAMES = {"Подготовка файлов и профиля", "JNI и тестовый нативный движок", "Контроль GeckoView", "XRE/XPCOM без GeckoRuntime", "Собственный извлечённый XPCOM-адаптер", "Necko: локальный HTTP-запрос", "Necko: три запроса и HTTP-ошибка", "Necko: параллельные запросы и транспортные сбои"};
-    private static final String[] SUFFIX = {":vetroff_host_probe", ":vetroff_jni_probe", ":vetroff_necko", ":vetroff_xre_probe", ":vetroff_extracted_probe", ":vetroff_loopback_probe", ":vetroff_batch_probe", ":vetroff_failure_probe"};
+    private static final String[] NAMES = {"Подготовка файлов и профиля", "JNI и тестовый нативный движок", "Контроль GeckoView", "XRE/XPCOM без GeckoRuntime", "Собственный извлечённый XPCOM-адаптер", "Necko: локальный HTTP-запрос", "Necko: три запроса и HTTP-ошибка", "Necko: параллельные запросы и транспортные сбои", "Android-хост: START / READY / STOP"};
+    private static final String[] SUFFIX = {":vetroff_host_probe", ":vetroff_jni_probe", ":vetroff_necko", ":vetroff_xre_probe", ":vetroff_extracted_probe", ":vetroff_loopback_probe", ":vetroff_batch_probe", ":vetroff_failure_probe", ":vetroff_lifecycle_probe"};
     private enum Phase { IDLE, BIND, CHECK, START, WAIT_READY, STOP, WAIT_EXIT, EXIT_EVIDENCE, BETWEEN, DONE }
     private Phase phase = Phase.IDLE;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -31,6 +32,7 @@ public final class JniProbeActivity extends Activity {
     private int group = -1, passed, failed, skipped, generation, pid;
     private long begun, deadline, stopping, wallStart;
     private String seen = "";
+    private IsolatedRuntimeLifecycle isolated;
     private final Runnable poll = () -> send(NeckoProcessService.STATUS);
     private final Runnable next = this::nextGroup;
 
@@ -69,9 +71,9 @@ public final class JniProbeActivity extends Activity {
         layout.addView(copy);
         output = new TextView(this);
         output.setTextIsSelectable(true);
-        output.setText("Necko Diagnostic Suite 0.10\nAndroid " + Build.VERSION.RELEASE
+        output.setText("Necko Diagnostic Suite 0.11\nAndroid " + Build.VERSION.RELEASE
             + " (API " + Build.VERSION.SDK_INT + ")\nABI: " + java.util.Arrays.toString(Build.SUPPORTED_ABIS)
-            + "\nВосемь независимых блоков. Сетевой тест: только локальный HTTP.\n");
+            + "\nДевять независимых блоков. Сетевой тест: только локальный HTTP.\n");
         layout.addView(output);
         setContentView(scroll);
         scroll.requestApplyInsets();
@@ -96,6 +98,7 @@ public final class JniProbeActivity extends Activity {
         if (phase == Phase.DONE) return;
         if (++group >= NAMES.length) { finishSuite(); return; }
         seen = "";
+        isolated = group == 8 ? new IsolatedRuntimeLifecycle() : null;
         pid = 0;
         begun = SystemClock.elapsedRealtime();
         wallStart = System.currentTimeMillis();
@@ -103,7 +106,7 @@ public final class JniProbeActivity extends Activity {
         final int token = ++generation;
         log("\n[" + (group + 1) + "/" + NAMES.length + "] " + NAMES[group]);
         Class<? extends NeckoProcessService> service = group == 0 ? HostProbeService.class :
-            group == 1 ? JniProbeService.class : group == 2 ? OfficialGeckoService.class : group == 3 ? XreProbeService.class : group == 4 ? ExtractedProbeService.class : group == 5 ? LoopbackProbeService.class : group == 6 ? LoopbackBatchProbeService.class : LoopbackFailureProbeService.class;
+            group == 1 ? JniProbeService.class : group == 2 ? OfficialGeckoService.class : group == 3 ? XreProbeService.class : group == 4 ? ExtractedProbeService.class : group == 5 ? LoopbackProbeService.class : group == 6 ? LoopbackBatchProbeService.class : group == 7 ? LoopbackFailureProbeService.class : LifecycleProbeService.class;
         client = new NeckoProcessClient(this, service, 10_000, new NeckoProcessClient.Listener() {
             @Override public void onConnected() {
                 if (token != generation || phase != Phase.BIND) return;
@@ -147,6 +150,13 @@ public final class JniProbeActivity extends Activity {
             return;
         }
         long now = SystemClock.elapsedRealtime();
+        if (isolated != null && phase != Phase.CHECK) {
+            isolated.observe(state, exit, bad, ready && running, now);
+            if ("failed".equals(isolated.state())) {
+                complete(false, "Изолированный runtime: неподтверждённый переход");
+                return;
+            }
+        }
         switch (phase) {
             case CHECK:
                 if (!"NEW".equals(state)) { complete(false, "Требуется новый процесс"); return; }
@@ -154,18 +164,23 @@ public final class JniProbeActivity extends Activity {
                 log("PID: " + pid);
                 begun = now;
                 deadline = now + 60_000;
+                if (isolated != null) isolated.start(now);
                 phase = Phase.START;
                 send(NeckoProcessService.START);
                 break;
             case START:
             case WAIT_READY:
-                if (group != 2) {
+                if (group != 2 && isolated == null) {
                     if ("TERMINATED".equals(state)) {
                         complete(exit != null && exit == 0, "Код завершения: " + exit + (group == 1 ? "; " + describeJni(exit) : ""));
                     } else if (now >= deadline) complete(false, "Тайм-аут");
                     else { phase = Phase.WAIT_READY; ui.postDelayed(poll, 200); }
                 } else if ("ACTIVE".equals(state) && ready && running) {
-                    log("PASS: PROFILE_READY + RUNNING, " + (now - begun) + " мс");
+                    if (isolated != null && (!"runtime-ready".equals(isolated.state()) || !isolated.requestStop(now))) {
+                        complete(false, "Изолированный runtime не готов к STOP");
+                        return;
+                    }
+                    log("PASS: " + (isolated == null ? "PROFILE_READY + RUNNING" : "HOST RUNTIME_READY") + ", " + (now - begun) + " мс");
                     phase = Phase.STOP;
                     stopping = now;
                     deadline = now + 30_000;
@@ -181,7 +196,8 @@ public final class JniProbeActivity extends Activity {
                 break;
             case WAIT_EXIT:
                 if ("TERMINATED".equals(state)) {
-                    complete(exit != null && exit == 0 && !running,
+                    complete(exit != null && exit == 0 && !running &&
+                                    (isolated == null || (isolated.shutdownConfirmed() && "stopped".equals(isolated.state()))),
                             "Завершение Gecko: " + (now - stopping) + " мс; код " + exit);
                 } else if (now >= deadline) complete(false, "Тайм-аут остановки");
                 else ui.postDelayed(poll, 200);
@@ -197,12 +213,13 @@ public final class JniProbeActivity extends Activity {
             !("service_disconnected".equals(reason) || "binding_died".equals(reason) || "send_failed".equals(reason))) {
             complete(false, "Связь потеряна: " + reason); return;
         }
+        if (isolated != null) isolated.disconnected();
         phase = Phase.EXIT_EVIDENCE;
         ui.removeCallbacks(poll);
         final int token = generation, targetPid = pid;
         final String expected = getPackageName() + SUFFIX[group];
         final String probeDirectory = group == 3 ? "vetroff_xre_probe" :
-                group == 4 ? "vetroff_extracted_probe" : group == 5 ? "vetroff_loopback_probe" : group == 6 ? "vetroff_batch_probe" : group == 7 ? "vetroff_failure_probe" : null;
+                group == 4 ? "vetroff_extracted_probe" : group == 5 ? "vetroff_loopback_probe" : group == 6 ? "vetroff_batch_probe" : group == 7 ? "vetroff_failure_probe" : group == 8 ? "vetroff_lifecycle_probe" : null;
         final long since = wallStart;
         final ActivityManager manager = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
         new Thread(() -> {
@@ -287,7 +304,7 @@ public final class JniProbeActivity extends Activity {
         closeClient();
         ui.removeCallbacks(next);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        log("SKIP: производственная интеграция VetroffProxy и внешние сетевые проверки");
+        log("SKIP: производственный транспорт VetroffProxy и внешние сетевые проверки");
         log("\nИТОГ (блоки): PASS=" + passed + ", FAIL=" + failed +
                 ", SKIP=" + (skipped + 1) + ", всего=" + (NAMES.length + 1));
         log("Для повторного теста принудительно остановите приложение.");

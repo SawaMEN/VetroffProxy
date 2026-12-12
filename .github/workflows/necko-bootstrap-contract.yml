@@ -5,6 +5,9 @@ on:
     branches: [main]
     paths:
       - 'experiments/necko-bootstrap/**'
+      - 'android/necko-host/src/main/java/com/vetroff/necko/RuntimeLifecycle.java'
+      - 'android/necko-host/src/main/java/com/vetroff/necko/IsolatedRuntimeLifecycle.java'
+      - 'android/necko-host/src/test/java/com/vetroff/necko/IsolatedRuntimeLifecycleTest.java'
       - 'scripts/audit_necko_bootstrap.py'
       - 'scripts/test_audit_necko_bootstrap.py'
       - 'scripts/build_necko.py'
@@ -172,6 +175,16 @@ jobs:
             src/main/java/org/vetroff/necko/bootstrap/LoopbackFixture.java \
             src/test/java/org/vetroff/necko/bootstrap/LoopbackFixtureTest.java
           timeout 30s java -cp "$RUNNER_TEMP/necko-java" org.vetroff.necko.bootstrap.LoopbackFixtureTest
+
+      - name: Validate isolated Android host lifecycle policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          javac --release 8 -Xlint:all,-options -Werror -d "$RUNNER_TEMP/necko-java" \
+            android/necko-host/src/main/java/com/vetroff/necko/RuntimeLifecycle.java \
+            android/necko-host/src/main/java/com/vetroff/necko/IsolatedRuntimeLifecycle.java \
+            android/necko-host/src/test/java/com/vetroff/necko/IsolatedRuntimeLifecycleTest.java
+          timeout 30s java -cp "$RUNNER_TEMP/necko-java" com.vetroff.necko.IsolatedRuntimeLifecycleTest
 
       - name: Validate Java to native process bridge on real JVM
         shell: bash

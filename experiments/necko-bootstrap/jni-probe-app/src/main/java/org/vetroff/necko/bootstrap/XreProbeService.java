@@ -28,6 +28,8 @@ public class XreProbeService extends NeckoProcessService {
     protected boolean loopbackProbe() { return false; }
     protected boolean loopbackBatchProbe() { return false; }
     protected boolean loopbackFailureProbe() { return false; }
+    protected boolean lifecycleProbe() { return false; }
+    private volatile boolean hostReady;
     private volatile String report = "";
     private void note(String text) { report += text + "\n"; }
     private static final String SCRIPT =
@@ -63,7 +65,8 @@ public class XreProbeService extends NeckoProcessService {
                 final boolean network = loopbackProbe();
                 final boolean batch = loopbackBatchProbe();
                 final boolean failureBatch = loopbackFailureProbe();
-                final String process = failureBatch ? "vetroff_failure_probe" : batch ? "vetroff_batch_probe" : network ? "vetroff_loopback_probe" : extracted ? "vetroff_extracted_probe" : "vetroff_xre_probe";
+                final boolean hold = lifecycleProbe();
+                final String process = hold ? "vetroff_lifecycle_probe" : failureBatch ? "vetroff_failure_probe" : batch ? "vetroff_batch_probe" : network ? "vetroff_loopback_probe" : extracted ? "vetroff_extracted_probe" : "vetroff_xre_probe";
                 if (!(getPackageName() + ":" + process).equals(Application.getProcessName())) {
                     note("FAIL: неверный процесс XRE"); return 40;
                 }
@@ -86,7 +89,9 @@ public class XreProbeService extends NeckoProcessService {
                     extras.putString("env1", "TMPDIR=" + profile.getPath());
                     extras.putString("env2", "XPCSHELL_TEST_PROFILE_DIR=" + profile.getPath());
                     extras.putString("env3", "XPCSHELL_TEST_TEMP_DIR=" + profile.getPath());
-                    final String[] extractedArgs = failureBatch
+                    final String[] extractedArgs = hold
+                            ? new String[] {"-xpcshell", "--vetroff-extracted-probe", gre.getPath(), profile.getPath(), getApplicationInfo().sourceDir, "hold"}
+                            : failureBatch
                             ? new String[] {"-xpcshell", "--vetroff-extracted-probe", gre.getPath(), profile.getPath(), getApplicationInfo().sourceDir, Integer.toString(failureFixture.port()), "4"}
                             : batch
                             ? new String[] {"-xpcshell", "--vetroff-extracted-probe", gre.getPath(), profile.getPath(), getApplicationInfo().sourceDir, Integer.toString(fixture.port()), "3"}
@@ -129,13 +134,33 @@ public class XreProbeService extends NeckoProcessService {
                     }
                     note("PASS: GeckoThread запущен в режиме xpcshell");
                     long deadline = SystemClock.elapsedRealtime() + 45_000;
+                    boolean readyObserved = false;
+                    boolean stopForwarded = false;
                     while (SystemClock.elapsedRealtime() < deadline) {
                         Thread thread = ThreadUtils.sGeckoThread;
                         if (thread != null && !thread.isAlive() && GeckoThread.isState(GeckoThread.State.EXITED)) {
                             clean = true;
                             break;
                         }
-                        if (cancelled.get()) return 19;
+                        if (hold) {
+                            if (!readyObserved && thread != null && thread.isAlive() && output.isFile()) {
+                                String partial = readOutput(output);
+                                if (partial.contains("VETROFF_EXTRACTED_HOLD_READY=PASS\n")) {
+                                    readyObserved = true;
+                                    note("PASS: нативный цикл готов к команде хоста");
+                                    hostReady = true;
+                                }
+                            }
+                            if (cancelled.get() && readyObserved && !stopForwarded) {
+                                hostReady = false;
+                                if (!new NativeProcessBackend().requestStop()) {
+                                    note("FAIL: JNI STOP не принят");
+                                    return 46;
+                                }
+                                stopForwarded = true;
+                                note("PASS: команда хоста передана через JNI STOP");
+                            }
+                        } else if (cancelled.get()) return 19;
                         Thread.sleep(100);
                     }
                     if (!clean) { note("FAIL: XRE не подтвердил завершение"); return 43; }
@@ -146,7 +171,8 @@ public class XreProbeService extends NeckoProcessService {
                         String[] markers = {"VETROFF_EXTRACTED_REGISTER=PASS",
                                 "VETROFF_EXTRACTED_PLATFORM=PASS", "VETROFF_EXTRACTED_XPCOM=PASS",
                                 "VETROFF_EXTRACTED_URI=PASS", "VETROFF_EXTRACTED_EVENT=PASS",
-                                "VETROFF_EXTRACTED_STOP=PASS", "VETROFF_EXTRACTED_DEACTIVATE=PASS",
+                                hold ? "VETROFF_EXTRACTED_HOLD_DRAIN=PASS" : "VETROFF_EXTRACTED_STOP=PASS",
+                                "VETROFF_EXTRACTED_DEACTIVATE=PASS",
                                 "VETROFF_EXTRACTED_ABI_RESULT=0", "VETROFF_EXTRACTED_SHUTDOWN=PASS",
                                 "VETROFF_XPCSHELL_EXIT=0"};
                         boolean ok = true;
@@ -155,7 +181,12 @@ public class XreProbeService extends NeckoProcessService {
                             note((found ? "PASS: " : "FAIL: ") + marker);
                             ok &= found;
                         }
-                        if (failureBatch) {
+                        if (hold) {
+                            boolean controlled = readyObserved && stopForwarded && cancelled.get()
+                                    && lines.contains("VETROFF_EXTRACTED_HOLD_READY=PASS");
+                            note((controlled ? "PASS: " : "FAIL: ") + "START/READY/STOP через Binder и JNI");
+                            ok &= controlled;
+                        } else if (failureBatch) {
                             for (String marker : new String[] {"VETROFF_PARALLEL_OPEN_4=PASS",
                                     "VETROFF_PARALLEL_SUCCESS=PASS", "VETROFF_TRUNCATED=PASS",
                                     "VETROFF_CANCELLED=PASS", "VETROFF_DEADLINE=PASS",
@@ -199,6 +230,7 @@ public class XreProbeService extends NeckoProcessService {
                     note((exit ? "PASS" : "FAIL") + ": код возврата XRE_XPCShellMain");
                     return io && uri && shutdown && exit ? 0 : 44;
                 } finally {
+                    hostReady = false;
                     if (clean && lease != null) { lease.close(); lease = null; }
                 }
             }
@@ -212,5 +244,10 @@ public class XreProbeService extends NeckoProcessService {
     @Override protected void appendDiagnostics(Bundle data) {
         data.putInt("process_pid", android.os.Process.myPid());
         data.putString("diagnostic_report", report);
+        if (lifecycleProbe()) {
+            boolean ready = hostReady;
+            data.putBoolean("profile_ready", ready);
+            data.putBoolean("gecko_running", ready);
+        }
     }
 }

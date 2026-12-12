@@ -816,3 +816,22 @@ This verifies the bounded local concurrent HTTP and failure scenarios
 on the tested device, not sustained load, absence of memory leaks,
 external TLS/HTTP2/HTTP3 or production integration.
 No repeat of this diagnostic suite is required.
+
+## Android host lifecycle boundary (diagnostic suite 0.11)
+
+The host module now contains IsolatedRuntimeLifecycle, reusing the
+existing RuntimeLifecycle policy for correlated isolated-process
+replies. ACTIVE does not mean ready, STOP is one-shot, unexpected
+termination and disconnect fail closed. Only a confirmed clean exit
+can confirm shutdown. The same host source is compiled into the full
+suite, not duplicated. The ninth private process exercises the actual
+Binder START, native event-loop readiness, host STOP forwarded by the
+service worker through the existing JNI bridge, and verified terminal
+XPCOM/XRE exit. The hold mode performs no network requests and exposes
+no new external endpoint. Readiness is an explicit marker from the
+native owner event loop, not GeckoThread.State.RUNNING. Existing eight
+regression blocks remain. The diagnostic host uses the policy; the
+existing production-facing GeckoRuntimeEngine and transport wiring
+remain unchanged. This is a lifecycle integration checkpoint, not a
+production replacement for GeckoRuntime or a qualified VPN backend.
+Build and device confirmation are pending.
