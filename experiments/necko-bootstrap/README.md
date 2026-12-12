@@ -864,3 +864,27 @@ on STOP failure, retain the profile lease on ambiguous exits, and
 include the service exception class in correlated Binder diagnostics.
 All nine blocks retained. No native source, transport, TLS or network
 configuration changes. Build and physical validation pending.
+
+## Physical Android 16 suite 0.12: host-controlled offline lifecycle PASS
+
+Workflow 48966710242, artifact 16617794537, source commit 038bb4f.
+User-reported Android 16 API 36 arm64-v8a device results:
+- Host preparation PID 31432, 210 ms, exit 0.
+- JNI fixture PID 31463, 231 ms, exit 0.
+- Official GeckoView PID 31484, 834 ms, exit 0.
+- Upstream XRE/XPCOM PID 31567, 417 ms, exit 0.
+- Extracted adapter PID 31619, 229 ms, exit 0.
+- Native local HTTP PID 31668, 634 ms, exit 0.
+- Repeated local HTTP PID 31725, 633 ms, exit 0.
+- Parallel local failure regression PID 31786, 4273 ms, exit 0.
+- Offline host lifecycle PID 31897, 435 ms, exit 0.
+
+The ninth block confirmed ART JNI lookup before launch with the bridge
+unregistered, host readiness in 210 ms, Binder STOP forwarding via JNI,
+owner loop completion, HOLD_DRAIN, deactivation, NS_ShutdownXPCOM,
+and ABI/XRE shell exit zero. Host-observed shutdown took 223 ms.
+Totals PASS=9 FAIL=0 SKIP=1; summed block durations 7896 ms.
+The 0.11 STOP failure did not recur after explicit ART library loading;
+the exact exception in 0.11 remains unknown. This qualifies the offline
+host-control diagnostic on the tested device, not production transport
+integration, external connectivity, or long-running stability.
