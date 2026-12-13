@@ -1089,3 +1089,17 @@ behavior, production integration and external networking are not
 qualified by these results. The integrated API workflow still lacks
 its required pinned input AAR; no alternate archive is substituted.
 No code or network behavior is changed by this baseline record.
+
+## Retired standalone diagnostic packaging
+
+The old Android lifecycle APK 0.5 Gradle project and its separate
+`necko-diagnostic-apk.yml` workflow are removed. The verified 0.15
+local diagnostic suite remains the sole installable bootstrap fixture.
+The shared official reference backend, service, reference activity,
+instrumentation and source-contract tests are retained because the
+reference compile workflow still checks them. Historical entries above
+are records, not active build instructions. No protocol implementation,
+SDK API, release packaging, or network behavior is modified.
+Generated local diagnostic Gradle output, copied AAR files and APK
+staging directories are ignored. This is source/build housekeeping,
+not a measured reduction in the compiled SDK or diagnostic APK size.

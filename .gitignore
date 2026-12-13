@@ -11,3 +11,11 @@
 **/target/
 /internal/neqo/build_stamp.h
 /vetroff-neqo
+
+# Local Android diagnostic build outputs; never commit generated packages.
+/experiments/necko-bootstrap/jni-probe-app/.gradle/
+/experiments/necko-bootstrap/jni-probe-app/build/
+/experiments/necko-bootstrap/jni-probe-app/libs/
+/experiments/necko-bootstrap/jni-probe-app/local.properties
+/probe-output/
+/diagnostic-output/

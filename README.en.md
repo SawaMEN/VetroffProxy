@@ -5,8 +5,7 @@
 TCP and UDP over HTTPS. The client exposes SOCKS5; the server forwards traffic.
 VetroffProxy is an embeddable protocol core, not a standalone VPN client.
 The Go SDK is the primary interface; the `vetroff` CLI is a process adapter.
-The host owns TUN, routing, DNS, UI and VPN permissions. The standalone
-diagnostic APK has been retired; Android libraries and experimental Necko adapters remain.
+The host owns TUN, routing, DNS, UI and VPN permissions. The diagnostic APK 0.15 is a local test fixture in `experiments/necko-bootstrap/`, not a VPN client or a shipped SDK component. The separate obsolete 0.5 diagnostic APK build is removed. Android libraries and experimental Necko adapters remain.
 
 ## Quick start
 
@@ -14,7 +13,7 @@ Use matching client and server builds. The original v0.1.0 archives from before
 the namespace cleanup are incompatible with main; check the source commit in the release notes.
 
 You need a server, domain and TLS certificate. Download the full Linux bundle from
-[Releases](https://github.com/SawaMEN/VetroffProxy/releases) or build with Go 1.26.10+:
+[Releases](https://github.com/SawaMEN/VetroffProxy/releases) or build with Go 1.26.12+:
 
 ```sh
 go build -o vetroff ./cmd/vetroff
