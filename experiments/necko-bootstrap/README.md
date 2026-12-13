@@ -1022,3 +1022,32 @@ provenance checks. This is a fail-closed diagnostic improvement, not
 restoration of the missing input. The integrated API job remains
 blocked until a valid required input is available. The separate offline
 suite build 49082575220 does not depend on that pinned artifact.
+
+## Physical Android 16 suite 0.15: offline deadline controller regression PASS
+
+Workflow 49082575220, artifact 16667038102, source commit 15bb1f5.
+User-reported Android 16 API 36 arm64-v8a device results:
+- Host preparation PID 11835, 208 ms, exit 0.
+- JNI fixture PID 11869, 222 ms, exit 0.
+- Official GeckoView PID 11899, 623 ms, exit 0.
+- Upstream XRE/XPCOM PID 12026, 213 ms, exit 0.
+- Extracted adapter PID 12094, 417 ms, exit 0.
+- Native local HTTP PID 12237, 428 ms, exit 0.
+- Repeated local HTTP PID 12453, 450 ms, exit 0.
+- Parallel local failure regression PID 12526, 4347 ms, exit 0.
+- Offline host lifecycle PID 12753, 430 ms, exit 0.
+- Offline profile reuse PID 12815, 15514 ms, exit 0.
+- Offline process-loss fixture PID 12901, 239 ms, reason 1, status 73.
+- Offline fixture lock recovery PID 12924, 214 ms, exit 0.
+
+The tenth group remained ready for 15093 ms with 31 observations;
+shutdown took 214 ms. Resource samples (PSS KiB / descriptors / threads):
+READY 71322 / 130 / 33; BEFORE_STOP 71114 / 130 / 32;
+AFTER_EXIT 45677 / 103 / 20.
+All twelve device blocks passed without observed regression after the
+controller deadline change. Totals PASS=12 FAIL=0 SKIP=1. The dedicated
+17-scenario JVM contract covers deadline boundaries; this device run
+confirms ordinary regression behavior, not forced deadline expiry.
+The offline process-loss fixture does not test native crash recovery.
+The missing pinned integration AAR remains a separate CI blocker;
+production transport and external networking remain unqualified.
