@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline, per-user VetroffProxy deployment with verified staging and rollback.
 
-Accepts a locally reviewed Go binary or an existing Linux NSS release archive.
+Accepts a locally reviewed Go binary, compact Go-core archive or native NSS/Necko archive.
 The expected SHA-256 must come from a trusted source; hashes are NOT signatures.
 Does not download, install services, modify OS routes, or overwrite configuration.
 """
@@ -192,6 +192,7 @@ class Deployment:
             executable = 'vetroff.exe' if goos == 'windows' else 'vetroff'
             unified = archive and goos == 'linux' and arch in ('amd64', 'arm64') and source.name == (
                 f'vetroff_{version[1:]}_linux_{arch}.tar.gz')
+            expected_flavor = 'nss' if unified else 'go'
             if unified:
                 unified_archive.unpack(snapshot, package, version, commit, archive_name=source.name)
             elif archive:
@@ -200,6 +201,7 @@ class Deployment:
                 # reviewed release filename before validating the existing format.
                 metadata['filename'] = source.name
                 contract.validate_metadata(metadata, version, commit)
+                expected_flavor = metadata['build_flavor']
                 if metadata['goos'] != goos or metadata['goarch'] != arch:
                     raise ValueError('archive is not for this native platform')
                 contract.inspect_archive(snapshot, metadata)
@@ -222,8 +224,8 @@ class Deployment:
                         'goarch': arch, 'protocol_draft': contract.DRAFT, 'dirty': False}
             if not contract.same_json({key: info.get(key) for key in expected}, expected):
                 raise ValueError('candidate build identity differs from reviewed version/commit/platform')
-            if info.get('build_flavor') != ('nss' if archive else 'go'):
-                raise ValueError('raw binaries must be Go-only; NSS requires its complete release archive')
+            if info.get('build_flavor') != expected_flavor:
+                raise ValueError('candidate backend differs from its verified Go/NSS archive contract')
             files = {p.relative_to(package).as_posix(): digest(p) for p in package.rglob('*') if p.is_file()}
             record = {'schema': 1, 'identity': expected_sha, 'version': version, 'commit': commit,
                       'goos': goos, 'goarch': arch, 'build_flavor': info['build_flavor'], 'files': files}
