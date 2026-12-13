@@ -4,7 +4,7 @@
 
 ## Сборка и проверки
 
-Go 1.26.10+, из корня репозитория:
+Go 1.26.12+, из корня репозитория:
 
 ```sh
 go build -o vetroff ./cmd/vetroff
@@ -13,6 +13,7 @@ go vet ./...
 go mod tidy -diff
 python3 scripts/check_docs_links.py
 python3 scripts/check_core_boundaries.py
+python3 scripts/check_sdk_module_boundary.py
 python3 -m unittest discover -s scripts -p 'test_*.py'
 (cd integration/external && go test -race ./... -count=1 -timeout=90s)
 ```
@@ -36,6 +37,8 @@ go build -tags nss,neqo -o vetroff ./cmd/vetroff
 `cmd/vetroff` — CLI; `vetroff*.go` и `processhost` — SDK;
 `internal` — ядро; `experiments` — native runtime и исследовательские стенды.
 Runtime не импортирует исследовательские инструменты; исключение — библиотека Necko.
+
+Go module zip содержит только SDK и нужные исходники. `docs/`, `scripts/`, Android diagnostic fixtures и Necko validation evidence остаются в Git, но изолированы вложенными data-only `go.mod`; это предотвращает скачивание исследовательских данных вместе с SDK.
 [Wire draft](reference/WIRE-DRAFT-0.md), [negotiation](reference/WIRE-NEGOTIATION.md),
 [SDK-контракт](reference/SDK.md) версионируются отдельно от релиза.
 
