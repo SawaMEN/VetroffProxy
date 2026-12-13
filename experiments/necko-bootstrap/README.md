@@ -1008,3 +1008,17 @@ including boundary timing, silent startup/stop, late terminal replies,
 readiness loss, and stable idle operation. All 12 device blocks remain;
 no new native code, external network behavior or production transport
 changes. Rebuild and device regression confirmation pending.
+
+## CI input availability audit (0.15)
+
+Run 49082575221 failed at download-artifact, not Java compilation.
+Pinned run 47553833180 no longer lists the required
+android-necko-geckoview-module-unqualified AAR; its provenance and
+source-preparation artifacts remain. The native input selector now
+requires each named artifact to exist exactly once, be non-expired and
+nonempty before emitting a resolved run ID. It fails explicitly for
+missing artifacts, without accepting alternate binaries or changing
+provenance checks. This is a fail-closed diagnostic improvement, not
+restoration of the missing input. The integrated API job remains
+blocked until a valid required input is available. The separate offline
+suite build 49082575220 does not depend on that pinned artifact.

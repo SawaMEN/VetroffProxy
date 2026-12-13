@@ -29,7 +29,22 @@ for attempt in $(seq 1 380); do
     echo "Native input $workflow: run $(jq -r '.id' <<<"$run"), status $(jq -r '.status' <<<"$run"), poll $attempt"
     if jq -e '.status == "completed"' <<<"$run" >/dev/null; then
       jq -e '.conclusion == "success"' <<<"$run" >/dev/null
-      echo "$key=$(jq -r '.id' <<<"$run")" >> "$GITHUB_ENV"
+      run_id=$(jq -r '.id' <<<"$run")
+      # A successful run can outlive its artifacts. Never publish an input
+      # selection until every required artifact is present and unexpired.
+      if [[ "$workflow" == necko-android-experiment.yml ]]; then
+        required=(android-necko-geckoview-module-unqualified android-necko-build-provenance)
+      else
+        required=(vetroff-native-tun-android-arm64)
+      fi
+      artifacts=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts?per_page=100" | jq -s '[.[].artifacts[]]')
+      for name in "${required[@]}"; do
+        if ! jq -e --arg name "$name" '[.[] | select(.name == $name and .expired == false and .size_in_bytes > 0)] | length == 1' <<<"$artifacts" >/dev/null; then
+          echo "::error::Native input run $run_id has no unique, non-expired artifact named $name. A successful run alone is insufficient."
+          exit 1
+        fi
+      done
+      echo "$key=$run_id" >> "$GITHUB_ENV"
       exit 0
     fi
   else
