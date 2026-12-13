@@ -48,11 +48,9 @@ type Info struct {
 
 func Current() Info {
 	backends := []string{"go"}
-	if NSSAvailable {
-		backends = append(backends, "nss")
-	}
 	defaultBackend := "go"
 	if NSSAvailable {
+		backends = append(backends, "nss")
 		defaultBackend = "nss"
 	}
 	engines := []string{"builtin"}
