@@ -1103,3 +1103,5 @@ SDK API, release packaging, or network behavior is modified.
 Generated local diagnostic Gradle output, copied AAR files and APK
 staging directories are ignored. This is source/build housekeeping,
 not a measured reduction in the compiled SDK or diagnostic APK size.
+
+This directory is an isolated native/Android diagnostic fixture, not a runtime component of the Go protocol SDK. Its nested data-only Go module keeps the diagnostic app sources out of the SDK module archive while preserving them in the Git repository for CI and local testing.
