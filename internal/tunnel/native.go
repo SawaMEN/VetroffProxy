@@ -75,6 +75,9 @@ func makeNativeTransport(mode, backend string, config *tls.Config, auth string, 
 		}
 		return selected, nil
 	}
+	if (quic.fallback || quic.timeout != 0) && !isH3Transport(mode) {
+		return nil, errors.New("QUIC options require an HTTP/3 transport")
+	}
 	if quic.backend == "neqo" && !isH3Transport(mode) {
 		return nil, errors.New("Neqo requires h3-post or h3-connect")
 	}
@@ -110,7 +113,7 @@ func makeNativeTransport(mode, backend string, config *tls.Config, auth string, 
 					transport.CloseIdleConnections()
 					return nil, err
 				}
-				selected = &neqoFallbackTransport{h3: transport, h2: h2, until: make(map[string]time.Time), status: quic.status}
+				selected = &neqoFallbackTransport{h3: transport, h2: h2, h3Selector: h3Selector{status: quic.status}}
 			}
 			if mode == "h3-connect" {
 				return selected, nil
@@ -120,10 +123,19 @@ func makeNativeTransport(mode, backend string, config *tls.Config, auth string, 
 		if backend != "go" {
 			return nil, i18n.Error("HTTP/3 requires Go QUIC TLS; NSS cannot be selected")
 		}
-		if mode == "h3-connect" {
-			return newH3ConnectTransport(config), nil
+		var selected tlsTransport
+		if quic.fallback {
+			selected = newGoH3Fallback(config, quic)
+		} else {
+			selected = newH3ConnectTransport(config, quic.timeout)
+			if quic.status != nil {
+				selected = observedTransport{tlsTransport: selected, status: quic.status, route: "h3"}
+			}
 		}
-		return newH3Transport(config), nil
+		if mode == "h3-post" {
+			selected = postTransport{tlsTransport: selected, host: config.ServerName}
+		}
+		return selected, nil
 	}
 	if mode == "wss" {
 		return newWSSTransport(backend, config, auth, clientProfile)
@@ -141,7 +153,7 @@ func makeNativeTransport(mode, backend string, config *tls.Config, auth string, 
 	return t, nil
 }
 
-// observedTransport reports direct NSS/H2 and Neqo/H3 selections. It only
+// observedTransport reports direct H2 and H3 selections. It only
 // records fixed local route codes; it never inspects or copies the request.
 type observedTransport struct {
 	tlsTransport

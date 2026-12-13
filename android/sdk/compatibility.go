@@ -3,6 +3,7 @@ package androidsdk
 import (
 	"encoding/json"
 	"errors"
+	"time"
 
 	vetroff "github.com/SawaMEN/VetroffProxy"
 )
@@ -66,8 +67,21 @@ func NewCompatibleSession(link string, moduleSchema, sdkSchema int, wireVersion 
 // control of the combined TCP/UDP/pending connection limit, without changing
 // the profile's transport, authentication or wire negotiation policy.
 func NewCompatibleSessionWithLimit(link string, moduleSchema, sdkSchema int, wireVersion string, maxConnections int) (*Session, error) {
+	return newLimitedSession(link, moduleSchema, sdkSchema, wireVersion, maxConnections, false, 0)
+}
+
+// NewCompatibleSessionWithH2Fallback opts a Go H3 profile into pre-request
+// H2 fallback on the same origin. A zero handshake budget uses two seconds.
+func NewCompatibleSessionWithH2Fallback(link string, moduleSchema, sdkSchema int, wireVersion string, maxConnections, timeoutMillis int) (*Session, error) {
+	return newLimitedSession(link, moduleSchema, sdkSchema, wireVersion, maxConnections, true, timeoutMillis)
+}
+
+func newLimitedSession(link string, moduleSchema, sdkSchema int, wireVersion string, maxConnections int, fallback bool, timeoutMillis int) (*Session, error) {
 	if err := CheckCompatibility(moduleSchema, sdkSchema, wireVersion); err != nil {
 		return nil, err
+	}
+	if timeoutMillis != 0 && (timeoutMillis < 100 || timeoutMillis > 10000) {
+		return nil, errors.New("QUIC handshake timeout must be 0 or 100 through 10000 milliseconds")
 	}
 	if maxConnections < 1 || maxConnections > 4096 {
 		return nil, errors.New("module connection limit must be 1 through 4096")
@@ -75,6 +89,13 @@ func NewCompatibleSessionWithLimit(link string, moduleSchema, sdkSchema int, wir
 	cfg, err := vetroff.ClientConfigFromLink(link)
 	if err != nil {
 		return nil, err
+	}
+	if fallback {
+		if (cfg.Transport != "h3-connect" && cfg.Transport != "h3-post") || cfg.TLSBackend == "nss" {
+			return nil, errors.New("H2 fallback requires a Go H3 profile")
+		}
+		cfg.H3Fallback = "h2"
+		cfg.QUICHandshakeTimeout = time.Duration(timeoutMillis) * time.Millisecond
 	}
 	cfg.MaxConnections = maxConnections
 	client, err := vetroff.NewClient(cfg)

@@ -61,7 +61,7 @@ func TestQUICFallbackOnlyBeforeRequestAndOnlyNetwork(t *testing.T) {
 				}
 				return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
 			}}
-			transport := &neqoFallbackTransport{h3: h3, h2: h2, until: make(map[string]time.Time)}
+			transport := &neqoFallbackTransport{h3: h3, h2: h2}
 			req, _ := http.NewRequest("POST", "https://example.org", strings.NewReader("one copy"))
 			resp, err := transport.RoundTrip(req)
 			if name == "network" {

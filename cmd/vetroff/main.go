@@ -432,8 +432,8 @@ func main() {
 		*h3Fallback = "none"
 		if os.Args[1] == "client" {
 			fs.StringVar(quicBackend, "quic-backend", "quic-go", i18n.Text("QUIC client: quic-go or experimental neqo (h3-post or h3-connect only)"))
-			fs.StringVar(h3Fallback, "h3-fallback", "none", i18n.Text("Neqo handshake fallback: none or h2 (before sending a request)"))
-			fs.DurationVar(quicTimeout, "quic-handshake-timeout", 0, i18n.Text("Neqo handshake budget (default 2s; 100ms through 10s)"))
+			fs.StringVar(h3Fallback, "h3-fallback", "none", i18n.Text("QUIC handshake fallback: none or h2 (before sending a request)"))
+			fs.DurationVar(quicTimeout, "quic-handshake-timeout", 0, i18n.Text("QUIC handshake budget (100ms through 10s, default 2s with fallback)"))
 		}
 		tlsProfile := new(string)
 		*tlsProfile = "default"

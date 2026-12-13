@@ -24,17 +24,18 @@ func quicConfig() *quic.Config {
 
 func isH3Transport(mode string) bool { return mode == "h3-post" || mode == "h3-connect" }
 
-func newH3Transport(config *tls.Config) tlsTransport {
-	return postTransport{tlsTransport: newH3ConnectTransport(config), host: config.ServerName}
-}
-
-func newH3ConnectTransport(config *tls.Config) tlsTransport {
+func newH3ConnectTransport(config *tls.Config, timeout time.Duration) tlsTransport {
 	cfg := config.Clone()
 	cfg.NextProtos = []string{http3.NextProtoH3}
 	recovery := &h3RecoveryTransport{newPool: func() h3Pool {
 		t := &http3.Transport{TLSClientConfig: cfg.Clone(), QUICConfig: quicConfig(), DisableCompression: true, MaxResponseHeaderBytes: 32 << 10}
 		// Complete verified TLS before credentials; each connection owns UDP.
 		t.Dial = func(ctx context.Context, addr string, tlsCfg *tls.Config, qCfg *quic.Config) (*quic.Conn, error) {
+			if timeout > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, timeout)
+				defer cancel()
+			}
 			return quic.DialAddr(ctx, addr, tlsCfg, qCfg)
 		}
 		return t

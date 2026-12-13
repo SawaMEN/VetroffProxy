@@ -32,6 +32,17 @@ public final class ModuleApiSmoke {
         }
     }
 
+    public static String fallback(String link) throws Exception {
+        Session session = Androidsdk.newCompatibleSessionWithH2Fallback(
+            link, 1, 1, "vetroff-draft-0", 64, 2000);
+        try {
+            session.notifyNetworkChange();
+            return session.statusJSON();
+        } finally {
+            session.stop();
+        }
+    }
+
     public static String budgeted(String link) throws Exception {
         Session session = Androidsdk.newCompatibleSessionWithLimit(
             link, 1, 1, "vetroff-draft-0", 32);

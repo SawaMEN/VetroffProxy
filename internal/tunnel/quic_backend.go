@@ -19,7 +19,7 @@ type quicSettings struct {
 	status   *enginestatus.Recorder
 }
 
-// SetQUICBackend is a local opt-in for h3-post. Configure after SetTransport and
+// SetQUICBackend configures HTTP/3 CONNECT and POST. Configure after SetTransport and
 // before bond/Serve. Default remains quic-go; explicit Neqo never selects it.
 func (c *Client) SetQUICBackend(backend string, h2Fallback bool, timeout time.Duration) error {
 	if backend == "" {
@@ -34,8 +34,8 @@ func (c *Client) SetQUICBackend(backend string, h2Fallback bool, timeout time.Du
 	if timeout < 0 || timeout > 10*time.Second || (timeout > 0 && timeout < 100*time.Millisecond) {
 		return errors.New("QUIC handshake timeout must be 100ms through 10s")
 	}
-	if backend == "quic-go" && (h2Fallback || timeout != 0) {
-		return errors.New("QUIC fallback/timeout options require Neqo")
+	if (h2Fallback || timeout != 0) && !isH3Transport(c.nativeTransport) {
+		return errors.New("QUIC fallback/timeout options require h3-post or h3-connect")
 	}
 	if backend == "neqo" && !isH3Transport(c.nativeTransport) {
 		return errors.New("Neqo requires h3-post or h3-connect")
@@ -54,7 +54,7 @@ func (c *Client) SetQUICBackend(backend string, h2Fallback bool, timeout time.Du
 
 // One probe is shared by simultaneous requests to the same origin. Waiting
 // callers keep their own contexts and their request bodies untouched.
-type neqoProbe struct {
+type h3Probe struct {
 	done       chan struct{}
 	err        error
 	useH2      bool
@@ -63,11 +63,17 @@ type neqoProbe struct {
 }
 
 type neqoFallbackTransport struct {
-	h3         neqo.Transport
-	h2         tlsTransport
+	h3 neqo.Transport
+	h2 tlsTransport
+	h3Selector
+}
+
+// Both backends share one pre-request decision per origin. Each backend
+// retains ownership of its verified connection and classifies its own dial errors.
+type h3Selector struct {
 	mu         sync.Mutex
 	until      map[string]time.Time
-	probes     map[string]*neqoProbe
+	probes     map[string]*h3Probe
 	generation uint64
 	status     *enginestatus.Recorder
 }
@@ -75,10 +81,9 @@ type neqoFallbackTransport struct {
 const h3RetryAfter = 30 * time.Second
 const maxReachabilityOrigins = 8
 
-// selection occurs entirely before submitting a request to either transport.
-// Only Neqo's typed pre-request ReachabilityError permits the H2 path; trust,
-// authentication, configuration, protocol and HTTP errors never authorize it.
-func (t *neqoFallbackTransport) selectTransport(ctx context.Context, target *url.URL) (bool, error) {
+// An unreachable result is possible only before opening any HTTP stream.
+// Trust, authentication, protocol and HTTP errors never authorize fallback.
+func (t *h3Selector) selectTransport(ctx context.Context, target *url.URL, check func(context.Context, *url.URL) (unreachable bool, err error)) (bool, error) {
 	origin := target.Scheme + "://" + target.Host
 	for {
 		if err := ctx.Err(); err != nil {
@@ -115,9 +120,9 @@ func (t *neqoFallbackTransport) selectTransport(ctx context.Context, target *url
 			}
 		}
 		if t.probes == nil {
-			t.probes = make(map[string]*neqoProbe)
+			t.probes = make(map[string]*h3Probe)
 		}
-		probe := &neqoProbe{
+		probe := &h3Probe{
 			done:       make(chan struct{}),
 			generation: t.generation,
 		}
@@ -126,14 +131,12 @@ func (t *neqoFallbackTransport) selectTransport(ctx context.Context, target *url
 
 		// No HTTP stream, credentials or request body have been sent.
 		t.status.BeginProbe()
-		err := t.h3.Probe(ctx, target)
-		var unreachable *neqo.ReachabilityError
-		reachableFailure := errors.As(err, &unreachable)
+		unreachable, err := check(ctx, target)
 		canceled := ctx.Err() != nil
 		switch {
 		case canceled:
 			t.status.EndProbe("canceled")
-		case reachableFailure:
+		case unreachable:
 			t.status.EndProbe("unreachable")
 		case err == nil:
 			t.status.EndProbe("reachable")
@@ -147,7 +150,7 @@ func (t *neqoFallbackTransport) selectTransport(ctx context.Context, target *url
 		}
 		if t.generation != probe.generation || canceled {
 			probe.retry = true
-		} else if reachableFailure {
+		} else if unreachable {
 			probe.useH2 = true
 			if t.until == nil {
 				t.until = make(map[string]time.Time)
@@ -182,9 +185,6 @@ func (t *neqoFallbackTransport) selectTransport(ctx context.Context, target *url
 		}
 		if probe.useH2 {
 			t.status.Route("h2", "unreachable")
-			// Only close unused QUIC engines. Existing active HTTP/3
-			// streams to this or other origins continue unchanged.
-			t.h3.CloseIdleConnections()
 		} else if probe.err == nil {
 			t.status.Route("h3", "probe")
 		}
@@ -192,11 +192,24 @@ func (t *neqoFallbackTransport) selectTransport(ctx context.Context, target *url
 	}
 }
 
+func (t *neqoFallbackTransport) check(ctx context.Context, target *url.URL) (bool, error) {
+	err := t.h3.Probe(ctx, target)
+	var unreachable *neqo.ReachabilityError
+	if errors.As(err, &unreachable) && ctx.Err() == nil {
+		t.h3.CloseIdleConnections()
+		return true, nil
+	}
+	return false, err
+}
+
 func (t *neqoFallbackTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	// The original HTTP request and its body are never replayed or cloned.
 	// After selecting a backend, all errors and HTTP statuses are terminal
 	// for this request (including failures after H3 stream creation).
-	useH2, err := t.selectTransport(r.Context(), r.URL)
+	useH2, err := t.selectTransport(r.Context(), r.URL, t.check)
+	if err == nil {
+		err = r.Context().Err()
+	}
 	if err != nil {
 		if r.Body != nil {
 			_ = r.Body.Close()

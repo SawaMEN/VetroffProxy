@@ -121,3 +121,33 @@ func TestCompatibleSessionResourceLimit(t *testing.T) {
 		t.Fatalf("resource limit not applied: %d, %v", snapshot.Limit, err)
 	}
 }
+
+func TestCompatibleSessionH2Fallback(t *testing.T) {
+	for _, mode := range []string{"h3-connect", "h3-post", "h2-post"} {
+		link, err := profile.Encode(profile.Config{
+			Version: 1, Servers: []string{"https://example.com"},
+			Username: "test", Password: "private-test-password",
+			Transport: mode, TLSBackend: "go",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, timeout := range []int{0, 100, 2000, 10000, 99, -1, 10001} {
+			s, err := NewCompatibleSessionWithH2Fallback(link, 1, 1, vetroff.ProtocolDraft, 64, timeout)
+			if mode == "h2-post" || timeout != 0 && (timeout < 100 || timeout > 10000) {
+				if err == nil || s != nil {
+					t.Fatalf("unexpected fallback for %s / %d", mode, timeout)
+				}
+				continue
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			status := s.client.Snapshot()
+			_ = s.Stop()
+			if status.Transport.H3Fallback != "h2" || status.Transport.Transport != mode || status.Limit != 64 {
+				t.Fatalf("unexpected carrier or limit: %+v", status)
+			}
+		}
+	}
+}

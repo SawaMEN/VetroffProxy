@@ -61,7 +61,7 @@ type ClientConfig struct {
 	TLSBackend             string // Empty selects auto (NSS for TCP if available, Go for default H3); Neqo uses NSS.
 	Transport              string // Empty selects h2-connect.
 	QUICBackend            string // Empty/quic-go preserves the default; neqo is an opt-in build.
-	H3Fallback             string // Empty/none or h2; only before a Neqo HTTP request is created.
+	H3Fallback             string // Empty/none or h2; only before HTTP request dispatch (quic-go or Neqo).
 	QUICHandshakeTimeout   time.Duration
 	ServerName, SPKIPin    string
 	NodePinsFile           string // Owner-only per-origin trust file; configure all explicit nodes.
@@ -235,7 +235,7 @@ func (c *Client) NodeStatuses() []NodeStatus {
 
 // NotifyNetworkChange clears cached UDP unreachability after a confirmed
 // Wi-Fi/cellular route change. Omit it when the platform provides no such
-// signal: Mozilla mode retries HTTP/3 automatically after the cooldown.
+// signal. With H2 fallback, new requests can try H3 after the cooldown.
 func (c *Client) NotifyNetworkChange() error {
 	c.mu.Lock()
 	closed := c.closed

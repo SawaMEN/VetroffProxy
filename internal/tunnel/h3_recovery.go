@@ -66,9 +66,16 @@ func (t *h3RecoveryTransport) release(g *h3Generation, retire bool) {
 
 func (t *h3RecoveryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err := req.Context().Err(); err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
 		return nil, err
 	}
-	g := t.acquire()
+	return t.roundTrip(t.acquire(), req)
+}
+
+// roundTrip consumes an acquired generation, including the response lifetime.
+func (t *h3RecoveryTransport) roundTrip(g *h3Generation, req *http.Request) (*http.Response, error) {
 	response, err := g.pool.RoundTrip(req)
 	if err != nil {
 		retire := response == nil && errors.Is(context.Cause(req.Context()), context.DeadlineExceeded)
