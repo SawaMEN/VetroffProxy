@@ -50,6 +50,11 @@ jobs:
         run: cd integration/external && go test -race ./... -count=1 -timeout=30s
       - name: Build
         run: go build ./cmd/vetroff
+      - name: Build and verify compact Go-only protocol-core archive
+        run: |
+          python3 scripts/release.py build --version v0.0.0-ci --os linux --arch amd64 --backend go --out "$RUNNER_TEMP/vetroff-go-core"
+          python3 scripts/release.py verify --version v0.0.0-ci --commit "$GITHUB_SHA" --target linux/amd64/go --input "$RUNNER_TEMP/vetroff-go-core"
+          ls -lh "$RUNNER_TEMP/vetroff-go-core"/*.tar.gz
       - name: Проверка известных уязвимостей Go
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
       - name: Фаззинг состава кластера
