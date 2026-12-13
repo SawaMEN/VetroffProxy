@@ -2,7 +2,7 @@
 import unittest
 
 from find_cached_necko import (BUILD_INPUTS, REQUIRED_ARTIFACTS, REQUIRED_NATIVE_JOBS,
-                              matching_compiled_run, normalize_build_input)
+                              candidate_release_runs, matching_compiled_run, normalize_build_input)
 
 
 class NativeCacheTests(unittest.TestCase):
@@ -87,6 +87,33 @@ class NativeCacheTests(unittest.TestCase):
                          normalize_build_input(path, after))
         self.assertNotEqual(normalize_build_input(path, before),
                             normalize_build_input(path, after.replace(b'run: build', b'run: other')))
+
+    def test_index_only_accepts_release_workflow_and_unexpired_main_artifacts(self):
+        def asset(run_id, branch='main', expired=False):
+            return dict(name='necko-linux-amd64-runtime', expired=expired,
+                        workflow_run=dict(id=run_id, head_branch=branch))
+
+        data = {
+            'actions/workflows/release.yml': dict(id=3),
+            'actions/artifacts?name=necko-linux-amd64-runtime&per_page=100':
+                dict(artifacts=[asset(1), asset(2), asset(3, 'other'), asset(4, expired=True), asset(1)]),
+            'actions/runs/1': dict(id=1, workflow_id=3),
+            'actions/runs/2': dict(id=2, workflow_id=4),
+        }
+        self.assertEqual(candidate_release_runs(data.__getitem__), [data['actions/runs/1']])
+
+    def test_only_empty_android_staging_extension_is_ignored_for_linux(self):
+        path = 'scripts/build_necko.py'
+        old = (b'def prepare(source, lock, root=ROOT):\n'
+               b'    allowed = {p["source_path"] for p in lock["patches"]}\n'
+               b'    prepare(source, lock)\n')
+        new = (old.replace(b'root=ROOT)', b'root=ROOT, additional_allowed=())')
+               .replace(b'patches"]}', b'patches"]} | set(additional_allowed)'))
+        self.assertEqual(normalize_build_input(path, new), old)
+        for changed in (new.replace(b'=()', b'=("staged",)'),
+                        new.replace(b'prepare(source, lock)', b'prepare(source, lock, extra)'),
+                        new + b'run_build()\n', new + b'print(additional_allowed)\n'):
+            self.assertNotEqual(normalize_build_input(path, changed), old)
 
     def test_absent_source_or_architecture_falls_back_to_compilation(self):
         self.sources.pop(('candidate', BUILD_INPUTS[0]))

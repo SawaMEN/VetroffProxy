@@ -45,7 +45,37 @@ def normalize_build_input(path, content):
             line for line in content.splitlines()
             if not line.lstrip().startswith(b'retention-days:')
         ) + b'\n'
+    if path == 'scripts/build_necko.py' and content.count(b'additional_allowed') == 2:
+        # The Android builder can supply an extra set of already-verified
+        # staging files. The Linux entry point always calls prepare(source,
+        # lock) with the empty default. Compare every other byte unchanged.
+        signature = b'def prepare(source, lock, root=ROOT, additional_allowed=()):'
+        allowed = b'    allowed = {p["source_path"] for p in lock["patches"]} | set(additional_allowed)'
+        lines = content.splitlines()
+        if signature in lines and allowed in lines and b'    prepare(source, lock)' in lines:
+            return (content.replace(signature, b'def prepare(source, lock, root=ROOT):')
+                    .replace(allowed, b'    allowed = {p["source_path"] for p in lock["patches"]}'))
     return content
+
+
+def candidate_release_runs(api):
+    """Ordinary pushes can displace an unexpired build from the recent runs."""
+    workflow_id = api('actions/workflows/release.yml')['id']
+    assets = api('actions/artifacts?name=necko-linux-amd64-runtime&per_page=100')['artifacts']
+    ids = set()
+    for asset in assets:
+        source = asset.get('workflow_run') or {}
+        if (asset.get('name') == 'necko-linux-amd64-runtime' and not asset.get('expired')
+                and source.get('head_branch') == 'main' and type(source.get('id')) is int):
+            ids.add(source['id'])
+    runs = []
+    for run_id in sorted(ids, reverse=True)[:30]:
+        run = api(f'actions/runs/{run_id}')
+        # The artifact name is only an index. Check the original workflow
+        # identity before validating the push, inputs, jobs and both ABIs.
+        if run.get('id') == run_id and run.get('workflow_id') == workflow_id:
+            runs.append(run)
+    return runs
 
 
 def matching_compiled_run(runs, expected, source_file, artifacts_for_run, jobs_for_run=None):
@@ -111,9 +141,11 @@ def main():
                 response_cache[key] = None
         return response_cache[key]
 
-    # Only the previous 30 completed runs are candidates. A miss falls back
-    # to compilation rather than waiting or using an untrusted source branch.
-    runs = api('actions/workflows/release.yml/runs?per_page=30&branch=main&status=completed')['workflow_runs']
+    try:
+        runs = candidate_release_runs(api)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError, KeyError):
+        # Keep the original lookup when an Actions artifact index is unavailable.
+        runs = api('actions/workflows/release.yml/runs?per_page=30&branch=main&status=completed')['workflow_runs']
     run_id = matching_compiled_run(
         runs, expected, source_file,
         lambda run: api(f'actions/runs/{run}/artifacts?per_page=100')['artifacts'],
