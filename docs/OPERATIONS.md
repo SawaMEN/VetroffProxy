@@ -17,7 +17,7 @@ SIGINT/SIGTERM останавливают процесс; переносимый
 
 ## Архивы и проверка
 
-Linux AMD64 и ARM64 публикуются в двух вариантах:
+Начиная со следующего версионированного выпуска Linux AMD64 и ARM64 будут публиковаться в двух вариантах. Текущий v0.1.3 предшествует разделению и содержит только полный native archive:
 - `vetroff_VERSION_linux_ARCH_go.tar.gz` — компактный CGO-disabled процессный адаптер на Go TLS/quic-go; рекомендуемый вариант без Necko/NSS.
 - `vetroff_VERSION_linux_ARCH.tar.gz` — дополнительный NSS/Necko runtime; храните весь каталог `vetroff-necko/`, включая `lib/`, `runtime/` и метаданные.
 

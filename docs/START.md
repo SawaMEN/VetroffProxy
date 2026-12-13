@@ -8,9 +8,10 @@ TLS-сертификат. Для HTTP/3 также откройте UDP-порт
 Для встраивания протокола в приложение используйте Go SDK из `docs/INTEGRATION.md`.
 Приложение-хост само владеет VPN-разрешением, TUN, маршрутами и DNS.
 
-Для отдельного процессного адаптера рекомендуется компактный архив
-`vetroff_VERSION_linux_ARCH_go.tar.gz` из [Releases](https://github.com/SawaMEN/VetroffProxy/releases).
-Он не содержит NSS, Necko или TUN и использует Go TLS/quic-go.
+Следующий версионированный выпуск добавит компактный архив
+`vetroff_VERSION_linux_ARCH_go.tar.gz` в [Releases](https://github.com/SawaMEN/VetroffProxy/releases).
+Он не содержит NSS, Necko или TUN и использует Go TLS/quic-go. До публикации можно собрать
+тот же вариант локально командой `go build -o vetroff ./cmd/vetroff`.
 
 Полный архив без суффикса `_go` содержит дополнительный NSS/Necko runtime.
 Сохраняйте его целиком: `vetroff`, `lib/`, `runtime/`, `vetroff-necko` и метаданные.

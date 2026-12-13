@@ -13,8 +13,8 @@ Use matching client and server builds. The original v0.1.0 archives from before
 the namespace cleanup are incompatible with main; check the source commit in the release notes.
 
 For application embedding, use the Go SDK directly; no CLI or TUN helper is needed.
-If a separate process adapter is required, choose the compact
-`vetroff_VERSION_linux_ARCH_go.tar.gz` from [Releases](https://github.com/SawaMEN/VetroffProxy/releases):
+The next versioned release will include a compact
+`vetroff_VERSION_linux_ARCH_go.tar.gz` in [Releases](https://github.com/SawaMEN/VetroffProxy/releases):
 it is CGO-disabled and uses Go TLS/quic-go. The full archive without the `_go`
 suffix is only needed for the optional NSS/Necko backend.
 
