@@ -957,3 +957,33 @@ ambiguous observation is not converted into successful shutdown.
 These are controlled process-loss and OS-lock recovery tests, not
 native crash recovery, production transport integration or external
 connectivity. No native changes. Build and device confirmation pending.
+
+## Physical Android 16 suite 0.14: offline process-loss fixture PASS
+
+Workflow 49027585305, artifact 16642403993, source commit 6ac9664.
+User-reported Android 16 API 36 arm64-v8a device results:
+- Host preparation PID 1103, 211 ms, exit 0.
+- JNI fixture PID 1129, 228 ms, exit 0.
+- Official GeckoView PID 1167, 1026 ms, exit 0.
+- Upstream XRE/XPCOM PID 1434, 417 ms, exit 0.
+- Extracted adapter PID 1514, 224 ms, exit 0.
+- Native local HTTP PID 1581, 631 ms, exit 0.
+- Repeated local HTTP PID 1691, 664 ms, exit 0.
+- Parallel local failure regression PID 1760, 4332 ms, exit 0.
+- Offline host lifecycle PID 1918, 640 ms, exit 0.
+- Offline profile reuse PID 2160, 15779 ms, exit 0.
+- Offline process-loss fixture PID 2434, 227 ms, reason 1, status 73.
+- Offline fixture lock recovery PID 2481, 212 ms, exit 0.
+
+The tenth group remained ready for 15138 ms with 31 observations;
+shutdown took 226 ms. Resource samples (PSS KiB / descriptors / threads):
+READY 72731 / 130 / 34; BEFORE_STOP 72238 / 130 / 33;
+AFTER_EXIT 46443 / 104 / 21.
+The eleventh group confirmed cross-process lease exclusion, then
+intentional self-exit and Binder loss, FAILED state and absence of
+clean shutdown confirmation. The twelfth group reacquired and
+released the disposable workspace lock in a distinct PID.
+Totals PASS=12 FAIL=0 SKIP=1; summed block durations 24591 ms.
+The process-loss fixture does not load Gecko or touch its runtime
+profile. These results validate offline diagnostic behavior on the
+reported device, not native crash recovery or production networking.
