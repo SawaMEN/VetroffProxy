@@ -29,6 +29,8 @@ jobs:
         run: node --test experiments/firefox-necko/client_test.cjs
       - name: Enforce protocol-core boundaries
         run: python3 scripts/check_core_boundaries.py
+      - name: Keep Go SDK module payload small
+        run: python3 scripts/check_sdk_module_boundary.py
       - name: Check module dependency hygiene
         run: |
           go mod tidy -diff
