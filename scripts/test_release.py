@@ -70,6 +70,37 @@ class ReleaseContract(unittest.TestCase):
         p.update(sha256=release.sha(archive), size=archive.stat().st_size)
         path.write_text(json.dumps(p))
 
+    def pack_go(self, arch='amd64'):
+        target = f'linux/{arch}/go'
+        name = f'vetroff_{self.args.version[1:]}_linux_{arch}_go.tar.gz'
+        metadata = dict(
+            schema=1, product='protocol-core', integration_schema=1,
+            sdk_schema=1, process_schema=1, version=self.args.version,
+            commit='a' * 40, dirty=False, experimental=True,
+            build_date='2026-10-18T19:00:00Z', target=target,
+            goos='linux', goarch=arch, variant='', build_flavor='go',
+            tls_backends=['go'], default_tls_backend='go',
+            protocol_draft=verify.DRAFT, native_smoke_tested=True,
+            runtime={'kind': 'cgo-disabled'}, go_version='go1.26.12',
+        )
+        files = {
+            'build.json': json.dumps(metadata).encode(),
+            'LICENSE': b'MIT',
+            'THIRD_PARTY_NOTICES.txt': b'notices',
+            'licenses/Go-LICENSE': b'BSD',
+            'vetroff': b'fixture executable, never run',
+        }
+        files.update(release.integration_files())
+        archive = self.root / name
+        with tarfile.open(archive, 'w:gz') as tar:
+            for filename, data in files.items():
+                item = tarfile.TarInfo(filename)
+                item.mode = 0o755 if filename == 'vetroff' else 0o644
+                item.size = len(data)
+                tar.addfile(item, io.BytesIO(data))
+        metadata.update(filename=name, sha256=release.sha(archive), size=archive.stat().st_size)
+        return archive, metadata
+
     def find(self, target):
         return next(i for i, p in enumerate(self.entries) if json.loads(p.read_text())['target'] == target)
 
