@@ -22,14 +22,19 @@ def publish(version, commit, source, replace_commit, notes, directory, with_tun=
     if not re.fullmatch(r'[0-9a-f]{40}', commit):
         raise ValueError('invalid source commit')
     archives = sorted(directory.glob('*.tar.gz'))
-    expected = {f'vetroff_{version.removeprefix("v")}_linux_{arch}.tar.gz' for arch in ('amd64', 'arm64')}
+    full_names = {f'vetroff_{version.removeprefix("v")}_linux_{arch}.tar.gz' for arch in ('amd64', 'arm64')}
+    go_names = {f'vetroff_{version.removeprefix("v")}_linux_{arch}_go.tar.gz' for arch in ('amd64', 'arm64')}
+    expected = full_names | go_names
     if {p.name for p in archives} != expected:
-        raise ValueError('exactly two architecture archives are required')
-    core_names = expected.copy()
+        raise ValueError('exactly four Go-core/native Linux archives are required')
+    tun_names = set()
+    allowed_previous = [full_names, expected]
     if with_tun:
         import tun_release_assets
         tun_release_assets.verify(directory, version, commit)
-        expected |= tun_release_assets.names(version)
+        tun_names = tun_release_assets.names(version)
+        expected |= tun_names
+        allowed_previous.extend((full_names | tun_names, full_names | go_names | tun_names))
         archives += sorted(directory.glob('*.zip'))
     if source not in ('request', 'tag', 'replacement'):
         raise ValueError('unsupported release source')
@@ -61,7 +66,7 @@ def publish(version, commit, source, replace_commit, notes, directory, with_tun=
 
     check_ref()
     previous = {a['name']: a['id'] for a in release['assets']}
-    if set(previous) not in (core_names, expected):
+    if set(previous) not in allowed_previous:
         raise ValueError('unexpected published assets; refusing replacement')
     staged = {}
     backups = []
