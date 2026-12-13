@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build two Linux NSS release archives and validate them without extra index assets."""
+"""Build portable Go-core or native NSS release archives and validate them."""
 import argparse
 import datetime as dt
 import gzip
@@ -12,7 +12,7 @@ import subprocess
 import tarfile
 import tempfile
 import mozilla_runtime
-from release_verify import TARGETS, validate_version, validate_manifest, read_json, inspect_archive, verify
+from release_verify import ALL_TARGETS, TARGETS, validate_version, validate_manifest, read_json, inspect_archive, verify
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -73,7 +73,7 @@ def licenses(go, env):
 def build(a):
     validate_version(a.version)
     target = f'{a.os}/{a.arch}/{a.backend}'
-    if target not in TARGETS:
+    if target not in ALL_TARGETS:
         raise ValueError('unsupported target: ' + target)
     commit = command(['git', 'rev-parse', 'HEAD'])
     dirty = bool(command(['git', 'status', '--porcelain', '--untracked-files=normal']))

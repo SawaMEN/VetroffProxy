@@ -8,6 +8,8 @@ import stat
 import tarfile
 
 TARGETS = set('linux/amd64/nss linux/arm64/nss'.split())
+GO_TARGETS = set('linux/amd64/go linux/arm64/go'.split())
+ALL_TARGETS = TARGETS | GO_TARGETS
 VERSION = re.compile(r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\Z')
 COMMIT = re.compile(r'[0-9a-f]{40}\Z')
 HASH = re.compile(r'[0-9a-f]{64}\Z')
@@ -82,13 +84,13 @@ def validate_metadata(p, version, commit):
     if not isinstance(p, dict):
         raise ValueError('artifact metadata must be an object')
     target = p.get('target')
-    if not isinstance(target, str) or target not in TARGETS:
+    if not isinstance(target, str) or target not in ALL_TARGETS:
         raise ValueError('unsupported release target')
     goos, arch, flavor = target.split('/')
     expected = dict(version=version, commit=commit, goos=goos,
                     goarch=arch,
                     variant='', build_flavor=flavor,
-                    protocol_draft=DRAFT, default_tls_backend='nss',
+                    protocol_draft=DRAFT, default_tls_backend='go' if flavor == 'go' else 'nss',
                     tls_backends=['go', 'nss'] if flavor == 'nss' else ['go'])
     if 'product' in p and (p['product'] != 'protocol-core' or type(p.get('integration_schema')) is not int or p['integration_schema'] != 1):
         raise ValueError('invalid protocol core integration contract')
@@ -158,7 +160,7 @@ def validate_manifest(m, version, commit, targets=None):
             or m.get('commit') != commit or m.get('protocol_draft') != DRAFT):
         raise ValueError('manifest schema/version/commit/draft mismatch')
     entries = m.get('artifacts')
-    if not isinstance(entries, list) or not 1 <= len(entries) <= len(TARGETS):
+    if not isinstance(entries, list) or not 1 <= len(entries) <= len(ALL_TARGETS):
         raise ValueError('invalid artifact list')
     seen = set()
     for p in entries:
@@ -264,11 +266,11 @@ def embedded_metadata(path):
 
 
 def verify(a):
-    """Verify both Linux NSS archives, or one explicitly selected target, offline."""
+    """Verify the NSS set by default, or one explicitly selected Go/NSS target offline."""
     validate_version(a.version)
     if not isinstance(a.commit, str) or not COMMIT.fullmatch(a.commit):
         raise ValueError('expected source commit must be a full lowercase Git SHA')
-    if a.target is not None and a.target not in TARGETS:
+    if a.target is not None and a.target not in ALL_TARGETS:
         raise ValueError('unsupported requested target')
     base = Path(a.input)
     if a.target:
