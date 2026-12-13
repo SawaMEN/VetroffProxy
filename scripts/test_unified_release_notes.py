@@ -22,7 +22,7 @@ class UnifiedNotesTests(unittest.TestCase):
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         for arch in ('amd64', 'arm64'):
-            archive, _ = fixture.pack_go(arch)
+            archive, _ = fixture.pack_go(arch, VERSION)
             shutil.copyfile(archive, out / archive.name)
         return out
 

@@ -144,6 +144,34 @@ def merge_files(necko, nss):
     return manifest
 
 
+# Legacy archive fixture helper: new releases keep TUN host adapters separate.
+def add_tun(bundle, binary, license_file, version, commit, arch):
+    verify_elf(binary, 'linux-' + arch)
+    additions = {
+        'vetroff-tun': binary,
+        'licenses/gVisor-LICENSE': license_file,
+        'TUN.md': ROOT / 'host/tun/README.md',
+    }
+    manifest_path = bundle / 'manifest.json'
+    manifest = json.loads(manifest_path.read_text())
+    for name, source in additions.items():
+        dest = bundle / name
+        if dest.exists() or not source.is_file() or source.is_symlink():
+            raise ValueError('invalid or colliding TUN component: ' + name)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, dest)
+        dest.chmod(0o755 if name == 'vetroff-tun' else 0o644)
+        manifest['files'][name] = sha(dest)
+    metadata = bundle / 'tun-build.json'
+    if metadata.exists():
+        raise ValueError('TUN metadata collision')
+    metadata.write_text(json.dumps(dict(schema=1, version=version, commit=commit,
+                                        goos='linux', goarch=arch,
+                                        sha256=sha(bundle / 'vetroff-tun')),
+                                   sort_keys=True, indent=2) + '\n')
+    manifest['files']['tun-build.json'] = sha(metadata)
+    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n')
+
 def make_archive(bundle, archive_path):
     archive_path.parent.mkdir(parents=True, exist_ok=True)
     created = False

@@ -70,12 +70,13 @@ class ReleaseContract(unittest.TestCase):
         p.update(sha256=release.sha(archive), size=archive.stat().st_size)
         path.write_text(json.dumps(p))
 
-    def pack_go(self, arch='amd64'):
+    def pack_go(self, arch='amd64', version=None):
+        version = version or self.args.version
         target = f'linux/{arch}/go'
-        name = f'vetroff_{self.args.version[1:]}_linux_{arch}_go.tar.gz'
+        name = f'vetroff_{version[1:]}_linux_{arch}_go.tar.gz'
         metadata = dict(
             schema=1, product='protocol-core', integration_schema=1,
-            sdk_schema=1, process_schema=1, version=self.args.version,
+            sdk_schema=1, process_schema=1, version=version,
             commit='a' * 40, dirty=False, experimental=True,
             build_date='2026-10-18T19:00:00Z', target=target,
             goos='linux', goarch=arch, variant='', build_flavor='go',
