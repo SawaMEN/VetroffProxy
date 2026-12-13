@@ -14,12 +14,15 @@ class Publication(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.names = [f'vetroff_0.1.0_linux_{arch}.tar.gz' for arch in ('amd64', 'arm64')]
+        self.full_names = [f'vetroff_0.1.0_linux_{arch}.tar.gz' for arch in ('amd64', 'arm64')]
+        self.go_names = [f'vetroff_0.1.0_linux_{arch}_go.tar.gz' for arch in ('amd64', 'arm64')]
+        self.names = self.full_names + self.go_names
         for name in self.names:
             (self.root / name).write_bytes(b'verified archive fixture')
         self.notes = self.root / 'notes.md'
         self.notes.write_text('new notes')
-        self.assets = {1: self.names[0], 2: self.names[1]}
+        # Existing releases predate the separate compact Go-core assets.
+        self.assets = {1: self.full_names[0], 2: self.full_names[1]}
         self.sha = OLD
         self.fail = None
         self.calls = []
@@ -64,35 +67,45 @@ class Publication(unittest.TestCase):
             return json.dumps([dict(id=i, name=n) for i, n in self.assets.items()])
         raise AssertionError(args)
 
-    def publish(self):
+    def publish(self, with_tun=False):
         with patch.object(publisher, 'gh', self.gh):
-            publisher.publish('v0.1.0', NEW, 'replacement', OLD, self.notes, self.root)
+            publisher.publish('v0.1.0', NEW, 'replacement', OLD, self.notes, self.root, with_tun)
 
-    def test_promote_both_uploads_before_deleting_previous_assets(self):
+    def test_promote_all_core_archives_before_deleting_previous_assets(self):
         self.publish()
         self.assertEqual(NEW, self.sha)
         self.assertEqual(set(self.names), set(self.assets.values()))
-        self.assertEqual({3, 4}, set(self.assets))
+        self.assertEqual({3, 4, 5, 6}, set(self.assets))
         self.assertTrue(all(args[2] == 'DELETE' for args in self.calls[-2:]))
 
-    def test_replacement_expands_two_old_archives_to_include_tun(self):
+    def test_replacement_expands_legacy_archives_to_include_tun_and_go_core(self):
         import tun_release_assets
         extra = tun_release_assets.names('v0.1.0')
         for name in extra:
             (self.root / name).write_bytes(b'verified TUN fixture')
-        with patch.object(publisher, 'gh', self.gh), patch.object(tun_release_assets, 'verify'):
-            publisher.publish('v0.1.0', NEW, 'replacement', OLD, self.notes, self.root, with_tun=True)
+        self.publish(with_tun=True)
         self.assertEqual(NEW, self.sha)
         self.assertEqual(set(self.names) | extra, set(self.assets.values()))
         self.assertNotIn(1, self.assets)
         self.assertNotIn(2, self.assets)
+
+    def test_replacement_accepts_existing_release_with_separate_tun_assets(self):
+        import tun_release_assets
+        extra = tun_release_assets.names('v0.1.0')
+        for i, name in enumerate(sorted(extra), 3):
+            self.assets[i] = name
+            (self.root / name).write_bytes(b'verified TUN fixture')
+        with patch.object(tun_release_assets, 'verify'):
+            self.publish(with_tun=True)
+        self.assertEqual(set(self.names) | extra, set(self.assets.values()))
+        self.assertEqual(NEW, self.sha)
 
     def test_failed_promotion_restores_old_names_and_tag(self):
         self.fail = 'notes'
         with self.assertRaisesRegex(RuntimeError, 'edit failed'):
             self.publish()
         self.assertEqual(OLD, self.sha)
-        self.assertEqual(self.names, [self.assets[1], self.assets[2]])
+        self.assertEqual(self.full_names, [self.assets[1], self.assets[2]])
         self.assertFalse(any('DELETE' in args for args in self.calls))
 
     def test_changed_tag_aborts_before_upload(self):
@@ -101,9 +114,9 @@ class Publication(unittest.TestCase):
             self.publish()
         self.assertFalse(any(args[:2] == ('release', 'upload') for args in self.calls))
 
-    def test_missing_architecture_aborts_without_network(self):
-        (self.root / self.names[1]).unlink()
-        with self.assertRaisesRegex(ValueError, 'exactly two'):
+    def test_missing_go_architecture_aborts_without_network(self):
+        (self.root / self.go_names[1]).unlink()
+        with self.assertRaisesRegex(ValueError, 'exactly four'):
             self.publish()
         self.assertEqual([], self.calls)
 
