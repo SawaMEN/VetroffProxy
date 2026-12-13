@@ -15,8 +15,11 @@ TUN, маршрутизация, DNS, UI и VPN-разрешения прина�
 Используйте клиент и сервер из одной сборки. Первоначальные архивы v0.1.0
 до очистки namespace несовместимы с main; точный коммит указан в описании релиза.
 
-Нужны сервер, домен и TLS-сертификат. Скачайте полный Linux-архив из
-[Releases](https://github.com/SawaMEN/VetroffProxy/releases) или соберите CLI:
+Для встраивания в приложение используйте Go SDK напрямую — CLI и TUN не нужны.
+Если нужен отдельный процессный адаптер, выбирайте компактный архив
+`vetroff_VERSION_linux_ARCH_go.tar.gz` из [Releases](https://github.com/SawaMEN/VetroffProxy/releases):
+он собран без CGO и использует Go TLS/quic-go. Полный архив без суффикса `_go`
+нужен только для дополнительного NSS/Necko backend.
 
 ```sh
 go build -o vetroff ./cmd/vetroff

@@ -12,8 +12,11 @@ The host owns TUN, routing, DNS, UI and VPN permissions. The diagnostic APK 0.15
 Use matching client and server builds. The original v0.1.0 archives from before
 the namespace cleanup are incompatible with main; check the source commit in the release notes.
 
-You need a server, domain and TLS certificate. Download the full Linux bundle from
-[Releases](https://github.com/SawaMEN/VetroffProxy/releases) or build with Go 1.26.12+:
+For application embedding, use the Go SDK directly; no CLI or TUN helper is needed.
+If a separate process adapter is required, choose the compact
+`vetroff_VERSION_linux_ARCH_go.tar.gz` from [Releases](https://github.com/SawaMEN/VetroffProxy/releases):
+it is CGO-disabled and uses Go TLS/quic-go. The full archive without the `_go`
+suffix is only needed for the optional NSS/Necko backend.
 
 ```sh
 go build -o vetroff ./cmd/vetroff

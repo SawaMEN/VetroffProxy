@@ -17,9 +17,13 @@ SIGINT/SIGTERM останавливают процесс; переносимый
 
 ## Архивы и проверка
 
-Linux AMD64 и ARM64: `vetroff_VERSION_linux_ARCH.tar.gz`, CLI с NSS и полный Necko.
-Храните весь каталог `vetroff-necko/`, включая `lib/`, `runtime/` и метаданные.
-Базовая среда — Ubuntu 24.04. Доступные файлы — в [Releases](https://github.com/SawaMEN/VetroffProxy/releases).
+Linux AMD64 и ARM64 публикуются в двух вариантах:
+- `vetroff_VERSION_linux_ARCH_go.tar.gz` — компактный CGO-disabled процессный адаптер на Go TLS/quic-go; рекомендуемый вариант без Necko/NSS.
+- `vetroff_VERSION_linux_ARCH.tar.gz` — дополнительный NSS/Necko runtime; храните весь каталог `vetroff-necko/`, включая `lib/`, `runtime/` и метаданные.
+
+TUN-хосты для Windows, macOS и Android поставляются отдельными необязательными архивами.
+Для встраивания используйте Go SDK, а не CLI-архив. Базовая среда Linux — Ubuntu 24.04.
+Доступные файлы — в [Releases](https://github.com/SawaMEN/VetroffProxy/releases).
 
 Сверьте доверенную SHA-256 и provenance до запуска. Для подписанного workflow-архива:
 

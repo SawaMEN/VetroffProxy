@@ -5,12 +5,18 @@
 Нужны домен с DNS-записью на сервер, открытый TCP 443 и действительный
 TLS-сертификат. Для HTTP/3 также откройте UDP-порт сервера.
 
-Скачайте полный архив своей архитектуры из [Releases](https://github.com/SawaMEN/VetroffProxy/releases).
-Linux AMD64/ARM64 архивы сохраняйте целиком: `vetroff`, `lib/`, `runtime/`, helper и метаданные.
-Запускайте CLI из распакованного каталога `vetroff-necko/`.
+Для встраивания протокола в приложение используйте Go SDK из `docs/INTEGRATION.md`.
+Приложение-хост само владеет VPN-разрешением, TUN, маршрутами и DNS.
+
+Для отдельного процессного адаптера рекомендуется компактный архив
+`vetroff_VERSION_linux_ARCH_go.tar.gz` из [Releases](https://github.com/SawaMEN/VetroffProxy/releases).
+Он не содержит NSS, Necko или TUN и использует Go TLS/quic-go.
+
+Полный архив без суффикса `_go` содержит дополнительный NSS/Necko runtime.
+Сохраняйте его целиком: `vetroff`, `lib/`, `runtime/`, `vetroff-necko` и метаданные.
 [Проверка происхождения и обновление](OPERATIONS.md).
 
-Обычная Go-сборка без нативного Mozilla runtime (Go 1.26.10+):
+Обычная Go-сборка без нативного Mozilla runtime (Go 1.26.12+):
 
 ```sh
 go build -o vetroff ./cmd/vetroff
