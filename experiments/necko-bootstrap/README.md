@@ -1051,3 +1051,41 @@ confirms ordinary regression behavior, not forced deadline expiry.
 The offline process-loss fixture does not test native crash recovery.
 The missing pinned integration AAR remains a separate CI blocker;
 production transport and external networking remain unqualified.
+
+## Frozen local diagnostic baseline: 0.15
+
+The local diagnostic milestone is complete on the reported Android 16
+(API 36), arm64-v8a device: 12 passed, 0 failed, 1 explicitly skipped.
+Keep the verified version as the regression baseline rather than adding
+more equivalent device probes. This is a diagnostic qualification, not
+a production runtime release.
+
+Reproduction record:
+- Source: `15bb1f544bd4009987994ccb5df858bbb7fac585`.
+- Build workflow: `49082575220`; compile job `150980692135` and
+  APK job `151014577014` both succeeded.
+- Source contract workflow: `49082575217`; all four jobs succeeded.
+  The isolated lifecycle contract includes 17 JVM scenarios.
+- Package: `org.vetroff.necko.jniprobe`, versionCode 15,
+  versionName `0.15-diagnostic-suite`. CI checked the APK signature,
+  candidate checksums, package identity and recorded APK provenance.
+- Diagnostic APK archive artifact `16667038102`:
+  SHA-256 `7ef5bd786d0746880557f478052743bdeb98be03a428874e7715be47120a5264`.
+- Candidate archive artifact `16667074098`:
+  SHA-256 `02233899584906661ca2b34776fb9c01bfe6852e12edbb56222253d091de2885`.
+- Compile evidence archive artifact `16667492443`:
+  SHA-256 `ec54772effa5109b2e367a702f65fb2997416c66e355f8184ec64dd5a6c545de`.
+
+The three digests above refer to GitHub artifact ZIP archives, not
+individual APK/AAR files. Their metadata reports expiration on
+2026-12-20 UTC. Preserve the verified diagnostic archive and its
+internal SHA256SUMS locally before that date. Download availability
+is not guaranteed by a successful workflow status alone.
+
+Qualification limits: fixed local HTTP fixtures, one reported device,
+short readiness observation, normal native shutdown, and controlled
+Java fixture process loss. Forced native crashes, long-term resource
+behavior, production integration and external networking are not
+qualified by these results. The integrated API workflow still lacks
+its required pinned input AAR; no alternate archive is substituted.
+No code or network behavior is changed by this baseline record.
