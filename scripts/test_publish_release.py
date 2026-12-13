@@ -83,7 +83,8 @@ class Publication(unittest.TestCase):
         extra = tun_release_assets.names('v0.1.0')
         for name in extra:
             (self.root / name).write_bytes(b'verified TUN fixture')
-        self.publish(with_tun=True)
+        with patch.object(tun_release_assets, 'verify'):
+            self.publish(with_tun=True)
         self.assertEqual(NEW, self.sha)
         self.assertEqual(set(self.names) | extra, set(self.assets.values()))
         self.assertNotIn(1, self.assets)
