@@ -273,9 +273,23 @@ class ReleaseContract(unittest.TestCase):
 
     def test_only_supported_linux_targets(self):
         self.assertEqual({'linux/amd64/nss', 'linux/arm64/nss'}, verify.TARGETS)
+        self.assertEqual({'linux/amd64/go', 'linux/arm64/go'}, verify.GO_TARGETS)
+        self.assertEqual(verify.TARGETS | verify.GO_TARGETS, verify.ALL_TARGETS)
         self.verify_args.target = 'windows/amd64/go'
         with self.assertRaisesRegex(ValueError, 'unsupported requested target'):
             verify.verify(self.verify_args)
+
+    def test_compact_go_core_archive_is_accepted_and_go_only(self):
+        archive, metadata = self.pack_go('amd64')
+        verify.verify(argparse.Namespace(
+            input=str(self.root), version=self.args.version,
+            commit='a' * 40, target='linux/amd64/go'))
+        self.assertEqual(metadata['runtime'], {'kind': 'cgo-disabled'})
+        self.assertEqual(metadata['tls_backends'], ['go'])
+        self.assertEqual(metadata['default_tls_backend'], 'go')
+        bad = dict(metadata, default_tls_backend='nss')
+        with self.assertRaisesRegex(ValueError, 'default_tls_backend'):
+            verify.validate_metadata(bad, self.args.version, 'a' * 40)
 
     def test_version_contract(self):
         for good in ['v0.1.0-alpha.1', 'v1.2.3', 'v1.2.3-rc-1']:
