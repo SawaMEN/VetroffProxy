@@ -987,3 +987,24 @@ Totals PASS=12 FAIL=0 SKIP=1; summed block durations 24591 ms.
 The process-loss fixture does not load Gecko or touch its runtime
 profile. These results validate offline diagnostic behavior on the
 reported device, not native crash recovery or production networking.
+
+## Suite 0.15: offline lifecycle deadline audit
+
+The isolated diagnostic controller used to process TERMINATED before
+checking elapsed stop time; a late clean exit could therefore be
+accepted without observing the timeout. The updated controller checks
+the shared lifecycle deadlines before interpreting every reply or stop
+request. A separate main-thread watchdog samples the monotonic clock
+while an isolated diagnostic is running, even if a Binder reply is
+pending. Expiry is inclusive (start 30 s, stop 10 s); a delayed reply
+cannot revive a failed observation session or establish clean shutdown
+within its budget. A timeout does not prove process death or release of
+resources. On disconnect, the existing independent exit-evidence path
+remains unchanged. The controller exposes a diagnostic failure reason,
+rejects clock regression, and makes readiness loss terminal.
+
+The JVM contract now includes 17 scenarios (seven existing and ten new),
+including boundary timing, silent startup/stop, late terminal replies,
+readiness loss, and stable idle operation. All 12 device blocks remain;
+no new native code, external network behavior or production transport
+changes. Rebuild and device regression confirmation pending.

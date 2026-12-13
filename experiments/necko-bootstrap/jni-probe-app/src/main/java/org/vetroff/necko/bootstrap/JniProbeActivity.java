@@ -39,6 +39,18 @@ public final class JniProbeActivity extends Activity {
     private static final long STABILITY_MS = 15_000;
     private final Runnable poll = () -> send(NeckoProcessService.STATUS);
     private final Runnable next = this::nextGroup;
+    private final Runnable watchdog = this::checkLifecycleDeadline;
+
+    private void checkLifecycleDeadline() {
+        if (isolated == null || phase == Phase.DONE || phase == Phase.BETWEEN
+                || phase == Phase.EXIT_EVIDENCE || phase == Phase.BIND || phase == Phase.CHECK) return;
+        isolated.tick(SystemClock.elapsedRealtime());
+        if ("failed".equals(isolated.state())) {
+            complete(false, "Изолированный runtime: " + isolated.failureReason());
+            return;
+        }
+        ui.postDelayed(watchdog, 100);
+    }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -75,7 +87,7 @@ public final class JniProbeActivity extends Activity {
         layout.addView(copy);
         output = new TextView(this);
         output.setTextIsSelectable(true);
-        output.setText("Necko Diagnostic Suite 0.14\nAndroid " + Build.VERSION.RELEASE
+        output.setText("Necko Diagnostic Suite 0.15\nAndroid " + Build.VERSION.RELEASE
             + " (API " + Build.VERSION.SDK_INT + ")\nABI: " + java.util.Arrays.toString(Build.SUPPORTED_ABIS)
             + "\nДвенадцать диагностических блоков. Сетевой тест: только локальный HTTP.\n");
         layout.addView(output);
@@ -174,7 +186,7 @@ public final class JniProbeActivity extends Activity {
             if (client.processPid() != pid) { complete(false, "PID изменился в активной сессии"); return; }
             isolated.observe(state, exit, bad, ready && running, now);
             if ("failed".equals(isolated.state())) {
-                complete(false, "Изолированный runtime: неподтверждённый переход");
+                complete(false, "Изолированный runtime: " + isolated.failureReason());
                 return;
             }
         }
@@ -195,6 +207,7 @@ public final class JniProbeActivity extends Activity {
                 deadline = now + 60_000;
                 if (isolated != null) isolated.start(now);
                 phase = Phase.START;
+                if (isolated != null) ui.postDelayed(watchdog, 100);
                 send(NeckoProcessService.START);
                 break;
             case START:
@@ -280,6 +293,7 @@ public final class JniProbeActivity extends Activity {
         if (isolated != null) isolated.disconnected();
         phase = Phase.EXIT_EVIDENCE;
         ui.removeCallbacks(poll);
+        ui.removeCallbacks(watchdog);
         final int token = generation, targetPid = pid;
         final boolean expectedFixtureLoss = group == 10 && fixtureExitArmed && isolated != null
                 && "failed".equals(isolated.state()) && !isolated.shutdownConfirmed();
@@ -360,6 +374,7 @@ public final class JniProbeActivity extends Activity {
     private void closeClient() {
         ++generation;
         ui.removeCallbacks(poll);
+        ui.removeCallbacks(watchdog);
         if (client != null) { client.close(); client = null; }
     }
 
