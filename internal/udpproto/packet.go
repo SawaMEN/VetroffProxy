@@ -69,6 +69,16 @@ func Parse(b []byte) (Packet, error) {
 // Encode allocates exactly the capacity required by the complete datagram.
 // The returned bytes own their storage, including a copy of the payload.
 func Encode(p Packet) ([]byte, error) {
+	return encode(p, 0)
+}
+
+// EncodeFrameBuffer reserves room for WriteFrameBuffer in the same allocation
+// as the owned SOCKS packet. The prefix is outside the MaxDatagram limit.
+func EncodeFrameBuffer(p Packet) ([]byte, error) {
+	return encode(p, FramePrefixSize)
+}
+
+func encode(p Packet, prefix int) ([]byte, error) {
 	if p.Port == 0 || len(p.Data) > MaxDatagram {
 		return nil, ErrPacket
 	}
@@ -92,7 +102,8 @@ func Encode(p Packet) ([]byte, error) {
 	if size > MaxDatagram {
 		return nil, ErrPacket
 	}
-	b := make([]byte, size)
+	buf := make([]byte, prefix+size)
+	b := buf[prefix:]
 	b[3] = addressType
 	switch addressType {
 	case 1:
@@ -108,7 +119,7 @@ func Encode(p Packet) ([]byte, error) {
 	offset := 4 + addressSize
 	binary.BigEndian.PutUint16(b[offset:], p.Port)
 	copy(b[offset+2:], p.Data)
-	return b, nil
+	return buf, nil
 }
 
 func (p Packet) Target() string {

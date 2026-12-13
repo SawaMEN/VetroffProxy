@@ -166,7 +166,8 @@ func (c *Client) handleUDPStream(parent context.Context, control net.Conn, socke
 		<-downloadDone
 	}()
 
-	buf := make([]byte, udpproto.MaxDatagram+1)
+	frame := make([]byte, udpproto.FramePrefixSize+udpproto.MaxDatagram+1)
+	buf := frame[udpproto.FramePrefixSize:]
 	for {
 		n, src, err := socket.ReadFromUDP(buf)
 		if err != nil {
@@ -190,7 +191,7 @@ func (c *Client) handleUDPStream(parent context.Context, control net.Conn, socke
 			continue
 		}
 		permitted.remember(packet)
-		if err := udpproto.WriteFrame(stream.writer, buf[:n]); err != nil {
+		if err := udpproto.WriteFrameBuffer(stream.writer, frame[:udpproto.FramePrefixSize+n]); err != nil {
 			return
 		}
 	}

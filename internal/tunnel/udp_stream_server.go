@@ -92,7 +92,7 @@ func (s *Server) serveUDPStream(w http.ResponseWriter, r *http.Request) {
 				if !ok {
 					return
 				}
-				if err := udpproto.WriteFrame(w, pkt); err != nil {
+				if err := udpproto.WriteFrameBuffer(w, pkt); err != nil {
 					cancel()
 					return
 				}
@@ -169,11 +169,16 @@ func (s *Server) serveUDPStream(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				continue
 			}
+			// Start activity deadlines after resolution and dial. One cancel
+			// hook covers all sends and receives for this destination.
+			now = time.Now()
+			stopFlow := context.AfterFunc(ctx, func() { _ = conn.Close() })
 			f = &udpStreamFlow{conn: conn, ip: ip.String(), port: packet.Port, last: now}
 			flows[key] = f
 			readers.Add(1)
 			go func(flow *udpStreamFlow) {
 				defer readers.Done()
+				defer stopFlow()
 				defer flow.dead.Store(true)
 				defer flow.conn.Close()
 				buf := make([]byte, udpproto.MaxDatagram+1)
@@ -182,7 +187,7 @@ func (s *Server) serveUDPStream(w http.ResponseWriter, r *http.Request) {
 					if err != nil {
 						return
 					}
-					raw, err := udpproto.Encode(udpproto.Packet{
+					raw, err := udpproto.EncodeFrameBuffer(udpproto.Packet{
 						Host: flow.ip, Port: flow.port, Data: buf[:n],
 					})
 					if err != nil {
@@ -200,11 +205,7 @@ func (s *Server) serveUDPStream(w http.ResponseWriter, r *http.Request) {
 		f.last = now
 		_ = f.conn.SetReadDeadline(now.Add(udpFlowIdle))
 		_ = f.conn.SetWriteDeadline(now.Add(min(s.timeout(), 3*time.Second)))
-		conn := f.conn
-		stopWrite := context.AfterFunc(ctx, func() { _ = conn.Close() })
-		_, writeError := conn.Write(packet.Data)
-		stopWrite()
-		if writeError != nil {
+		if _, writeError := f.conn.Write(packet.Data); writeError != nil {
 			_ = f.conn.Close()
 			delete(flows, key)
 		}

@@ -26,19 +26,26 @@ type Datagram struct {
 	Payload []byte
 }
 
-func encodeDatagram(d Datagram) (udpproto.Packet, []byte, error) {
+func datagramPacket(d Datagram) (udpproto.Packet, error) {
 	host, port, err := net.SplitHostPort(d.Address)
 	if err != nil {
-		return udpproto.Packet{}, nil, udpproto.ErrPacket
+		return udpproto.Packet{}, udpproto.ErrPacket
 	}
 	n, err := strconv.ParseUint(port, 10, 16)
 	if err != nil || n == 0 {
-		return udpproto.Packet{}, nil, udpproto.ErrPacket
+		return udpproto.Packet{}, udpproto.ErrPacket
 	}
 	if ip, err := netip.ParseAddr(host); err == nil && ip.Zone() != "" {
-		return udpproto.Packet{}, nil, udpproto.ErrPacket
+		return udpproto.Packet{}, udpproto.ErrPacket
 	}
-	p := udpproto.Packet{Host: host, Port: uint16(n), Data: d.Payload}
+	return udpproto.Packet{Host: host, Port: uint16(n), Data: d.Payload}, nil
+}
+
+func encodeDatagram(d Datagram) (udpproto.Packet, []byte, error) {
+	p, err := datagramPacket(d)
+	if err != nil {
+		return udpproto.Packet{}, nil, err
+	}
 	wire, err := udpproto.Encode(p)
 	return p, wire, err
 }
@@ -139,7 +146,11 @@ func (u *UDPConn) Send(ctx context.Context, d Datagram) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	p, wire, err := encodeDatagram(d)
+	p, err := datagramPacket(d)
+	if err != nil {
+		return err
+	}
+	frame, err := udpproto.EncodeFrameBuffer(p)
 	if err != nil {
 		return err
 	}
@@ -161,7 +172,7 @@ func (u *UDPConn) Send(ctx context.Context, d Datagram) error {
 	}
 	u.guard.remember(p)
 	stop := context.AfterFunc(ctx, func() { u.fail(ctx.Err()) })
-	err = udpproto.WriteFrame(u.stream.writer, wire)
+	err = udpproto.WriteFrameBuffer(u.stream.writer, frame)
 	stopped := stop()
 	if !stopped || ctx.Err() != nil {
 		u.fail(ctx.Err())

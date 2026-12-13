@@ -87,12 +87,17 @@ func (c *Client) handleUDPMultiNodeStream(parent context.Context, control net.Co
 
 	var source atomic.Pointer[net.UDPAddr]
 	guards := make([]udpReplyGuard, len(streams))
-	queues := make([]chan []byte, len(streams))
+	type upload struct {
+		frame []byte
+		host  string
+		port  uint16
+	}
+	queues := make([]chan upload, len(streams))
 	var workers sync.WaitGroup
 	for i, stream := range streams {
-		queues[i] = make(chan []byte, 16)
+		queues[i] = make(chan upload, 16)
 		workers.Add(2)
-		go func(s *udpStream, queue <-chan []byte) {
+		go func(s *udpStream, queue <-chan upload, guard *udpReplyGuard) {
 			defer workers.Done()
 			for {
 				select {
@@ -102,13 +107,15 @@ func (c *Client) handleUDPMultiNodeStream(parent context.Context, control net.Co
 					if ctx.Err() != nil {
 						return
 					}
-					if err := udpproto.WriteFrame(s.writer, packet); err != nil {
+					// Queue overflow must not register an unsent destination.
+					guard.remember(udpproto.Packet{Host: packet.host, Port: packet.port})
+					if err := udpproto.WriteFrameBuffer(s.writer, packet.frame); err != nil {
 						cancel()
 						return
 					}
 				}
 			}
-		}(stream, queues[i])
+		}(stream, queues[i], &guards[i])
 		go func(s *udpStream, guard *udpReplyGuard) {
 			defer workers.Done()
 			// WriteToUDP consumes the bytes synchronously; scratch belongs
@@ -170,14 +177,13 @@ func (c *Client) handleUDPMultiNodeStream(parent context.Context, control net.Co
 		// Each SOCKS UDP destination always hashes to the same server,
 		// independent of queue pressure. No per-packet exit switching.
 		index := udpIngressIndex(packet.Host, packet.Port, len(queues))
-		owned := append([]byte(nil), buf[:n]...)
-		// Each exit may reply only for destinations sent on its stream.
-		// A different trusted exit cannot forge a response for this flow.
-		guards[index].remember(packet)
+		// The queue owns this frame, including space for its length prefix.
+		owned := make([]byte, udpproto.FramePrefixSize+n)
+		copy(owned[udpproto.FramePrefixSize:], buf[:n])
 		select {
 		case <-ctx.Done():
 			return
-		case queues[index] <- owned:
+		case queues[index] <- upload{frame: owned, host: packet.Host, port: packet.Port}:
 		default:
 			// Bound UDP latency rather than blocking all other flows behind
 			// a slow exit. Overflow is a drop, never a silent reroute.

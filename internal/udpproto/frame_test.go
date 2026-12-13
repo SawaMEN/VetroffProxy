@@ -157,3 +157,85 @@ func BenchmarkFrameValidation(b *testing.B) {
 		})
 	}
 }
+
+type frameSink struct {
+	bytes.Buffer
+	calls int
+	limit int
+}
+
+func (s *frameSink) Write(data []byte) (int, error) {
+	s.calls++
+	if s.limit > 0 && len(data) > s.limit {
+		data = data[:s.limit]
+	}
+	return s.Buffer.Write(data)
+}
+
+func TestFrameBufferMatchesWireAndOwnsPacket(t *testing.T) {
+	for _, host := range []string{"192.0.2.1", "::ffff:192.0.2.1", "2001:db8::1", "dns.example"} {
+		header, err := Encode(Packet{Host: host, Port: 53})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, size := range []int{0, 1, MaxDatagram - len(header)} {
+			packet := Packet{Host: host, Port: 53, Data: bytes.Repeat([]byte{0xa5}, size)}
+			wire, err := Encode(packet)
+			if err != nil {
+				t.Fatal(err)
+			}
+			frame, err := EncodeFrameBuffer(packet)
+			if err != nil {
+				t.Fatal(err)
+			}
+			clear(packet.Data)
+			var want bytes.Buffer
+			if err := WriteFrame(&want, wire); err != nil {
+				t.Fatal(err)
+			}
+			for _, limit := range []int{0, 3} {
+				got := &frameSink{limit: limit}
+				if err := WriteFrameBuffer(got, frame); err != nil || !bytes.Equal(got.Bytes(), want.Bytes()) {
+					t.Fatalf("%s / %d / %d: changed frame %v", host, size, limit, err)
+				}
+				if limit == 0 && got.calls != 1 {
+					t.Fatalf("expected one write, got %d", got.calls)
+				}
+			}
+		}
+		if _, err := EncodeFrameBuffer(Packet{Host: host, Port: 53, Data: make([]byte, MaxDatagram-len(header)+1)}); !errors.Is(err, ErrPacket) {
+			t.Fatal("oversized packet accepted")
+		}
+	}
+}
+
+func TestFrameBufferRejectsInvalidBeforeWrite(t *testing.T) {
+	for _, b := range [][]byte{nil, {0}, {0, 0}, make([]byte, 12), make([]byte, MaxDatagram+3)} {
+		var sink frameSink
+		if err := WriteFrameBuffer(&sink, b); !errors.Is(err, ErrFrame) || sink.calls != 0 {
+			t.Fatalf("malformed frame of length %d was submitted", len(b))
+		}
+	}
+}
+
+func BenchmarkStreamFrameWrite(b *testing.B) {
+	packet := Packet{Host: "192.0.2.1", Port: 443, Data: make([]byte, 1024)}
+	wire, _ := Encode(packet)
+	frame, _ := EncodeFrameBuffer(packet)
+	b.Run("split", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if err := WriteFrame(io.Discard, wire); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("combined", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if err := WriteFrameBuffer(io.Discard, frame); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+}
