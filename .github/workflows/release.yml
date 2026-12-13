@@ -68,8 +68,39 @@ jobs:
           go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
           go test -race ./... -count=1 -timeout=120s
           cd integration/external && go test -race ./... -count=1 -timeout=60s
-  nss:
-    # Full native/release verification runs only for an explicit publish request.
+  go-core:
+    # Compact, portable protocol-core process adapter; no NSS/Necko/TUN payload.
+    if: needs.request.outputs.publish == 'true'
+    needs: [request]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Build compact CGO-disabled Go core archive
+        env:
+          RELEASE_TAG: ${{ needs.request.outputs.version }}
+        run: python3 scripts/release.py build --version "$RELEASE_TAG" --os linux --arch '${{ matrix.arch }}' --backend go --baseline ubuntu-24.04
+      - name: Verify the exact portable core archive
+        env:
+          RELEASE_TAG: ${{ needs.request.outputs.version }}
+        run: python3 scripts/release.py verify --version "$RELEASE_TAG" --commit "$GITHUB_SHA" --target 'linux/${{ matrix.arch }}/go'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: go-${{ matrix.arch }}-archive
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+  nss:    # Full native/release verification runs only for an explicit publish request.
     if: needs.request.outputs.publish == 'true'
     needs: [request]
     strategy:
@@ -277,10 +308,8 @@ jobs:
           (cd necko-release && sha256sum --check SHA256SUMS)
           mkdir -p published
           archive="published/vetroff_${RELEASE_TAG#v}_linux_${RELEASE_ARCH}.tar.gz"
-          (cd host/tun && CGO_ENABLED=0 go build -mod=readonly -trimpath -o "$RUNNER_TEMP/vetroff-tun" .)
-          gvisor=$(cd host/tun && go mod download -json gvisor.dev/gvisor | python3 -c 'import json,sys; print(json.load(sys.stdin)["Dir"])')
-          python3 scripts/merge_necko_nss.py --tun "$RUNNER_TEMP/vetroff-tun" --tun-license "$gvisor/LICENSE" --arch "$RELEASE_ARCH" --necko "necko-release/vetroff-necko-linux-${RELEASE_ARCH}.tar.gz" --nss "dist/vetroff_${RELEASE_TAG#v}_linux_${RELEASE_ARCH}_nss.tar.gz" --out "$archive" --version "$RELEASE_TAG" --commit "$GITHUB_SHA"
-          python3 scripts/qualify_unified.py --require-tun --archive "$archive" --nss "dist/vetroff_${RELEASE_TAG#v}_linux_${RELEASE_ARCH}_nss.tar.gz" --version "$RELEASE_TAG" --commit "$GITHUB_SHA" --arch "$RELEASE_ARCH" --install "$RUNNER_TEMP/unified-install" --report "published/linux-${RELEASE_ARCH}-verification.json"
+          python3 scripts/merge_necko_nss.py --arch "$RELEASE_ARCH" --necko "necko-release/vetroff-necko-linux-${RELEASE_ARCH}.tar.gz" --nss "dist/vetroff_${RELEASE_TAG#v}_linux_${RELEASE_ARCH}_nss.tar.gz" --out "$archive" --version "$RELEASE_TAG" --commit "$GITHUB_SHA"
+          python3 scripts/qualify_unified.py --archive "$archive" --nss "dist/vetroff_${RELEASE_TAG#v}_linux_${RELEASE_ARCH}_nss.tar.gz" --version "$RELEASE_TAG" --commit "$GITHUB_SHA" --arch "$RELEASE_ARCH" --install "$RUNNER_TEMP/unified-install" --report "published/linux-${RELEASE_ARCH}-verification.json"
           (cd published && sha256sum *.tar.gz > "SHA256SUMS-linux-${RELEASE_ARCH}")
       - name: Real NSS SDK transfers from the combined library directory
         shell: bash
@@ -316,8 +345,8 @@ jobs:
       cancel-in-progress: false
     # Check dependencies explicitly: native-source may be intentionally skipped
     # when a cached verified Gecko runtime is reused.
-    if: ${{ always() && github.event_name == 'push' && needs.request.outputs.publish == 'true' && needs.index.result == 'success' && needs.neqo.result == 'success' && needs.tun-platform-assets.result == 'success' }}
-    needs: [request, index, neqo, tun-platform-assets]
+    if: ${{ always() && github.event_name == 'push' && needs.request.outputs.publish == 'true' && needs.index.result == 'success' && needs.neqo.result == 'success' && needs.go-core.result == 'success' && needs.tun-platform-assets.result == 'success' }}
+    needs: [request, index, neqo, go-core, tun-platform-assets]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -325,6 +354,11 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: go-*-archive
+          merge-multiple: true
+          path: dist
       - uses: actions/download-artifact@v4
         with:
           pattern: unified-*-release-assets
@@ -340,7 +374,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(find dist -maxdepth 1 -name '*.tar.gz' -type f | wc -l)" -eq 2
+          test "$(find dist -maxdepth 1 -name '*.tar.gz' -type f | wc -l)" -eq 4
           python3 scripts/unified_release_notes.py --with-tun --input dist --version "$RELEASE_TAG" --commit "$GITHUB_SHA" --out "$RUNNER_TEMP/pre-sign-verified-release-notes.md"
       - name: Sign provenance for the exact release archives
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
