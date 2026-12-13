@@ -119,6 +119,22 @@ class DeploymentContracts(unittest.TestCase):
         self.assertFalse((self.deployment.root / 'escape').exists())
 
 
+    def test_compact_go_core_archive_installs_without_native_runtime(self):
+        fixture = test_release.ReleaseContract()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        source, metadata = fixture.pack_go('amd64')
+        self.info.update(version=metadata['version'], goos='linux',
+                         goarch='amd64', build_flavor='go')
+        with patch.object(deploy, 'target', return_value=('linux', 'amd64')):
+            record = self.deployment.install(
+                source, deploy.digest(source), metadata['version'], 'a' * 40, True)
+            executable, installed = self.deployment.bundle(record['identity'])
+            self.assertEqual('go', record['build_flavor'])
+            self.assertEqual('vetroff', executable.name)
+            self.assertNotIn('lib', [p.name for p in executable.parent.iterdir()])
+            self.assertEqual('go', installed['build_flavor'])
+
 class LauncherLifecycle(unittest.TestCase):
     @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux executable write exclusion')
     def test_sync_bundle_while_executable_is_running(self):
