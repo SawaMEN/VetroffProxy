@@ -39,6 +39,24 @@ Other bindings: `statusJSON()` (aggregate local stats), `lastError()`
 (fixed diagnostic label), `notifyNetworkChange()`, `stop()`.
 For actual Java names inspect `classes.jar` in the AAR.
 
+### Optional H2 fallback for a Go H3 link
+
+With the v0.1.4 SDK, a host can explicitly enable H2 on the same origin when
+the QUIC handshake times out or UDP is unreachable. The link must select
+`h3-connect` or `h3-post`. Use a server with both transports on the same port.
+
+```kotlin
+val session = Androidsdk.newCompatibleSessionWithH2Fallback(
+    vetroffShareLink, 1, 1, "vetroff-draft-0", 64, 2000
+)
+```
+
+The last two arguments set the session limit and QUIC handshake timeout in
+milliseconds (100–10000, or 0 for 2000). Call `notifyNetworkChange()` after
+a confirmed network change to clear the 30-second cooldown. Existing streams
+stay on their original carrier. No request is retried on H2 after dispatch.
+Previous constructors keep their original defaults.
+
 ### Module compatibility (schema 1)
 
 Before creating a session, a host can call `moduleInfoJSON()` to inspect the

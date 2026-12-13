@@ -25,6 +25,26 @@ UDP: `ExchangeUDP` — запрос/ответ, `OpenUDP` — постоянна
 Состояние: `Status`, `Snapshot`, `WatchStatus`; смена сети: `NotifyNetworkChange`.
 Закрывайте соединения/ассоциации. После неоднозначного сетевого сбоя данные не переигрываются.
 
+### Резервный HTTP/2 в Go SDK
+
+Для сервера с TCP и UDP на одном порту включите [переход с HTTP/3](FEATURES.md#резервный-http2-для-quic-go)
+локально при создании клиента. Пример использует готовый профиль `h3-connect` или
+`h3-post` с Go TLS и сохраняет все параметры проверки сервера.
+
+```go
+cfg, err := vetroff.ClientConfigFromLink(link)
+if err != nil { return err }
+cfg.H3Fallback = "h2"
+cfg.QUICHandshakeTimeout = 2 * time.Second
+client, err := vetroff.NewClient(cfg)
+if err != nil { return err }
+defer client.Close()
+```
+
+Параметры резервного транспорта не записываются в ссылку. При подтверждённой
+смене сети вызовите `client.NotifyNetworkChange()`. Для диагностики используйте
+`client.Status().LastRoute` и `client.Status().LastReason`.
+
 ## Отдельный процесс
 
 ```sh

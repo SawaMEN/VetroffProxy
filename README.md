@@ -16,7 +16,7 @@ TUN, маршрутизация, DNS, UI и VPN-разрешения прина�
 до очистки namespace несовместимы с main; точный коммит указан в описании релиза.
 
 Для встраивания в приложение используйте Go SDK напрямую — CLI и TUN не нужны.
-В следующем версионированном выпуске появится компактный архив
+С версии v0.1.4 доступен компактный архив
 `vetroff_VERSION_linux_ARCH_go.tar.gz` в [Releases](https://github.com/SawaMEN/VetroffProxy/releases):
 он собран без CGO и использует Go TLS/quic-go. Полный архив без суффикса `_go`
 нужен только для дополнительного NSS/Necko backend.
@@ -30,7 +30,7 @@ go build -o vetroff ./cmd/vetroff
 
 ## Возможности
 
-- HTTP/2, HTTP/3, WebSocket и XHTTP.
+- HTTP/2, HTTP/3, WebSocket и XHTTP. Для Go-клиента с HTTP/3 можно [включить резервный HTTP/2](docs/FEATURES.md#резервный-http2-для-quic-go).
 - UDP, несколько нод, Bonding и выход через SOCKS5-каскад.
 - Go TLS/quic-go; NSS и Necko в соответствующих Linux-сборках.
 
