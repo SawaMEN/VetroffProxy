@@ -58,6 +58,7 @@ type ServerConfig struct {
 	MaxConnections        int                     `json:"max_connections"`
 }
 type Options struct {
+	AutoCertificate bool
 	ProtocolPolicy                                                                                  contract.ProtocolPolicy
 	Server, Certificate, PrivateKey, Output, SNI, CACertFile, JoinLinkFile, UpstreamCAFile, WebRoot string
 	TLSBackend, Transport, XHTTPPath, XHTTPHost                                                     string
@@ -169,7 +170,22 @@ func Generate(o Options) error {
 	} else if net.ParseIP(name) == nil {
 		policy.SNI = strings.ToLower(name)
 	}
-	pair, err := tls.LoadX509KeyPair(o.Certificate, o.PrivateKey)
+	var local tlsidentity.LocalIdentity
+	var pair tls.Certificate
+	if o.AutoCertificate {
+		// Generated identities are for the server's own address, not aliases
+		// belonging to another service. Keep explicit trust provisioning.
+		if o.Certificate != "" || o.PrivateKey != "" || o.CACertFile != "" || o.JoinLinkFile != "" || !strings.EqualFold(name, u.Hostname()) {
+			return ErrSetup
+		}
+		local, err = tlsidentity.GenerateLocalIdentity(name)
+		if err != nil {
+			return ErrSetup
+		}
+		pair, err = tls.X509KeyPair(local.CertificatePEM, local.PrivateKeyPEM)
+	} else {
+		pair, err = tls.LoadX509KeyPair(o.Certificate, o.PrivateKey)
+	}
 	if err != nil || len(pair.Certificate) == 0 {
 		return ErrSetup
 	}
@@ -177,9 +193,17 @@ func Generate(o Options) error {
 	if err != nil {
 		return ErrSetup
 	}
-	roots, err := x509.SystemCertPool()
-	if err != nil {
-		return ErrSetup
+	var roots *x509.CertPool
+	if o.AutoCertificate {
+		roots = x509.NewCertPool()
+		if !roots.AppendCertsFromPEM(local.CertificatePEM) {
+			return ErrSetup
+		}
+	} else {
+		roots, err = x509.SystemCertPool()
+		if err != nil {
+			return ErrSetup
+		}
 	}
 	if o.CACertFile != "" {
 		data, err := os.ReadFile(o.CACertFile)
@@ -199,14 +223,6 @@ func Generate(o Options) error {
 		return ErrSetup
 	}
 	policy.PinSHA256 = tlsidentity.Pin(leaf)
-	certPath, err := filepath.Abs(o.Certificate)
-	if err != nil {
-		return ErrSetup
-	}
-	keyPath, err := filepath.Abs(o.PrivateKey)
-	if err != nil {
-		return ErrSetup
-	}
 	out, err := filepath.Abs(o.Output)
 	if err != nil {
 		return ErrSetup
@@ -216,6 +232,19 @@ func Generate(o Options) error {
 		return ErrSetup
 	}
 	out = filepath.Join(parent, filepath.Base(out))
+	var certPath, keyPath string
+	if o.AutoCertificate {
+		certPath, keyPath = filepath.Join(out, "cert.pem"), filepath.Join(out, "key.pem")
+	} else {
+		certPath, err = filepath.Abs(o.Certificate)
+		if err != nil {
+			return ErrSetup
+		}
+		keyPath, err = filepath.Abs(o.PrivateKey)
+		if err != nil {
+			return ErrSetup
+		}
+	}
 	port := u.Port()
 	if port == "" {
 		port = "443"
@@ -332,6 +361,11 @@ func Generate(o Options) error {
 			return err
 		}
 		return os.WriteFile(filepath.Join(out, name), append(b, '\n'), 0600)
+	}
+	if o.AutoCertificate {
+		if os.WriteFile(certPath, local.CertificatePEM, 0600) != nil || os.WriteFile(keyPath, local.PrivateKeyPEM, 0600) != nil {
+			return ErrSetup
+		}
 	}
 	if writeJSON("server.json", config) != nil || writeJSON("node.json", node) != nil || os.WriteFile(filepath.Join(out, "connection.txt"), []byte(link+"\n"), 0600) != nil {
 		return ErrSetup
