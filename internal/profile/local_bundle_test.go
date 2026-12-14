@@ -3,13 +3,17 @@ package profile
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/SawaMEN/VetroffProxy/internal/tlsidentity"
 )
 
 func TestLocalBundle(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "private")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	identity, err := tlsidentity.GenerateLocalIdentity("localhost")
 	if err != nil {
 		t.Fatal(err)
@@ -28,6 +32,17 @@ func TestLocalBundle(t *testing.T) {
 	gotLink, gotCert, err := LocalBundle(dir)
 	if err != nil || gotLink != linkFile || gotCert != certFile {
 		t.Fatal("valid bundle rejected", err)
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := LocalBundle(dir); err == nil {
+			t.Fatal("public directory accepted")
+		}
+		if err := os.Chmod(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	other, err := tlsidentity.GenerateLocalIdentity("localhost")
 	if err != nil {
