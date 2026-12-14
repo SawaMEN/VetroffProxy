@@ -99,7 +99,9 @@ jobs:
             host/tun/vetroff-tun-arm64.exe
           if-no-files-found: error
   macos:
-    runs-on: macos-15
+    # Use the Intel runner pool when Apple Silicon capacity is constrained.
+    # Both Darwin architectures are still built explicitly below.
+    runs-on: macos-15-intel
     timeout-minutes: 25
     defaults:
       run:
