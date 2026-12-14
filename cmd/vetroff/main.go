@@ -42,6 +42,11 @@ func main() {
 	password := os.Getenv("VETROFF_PASSWORD")
 
 	switch os.Args[1] {
+	case "init-tls":
+		if err := initTLSCommand(os.Args[2:], os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
 	case "doctor":
 		ctx, stop := processContext()
 		defer stop()
@@ -831,7 +836,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, i18n.Text("usage: vetroff <version|setup|server|client|share|cluster-add|access|check-config|doctor> [flags] (credentials: environment or vetroff link)"))
+	fmt.Fprintln(os.Stderr, i18n.Text("usage: vetroff <version|init-tls|setup|server|client|share|cluster-add|access|check-config|doctor> [flags] (credentials: environment or vetroff link)"))
 	os.Exit(2)
 }
 
