@@ -33,8 +33,7 @@ func (s *CertificateStore) Reload() error {
 	if err != nil {
 		return errors.New("invalid TLS leaf certificate")
 	}
-	now := time.Now()
-	if now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
+	if !validAt(leaf, time.Now()) {
 		return errors.New("TLS certificate is outside its validity period")
 	}
 	pair.Leaf = leaf
@@ -42,9 +41,31 @@ func (s *CertificateStore) Reload() error {
 	return nil
 }
 
+func validAt(leaf *x509.Certificate, now time.Time) bool {
+	return leaf != nil && !now.Before(leaf.NotBefore) && now.Before(leaf.NotAfter)
+}
+
 func (s *CertificateStore) Get(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-	if pair := s.current.Load(); pair != nil {
-		return pair, nil
+	return s.getAt(time.Now())
+}
+
+func (s *CertificateStore) getAt(now time.Time) (*tls.Certificate, error) {
+	pair := s.current.Load()
+	if pair == nil {
+		return nil, errors.New("TLS certificate unavailable")
 	}
-	return nil, errors.New("TLS certificate unavailable")
+	if !validAt(pair.Leaf, now) {
+		return nil, errors.New("TLS certificate is outside its validity period")
+	}
+	return pair, nil
+}
+
+// Expiry reports the active certificate's expiration time, even if expired.
+// It does not expose key material or change the store.
+func (s *CertificateStore) Expiry() (time.Time, bool) {
+	pair := s.current.Load()
+	if pair == nil || pair.Leaf == nil {
+		return time.Time{}, false
+	}
+	return pair.Leaf.NotAfter.UTC(), true
 }

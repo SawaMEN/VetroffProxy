@@ -77,6 +77,16 @@ func TestCheckConfigServerOfflineAndRedacted(t *testing.T) {
 	if err != nil || !r.OK || r.Role != "server" || r.Schema != 1 || len(r.Checks) != 3 || r.Settings["max_tunnels"] != float64(256) {
 		t.Fatalf("invalid report: %+v, %v", r, err)
 	}
+	expiry, ok := r.Settings["tls_not_after"].(string)
+	if !ok {
+		t.Fatal("missing certificate expiration")
+	}
+	if _, err := time.Parse(time.RFC3339, expiry); err != nil {
+		t.Fatal("invalid certificate expiration", err)
+	}
+	if _, ok := r.Settings["tls_expiring_soon"].(bool); !ok {
+		t.Fatal("missing certificate expiry warning")
+	}
 	for _, secret := range []string{c.Username, c.Password, path, c.PrivateKey, c.Certificate, c.Listen} {
 		if strings.Contains(output, secret) {
 			t.Fatal("report disclosed private configuration")
