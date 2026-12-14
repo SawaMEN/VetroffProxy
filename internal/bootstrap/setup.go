@@ -58,7 +58,7 @@ type ServerConfig struct {
 	MaxConnections        int                     `json:"max_connections"`
 }
 type Options struct {
-	AutoCertificate bool
+	AutoCertificate                                                                                 bool
 	ProtocolPolicy                                                                                  contract.ProtocolPolicy
 	Server, Certificate, PrivateKey, Output, SNI, CACertFile, JoinLinkFile, UpstreamCAFile, WebRoot string
 	TLSBackend, Transport, XHTTPPath, XHTTPHost                                                     string
