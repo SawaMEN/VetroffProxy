@@ -24,11 +24,11 @@ def publish(version, commit, source, replace_commit, notes, directory, with_tun=
     archives = sorted(directory.glob('*.tar.gz'))
     full_names = {f'vetroff_{version.removeprefix("v")}_linux_{arch}.tar.gz' for arch in ('amd64', 'arm64')}
     go_names = {f'vetroff_{version.removeprefix("v")}_linux_{arch}_go.tar.gz' for arch in ('amd64', 'arm64')}
-    expected = full_names | go_names
+    expected = set(full_names)
     if {p.name for p in archives} != expected:
-        raise ValueError('exactly four Go-core/native Linux archives are required')
+        raise ValueError('exactly two native Linux archives are required')
     tun_names = set()
-    allowed_previous = [full_names, expected]
+    allowed_previous = [full_names, full_names | go_names]
     if with_tun:
         import tun_release_assets
         tun_release_assets.verify(directory, version, commit)

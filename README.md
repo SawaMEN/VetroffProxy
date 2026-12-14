@@ -16,10 +16,7 @@ TUN, маршрутизация, DNS, UI и VPN-разрешения прина�
 до очистки namespace несовместимы с main; точный коммит указан в описании релиза.
 
 Для встраивания в приложение используйте Go SDK напрямую — CLI и TUN не нужны.
-С версии v0.1.4 доступен компактный архив
-`vetroff_VERSION_linux_ARCH_go.tar.gz` в [Releases](https://github.com/SawaMEN/VetroffProxy/releases):
-он собран без CGO и использует Go TLS/quic-go. Полный архив без суффикса `_go`
-нужен только для дополнительного NSS/Necko backend.
+В новых [Releases](https://github.com/SawaMEN/VetroffProxy/releases) публикуется только полный Linux-архив `vetroff_VERSION_linux_ARCH.tar.gz` с NSS/Necko. Отдельные `_go.tar.gz` больше не выпускаются.
 
 ```sh
 go build -o vetroff ./cmd/vetroff

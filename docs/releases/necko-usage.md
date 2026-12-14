@@ -1,11 +1,7 @@
 ## VetroffProxy: Linux installation
 
 For application embedding, use the Go SDK directly; the CLI is only an optional
-process adapter. The compact
-`vetroff_VERSION_linux_ARCH_go.tar.gz` archive uses Go TLS/quic-go without
-CGO, NSS, Necko or TUN. It is the recommended small process-adapter package.
-
-The full `vetroff_VERSION_linux_ARCH.tar.gz` archive is optional and contains
+process adapter. The published `vetroff_VERSION_linux_ARCH.tar.gz` archive contains
 one NSS-enabled VetroffProxy CLI, the full verified Necko runtime, a private
 managed helper, NSS libraries, source patches and licenses. Extract the whole
 directory; do not move the executable without `lib/` and `runtime/`.

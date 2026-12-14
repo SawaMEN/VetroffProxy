@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""List verified compact Go-core and optional native Linux assets."""
+"""List verified native Linux assets."""
 import argparse
 from pathlib import Path
 import tempfile
@@ -15,13 +15,9 @@ def render(folder, version, commit, with_tun=False):
         "vetroff_" + version[1:] + "_linux_amd64.tar.gz",
         "vetroff_" + version[1:] + "_linux_arm64.tar.gz",
     )
-    go_names = (
-        "vetroff_" + version[1:] + "_linux_amd64_go.tar.gz",
-        "vetroff_" + version[1:] + "_linux_arm64_go.tar.gz",
-    )
-    expected = set(full_names + go_names)
+    expected = set(full_names)
     if {p.name for p in folder.glob("*.tar.gz")} != expected:
-        raise ValueError("expected Go-only and full native archives for both Linux architectures")
+        raise ValueError("expected native archives for both Linux architectures")
 
     for name in full_names:
         with tempfile.TemporaryDirectory(prefix="vetroff-notes-") as tmp:
@@ -29,12 +25,7 @@ def render(folder, version, commit, with_tun=False):
             if (Path(tmp) / "tun-build.json").exists():
                 raise ValueError("TUN host adapter must remain a separate optional asset")
 
-    for arch in ("amd64", "arm64"):
-        release_verify.verify(argparse.Namespace(
-            input=str(folder), version=version, commit=commit,
-            target=f"linux/{arch}/go"))
-
-    names = list(full_names + go_names)
+    names = list(full_names)
     if with_tun:
         import tun_release_assets
         tun_release_assets.verify(folder, version, commit)
@@ -44,8 +35,7 @@ def render(folder, version, commit, with_tun=False):
         "# VetroffProxy " + version,
         "",
         "Protocol core distributions; the Go SDK remains the primary embedding interface.",
-        "Go-only AMD64/ARM64: compact CGO-disabled process adapter using Go TLS/quic-go.",
-        "Full AMD64/ARM64: optional NSS-enabled process adapter and verified Necko runtime.",
+        "Linux AMD64/ARM64: NSS-enabled process adapter and verified Necko runtime.",
         "TUN host adapters are separate optional platform archives, not part of the protocol core.",
         "",
         "Source commit: " + commit,
