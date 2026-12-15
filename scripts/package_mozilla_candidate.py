@@ -2,6 +2,7 @@
 """Package a local qualification bundle, not a production release."""
 import argparse
 import hashlib
+import gzip
 import json
 from pathlib import Path
 import os
@@ -10,6 +11,7 @@ import shutil
 import subprocess
 import tarfile
 
+import release
 from release_verify import safe_name
 
 NSS_REV = "08b07f30e0c1263a68c4206a1d4a8480c77b6513"
@@ -111,12 +113,50 @@ def package(args):
             dest = safe_name("licenses/rust/" + name + "/" + path.name)
             copy_regular(path, out / dest)
     copy_regular(inventory / "rust-dependencies.json", out / "rust-dependencies.json")
+    if not re.fullmatch(r"[a-f0-9]{40}", args.commit) or args.epoch <= 0:
+        raise ValueError("invalid candidate build identity")
+    # Include the exact input graph from the staged checkout, not the older
+    # production lock. Candidate patches remain visible in this evidence.
+    root = Path(__file__).resolve().parents[1]
+    lock = json.loads((root / "scripts/neqo.lock.json").read_text())
+    if (lock.get("neqo_commit") != NEQO_REV or lock.get("nss_version") != "3.135"
+            or lock.get("nss_headers_commit") != NSS_REV):
+        raise ValueError("unexpected staged native dependency lock")
+    patch = lock["source_patch"]
+    patch_path = root / safe_name(patch["path"])
+    if digest(patch_path) != patch["sha256"]:
+        raise ValueError("candidate source patch digest differs")
+    for path, dest in (("go.mod", "go.mod"), ("go.sum", "go.sum"),
+                       ("rust/neqo-bridge/Cargo.toml", "Cargo.toml"),
+                       ("rust/neqo-bridge/Cargo.lock", "Cargo.lock"),
+                       ("scripts/neqo.lock.json", "neqo.lock.json"),
+                       (patch["path"], "neqo-source.patch")):
+        copy_regular(root / path, out / "build-inputs" / dest)
+    env = dict(os.environ, GOOS="linux", GOARCH="amd64", GOAMD64="v1",
+               CGO_ENABLED="1", GOWORK="off", GOFLAGS="")
+    notice = ("Standalone qualification build, not a Firefox distribution. "
+              "NSS source: https://github.com/mozilla/nss/tree/" + NSS_REV +
+              "; license: licenses/nss.txt. NSPR source: https://github.com/mozilla/nspr/tree/" +
+              NSPR_REV + "; license: licenses/nspr.txt. "
+              "Neqo and Cargo dependencies: rust-dependencies.json and licenses/rust/. "
+              "Exact staged dependency inputs: build-inputs/.")
+    for name, content in release.licenses("go", env, tags="nss,neqo,mozilla",
+                                           native_notice=notice).items():
+        target = out / safe_name(name)
+        if not content or len(content) > 2 * 1024 * 1024:
+            raise ValueError("invalid linked Go license: " + name)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("xb") as f:
+            f.write(content)
     files = {safe_name(str(p.relative_to(out))): digest(p)
              for p in sorted(out.rglob("*")) if p.is_file()}
     info = {"schema": 1, "qualification_only": True, "published": False,
             "nss": {"version": "3.135", "commit": NSS_REV},
             "nspr": {"version": "4.41", "commit": NSPR_REV},
             "neqo": {"version": "0.37.0", "commit": NEQO_REV},
+            "source_commit": args.commit, "source_date_epoch": args.epoch,
+            "build_tags": ["nss", "neqo", "mozilla"],
+            "staged_source": True,
             "libraries": sorted(copied), "system_dependencies_allowlist": sorted(SYSTEM_LIBS),
             "asset_sha256": files}
     (out / "candidate-provenance.json").write_text(json.dumps(info, indent=2, sort_keys=True) + "\n")
@@ -137,10 +177,18 @@ def package(args):
     manifest = json.dumps(info, indent=2, sort_keys=True)
     print(manifest)
     archive = out.parent / "mozilla-source-qualification.tar.gz"
-    with archive.open("xb") as f, tarfile.open(fileobj=f, mode="w:gz") as tar:
-        for path in sorted(out.rglob("*")):
-            if path.is_file():
-                tar.add(path, arcname=str(path.relative_to(out)), recursive=False)
+    with archive.open("xb") as f:
+        with gzip.GzipFile(fileobj=f, mode="wb", filename="", mtime=args.epoch) as gz:
+            with tarfile.open(fileobj=gz, mode="w") as tar:
+                for path in sorted(out.rglob("*")):
+                    if path.is_file():
+                        name = safe_name(str(path.relative_to(out)))
+                        member = tarfile.TarInfo(name)
+                        member.size = path.stat().st_size
+                        member.mode = 0o755 if name == "vetroff" else 0o644
+                        member.mtime = args.epoch
+                        with path.open("rb") as data:
+                            tar.addfile(member, data)
     (out.parent / (archive.name + ".sha256")).write_text(digest(archive) + "  " + archive.name + "\n")
 
 
@@ -150,4 +198,6 @@ if __name__ == "__main__":
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--rust-inventory", type=Path, required=True)
+    parser.add_argument("--commit", required=True)
+    parser.add_argument("--epoch", type=int, required=True)
     package(parser.parse_args())

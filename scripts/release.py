@@ -38,10 +38,12 @@ def integration_files():
     }
 
 
-def licenses(go, env):
+def licenses(go, env, *, tags=None, native_notice=None):
     cmd = [go, 'list', '-buildvcs=false', '-mod=readonly', '-deps', '-json']
-    if env['CGO_ENABLED'] == '1':
-        cmd += ['-tags', 'nss']
+    if tags is None and env['CGO_ENABLED'] == '1':
+        tags = 'nss'
+    if tags:
+        cmd += ['-tags', tags]
     raw = command(cmd + ['./cmd/vetroff'], env)
     modules, decoder = {}, json.JSONDecoder()
     while raw:
@@ -64,7 +66,9 @@ def licenses(go, env):
                 found = True
         if not found:
             raise ValueError('missing linked-module license: ' + name)
-    if env['CGO_ENABLED'] == '1':
+    if native_notice is not None:
+        notices.append(native_notice)
+    elif env['CGO_ENABLED'] == '1':
         notices.append('Unmodified Mozilla NSS/NSPR/SQLite libraries are bundled in lib/. See licenses/Mozilla-about-license.html for their licenses and notices. Source form is available at the exact URL and SHA-256 in mozilla-runtime.json; those libraries are not covered by VetroffProxy MIT LICENSE.')
     files['THIRD_PARTY_NOTICES.txt'] = ('\n'.join(notices) + '\n').encode()
     return files

@@ -254,3 +254,13 @@ packaging and after extraction, rather than assuming every basename starts
 with LICENSE/COPYING/NOTICE. Add regression tests for REUSE-style MIT.txt
 and a nonstandard explicit Cargo license file. Keep missing license texts
 and mismatching digests fatal. The candidate is not release-qualified yet.
+
+CI 49606652684 verified the extracted qualification archive: 84 Rust packages,
+241 hashed assets, NSS 3.135 and Neqo 0.37.0 reported by the packaged binary.
+Add Go module licenses and project notices using the actual Mozilla build tags,
+retain the exact staged Go/Cargo/native lock inputs and source patch in the
+archive, and normalize archive metadata to the originating commit timestamp.
+Build the candidate with the existing Mozilla flavor tag. The scratch source
+has local changes, so its binary remains dirty and the archive remains marked
+qualification-only. This is not a production release or a change to the
+signed-Firefox release verifier; runtime migration still requires that work.

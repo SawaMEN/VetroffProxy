@@ -44,6 +44,9 @@ def verify(archive, checksum, expected_commit):
         meta = json.loads((root / "candidate-provenance.json").read_text())
         if (meta.get("schema") != 1 or meta.get("qualification_only") is not True
                 or meta.get("published") is not False
+                or meta.get("source_commit") != expected_commit
+                or meta.get("build_tags") != ["nss", "neqo", "mozilla"]
+                or meta.get("staged_source") is not True
                 or meta.get("nss") != {"version": "3.135", "commit": NSS_REV}
                 or meta.get("nspr") != {"version": "4.41", "commit": NSPR_REV}
                 or meta.get("neqo") != {"version": "0.37.0", "commit": NEQO_REV}):
@@ -54,8 +57,11 @@ def verify(archive, checksum, expected_commit):
         for name, value in hashes.items():
             if digest(root / safe_name(name)) != value:
                 raise ValueError("asset digest differs: " + name)
-        required = {"vetroff", "licenses/nss.txt", "licenses/nspr.txt",
-                    "rust-dependencies.json"}
+        required = {"vetroff", "LICENSE", "licenses/Go-LICENSE",
+                    "THIRD_PARTY_NOTICES.txt", "licenses/nss.txt", "licenses/nspr.txt",
+                    "rust-dependencies.json",
+                    *("build-inputs/" + name for name in
+                      ("go.mod", "go.sum", "Cargo.toml", "Cargo.lock", "neqo.lock.json", "neqo-source.patch"))}
         if not required <= seen:
             raise ValueError("candidate assets missing")
         rust = json.loads((root / "rust-dependencies.json").read_text())
@@ -85,7 +91,10 @@ def verify(archive, checksum, expected_commit):
         versions = json.loads(subprocess.check_output([str(exe), "version", "--json"],
                                                      cwd=root, env=env, text=True, timeout=15))
         if (versions.get("nss_version") != "3.135" or versions.get("neqo_version") != "0.37.0"
-                or versions.get("commit") != expected_commit):
+                or versions.get("commit") != expected_commit
+                or versions.get("neqo_revision") != NEQO_REV
+                or versions.get("build_flavor") != "mozilla"
+                or versions.get("dirty") is not True):
             raise ValueError("unexpected packaged executable version: " + str(versions))
         print(json.dumps({"archive_verified": True, "rust_packages": len(rust["packages"]),
                           "asset_count": len(hashes), "version": versions}, sort_keys=True))
