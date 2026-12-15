@@ -226,3 +226,13 @@ and module provenance checks as Android integration. Automatic PR runs select
 an exact-head baseline; manual dispatch requires an explicit successful
 module build run. Check the source lock, AAR SHA-256 and embedded module
 digest before compiling the host adapter. Keep all existing tests.
+
+Standalone candidate packaging gate: build the already-tested Go/Rust bridge
+with a transitive bundled library RPATH, check ELF architecture, explicitly
+allowlist native dependencies, include NSS/NSPR source licenses and available
+crypto integrity sidecars, and verify resolved libraries before generating a
+qualification archive and checksums. The standalone candidate manifest is
+not the existing signed-Firefox release schema. Full Cargo license inventory,
+release verification schema migration, packaged runtime tests and release
+qualification remain required before replacing the active Mozilla runtime.
+No release is published by this workflow.

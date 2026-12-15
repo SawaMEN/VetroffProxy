@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Package a local qualification bundle, not a production release."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+
+NSS_REV = "08b07f30e0c1263a68c4206a1d4a8480c77b6513"
+NSPR_REV = "4bd7005e86c9f19f92aef21d1b6118771065f31c"
+NEQO_REV = "7a57baeddeb3841819e8d591e8efd0e5f2bce380"
+ROOT_LIBS = {"libnss3.so", "libnssutil3.so", "libssl3.so", "libsmime3.so",
+             "libnspr4.so", "libplc4.so", "libplds4.so", "libsoftokn3.so",
+             "libfreeblpriv3.so"}
+SYSTEM_LIBS = {"libc.so.6", "libm.so.6", "libdl.so.2", "libpthread.so.0",
+               "librt.so.1", "libgcc_s.so.1", "libstdc++.so.6", "libz.so.1",
+               "ld-linux-x86-64.so.2"}
+OPTIONAL_LIBS = {"libsqlite3.so", "libmozsqlite3.so", "libfreebl3.so",
+                 "libnssckbi.so"}
+
+
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def needed(path):
+    result = subprocess.check_output(["readelf", "-d", str(path)], text=True)
+    return set(re.findall(r"\(NEEDED\).*?\[(.*?)\]", result))
+
+
+def check_elf(path):
+    with path.open("rb") as f:
+        header = f.read(20)
+    if header[:6] != b"\x7fELF\x02\x01" or int.from_bytes(header[18:20], "little") != 62:
+        raise ValueError("unexpected ELF format: " + str(path))
+
+
+def copy_regular(source, dest):
+    if not source.is_file() or source.stat().st_size <= 0 or source.stat().st_size > 150 * 1024 * 1024:
+        raise ValueError("missing or oversized input: " + str(source))
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, dest)
+
+
+def package(args):
+    source = args.source.resolve()
+    lib = source / "dist/Release/lib"
+    out = args.out.resolve()
+    out.mkdir(parents=True, exist_ok=False)
+    exe = out / "vetroff"
+    copy_regular(args.binary, exe)
+    exe.chmod(0o755)
+    check_elf(exe)
+    pending = set(ROOT_LIBS) | (needed(exe) - SYSTEM_LIBS)
+    copied = set()
+    while pending:
+        name = pending.pop()
+        if name in copied:
+            continue
+        if name not in ROOT_LIBS | OPTIONAL_LIBS:
+            raise ValueError("unapproved library dependency: " + name)
+        path = lib / name
+        if not path.resolve().is_relative_to(lib.resolve()):
+            raise ValueError("library escapes build directory")
+        check_elf(path)
+        copy_regular(path, out / "lib" / name)
+        copied.add(name)
+        pending |= needed(path) - SYSTEM_LIBS - copied
+    for name in ("nss", "nspr"):
+        revision = NSS_REV if name == "nss" else NSPR_REV
+        got = subprocess.check_output(["git", "-C", str(source / name), "rev-parse", "HEAD"], text=True).strip()
+        if got != revision:
+            raise ValueError("source revision mismatch")
+        filename = "COPYING" if name == "nss" else "LICENSE"
+        copy_regular(source / name / filename, out / "licenses" / (name + ".txt"))
+    for name in sorted(copied):
+        # NSS ships integrity sidecars for some crypto modules.
+        sidecar = lib / (name.removesuffix(".so") + ".chk")
+        if sidecar.exists():
+            copy_regular(sidecar, out / "lib" / sidecar.name)
+    files = {str(p.relative_to(out)): digest(p) for p in sorted(out.rglob("*")) if p.is_file()}
+    info = {"schema": 1, "qualification_only": True, "published": False,
+            "nss": {"version": "3.135", "commit": NSS_REV},
+            "nspr": {"version": "4.41", "commit": NSPR_REV},
+            "neqo": {"version": "0.37.0", "commit": NEQO_REV},
+            "libraries": sorted(copied), "system_dependencies_allowlist": sorted(SYSTEM_LIBS),
+            "asset_sha256": files}
+    (out / "candidate-provenance.json").write_text(json.dumps(info, indent=2, sort_keys=True) + "\n")
+    clean = {k: v for k, v in os.environ.items() if k not in ("LD_PRELOAD", "LD_AUDIT", "LD_LIBRARY_PATH")}
+    dynamic = subprocess.check_output(["readelf", "-d", str(exe)], text=True)
+    if "[$ORIGIN/lib]" not in dynamic or "(RUNPATH)" in dynamic or "(RPATH)" not in dynamic:
+        raise ValueError("candidate executable lacks transitive bundled RPATH")
+    for path in [exe] + [out / "lib" / n for n in sorted(copied)]:
+        env = clean if path == exe else dict(clean, LD_LIBRARY_PATH=str(out / "lib"))
+        result = subprocess.check_output(["ldd", str(path)], text=True, env=env)
+        if "not found" in result:
+            raise ValueError("unresolved dependency: " + str(path))
+        for name, resolved in re.findall(r"^\s*(\S+) => (\S+)", result, re.M):
+            if name in copied and Path(resolved).resolve() != (out / "lib" / name).resolve():
+                raise ValueError("unexpected runtime resolution: " + name)
+    # This is deliberately not the release schema. The old release verifier
+    # requires a signed Firefox archive and must not accept this candidate.
+    manifest = json.dumps(info, indent=2, sort_keys=True)
+    print(manifest)
+    archive = out.parent / "mozilla-source-qualification.tar.gz"
+    with archive.open("xb") as f, tarfile.open(fileobj=f, mode="w:gz") as tar:
+        for path in sorted(out.rglob("*")):
+            if path.is_file():
+                tar.add(path, arcname=str(path.relative_to(out)), recursive=False)
+    (out.parent / (archive.name + ".sha256")).write_text(digest(archive) + "  " + archive.name + "\n")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", type=Path, required=True)
+    parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    package(parser.parse_args())
