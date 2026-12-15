@@ -52,3 +52,11 @@ Additional upstream sources:
 - https://github.com/actions/download-artifact/releases/tag/v8.0.2
 - https://source.firefox.dev/docs/security/nss/releases/nss_3_135.html
 - https://github.com/mozilla/neqo/releases/tag/v0.37.0
+
+The dependency-refresh workflow resolves exact target versions using Go's public
+checksum database and exports a reviewable patch for the root and consumer
+modules. It uses read-only repository permissions and never commits or merges
+changes automatically. Core and consumer tests run against the resolved graph.
+Core release, security and selected native workflows now use the updated GitHub
+checkout, setup-go and artifact actions where applicable. Remaining workflows
+and artifact interoperability still need review.

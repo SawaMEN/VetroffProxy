@@ -17,7 +17,7 @@ jobs:
       source: ${{ steps.resolve.outputs.source }}
       replace_commit: ${{ steps.resolve.outputs.replace_commit }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
       - name: Test native source cache selection without GitHub API access
@@ -54,8 +54,8 @@ jobs:
     needs: [request]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version: '1.27.5'
       - name: Validate source and release contract before packaging
@@ -81,8 +81,8 @@ jobs:
             arch: arm64
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version: '1.27.5'
       - name: Install NSS dependencies
@@ -143,13 +143,13 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/release_candidate.py --primary "$(find dist -name '*_nss.tar.gz')" --replica "$(find "$RUNNER_TEMP/release-repeat" -name '*_nss.tar.gz')" --upgrade "$(find "$RUNNER_TEMP/release-upgrade" -name '*_nss.tar.gz')" --version "$RELEASE_TAG" --commit "$GITHUB_SHA" --out "$RUNNER_TEMP/native-release-candidate.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: native-release-candidate-${{ matrix.arch }}
           path: ${{ runner.temp }}/native-release-candidate.json
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: nss-${{ matrix.arch }}-archive
           path: dist/*
@@ -170,7 +170,7 @@ jobs:
     outputs:
       run_id: ${{ steps.lookup.outputs.run_id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - name: Locate verified native runtime for unchanged Gecko inputs
         id: lookup
         env:
@@ -202,20 +202,20 @@ jobs:
     needs: [request, tun-host, tun-android]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version: '1.27.5'
           cache-dependency-path: host/tun/go.sum
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: vetroff-native-tun-windows
           path: tun-input/windows
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: vetroff-native-tun-macos
           path: tun-input/macos
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: vetroff-native-tun-android-arm64
           path: tun-input/android
@@ -228,7 +228,7 @@ jobs:
           wintun=$(cd host/tun && go mod download -json golang.zx2c4.com/wintun | python3 -c 'import json,sys; print(json.load(sys.stdin)["Dir"])')
           netipx=$(cd host/tun && go mod download -json go4.org/netipx | python3 -c 'import json,sys; print(json.load(sys.stdin)["Dir"])')
           python3 scripts/tun_release_assets.py --input tun-input --output tun-assets --version "$RELEASE_TAG" --commit "$GITHUB_SHA" --gvisor-license "$gvisor/LICENSE" --wintun-license "$wintun/LICENSE" --netipx-license "$netipx/LICENSE"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: tun-platform-release-assets
           path: tun-assets/*.zip
@@ -249,16 +249,16 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version: '1.27.5'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           path: dist
           pattern: nss-*-archive
           merge-multiple: true
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: vetroff-necko-linux-${{ matrix.arch }}
           path: necko-release
@@ -301,7 +301,7 @@ jobs:
           d['checks'] += ['native-NSS-SDK-transfers', 'seven-carrier-unified-CLI-SDK', 'native-SNI-SPKI-node-pins-TLS-H2-profile-gates']
           p.write_text(json.dumps(d, indent=2, sort_keys=True) + '\n')
           PYREPORT
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: unified-${{ matrix.arch }}-release-assets
           path: published/*
@@ -321,13 +321,13 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.2
         with:
           pattern: unified-*-release-assets
           merge-multiple: true
           path: dist
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: tun-platform-release-assets
           path: dist

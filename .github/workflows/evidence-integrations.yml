@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -33,7 +33,7 @@ jobs:
           set -euo pipefail
           python scripts/evidence_bundle.py --out "$RUNNER_TEMP/vetroff-audit-handoff.json"
           python -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["worktree_dirty"] is False; assert d["evidence"]["independent_security_audit"] == "not_provided"' "$RUNNER_TEMP/vetroff-audit-handoff.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: vetroff-audit-handoff
           path: ${{ runner.temp }}/vetroff-audit-handoff.json
@@ -47,10 +47,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version: '1.27.5'
           cache-dependency-path: integration/external/go.sum
@@ -76,7 +76,7 @@ jobs:
           set -euo pipefail
           python scripts/sdk_evidence.py --input "$RUNNER_TEMP/vetroff-sdk-events.jsonl" --out "$RUNNER_TEMP/vetroff-sdk-summary.json"
           python -c 'import json,sys; assert json.load(open(sys.argv[1]))["worktree_dirty"] is False' "$RUNNER_TEMP/vetroff-sdk-summary.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: external-sdk-${{ matrix.os }}
           path: ${{ runner.temp }}/vetroff-sdk-summary.json

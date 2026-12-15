@@ -20,10 +20,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version: '1.27.5'
       - name: Repeated codec lifecycle and combined scheduling matrix
@@ -34,7 +34,7 @@ jobs:
         run: go test -race -json ./internal/tunnel -run '^TestStableNativeBondModes$|^TestStage3TCPResetIsNotEOF$|^TestXHTTP' -count=1 -timeout=240s > stable-native.jsonl
       - name: Regression of duplex ingress exploration
         run: go test ./internal/bond -run '^TestAdaptiveBondHTTP2MultiIngressIntegrity$|^TestStableAdaptiveExploration' -count=100 -timeout=180s
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: stable-native-${{ matrix.os }}
@@ -45,17 +45,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version: '1.27.5'
       - name: Three-minute held XHTTP and smart adaptive Bond sessions
         env:
           VETROFF_STABLE_SECONDS: '180'
         run: go test -race -json ./internal/xhttp ./internal/bond -run '^TestStable.*Sustained$' -parallel=8 -count=1 -timeout=5m > stable-sustained.jsonl
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: stable-sustained
@@ -66,10 +66,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version: '1.27.5'
       - name: Install NSS build headers
@@ -78,7 +78,7 @@ jobs:
         env:
           VETROFF_STABLE_MATRIX: full
         run: go test -race -tags nss -json ./internal/tunnel -run '^TestStableNativeBondModesNSS$|^TestStage3TCPResetIsNotEOFWithNSS$|^TestXHTTPSettingsNSS$|^TestVerifiedSNIAndPinNSS$' -count=1 -timeout=240s > stable-nss.jsonl
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: stable-nss
