@@ -51,14 +51,19 @@ jobs:
           assert 'version = "0.16.1"' in text
           manifest.write_text(text.replace('version = "0.16.1"', 'version = "0.16.4"').replace('rust-version = "1.90"', 'rust-version = "1.95"'))
           PY
+          # Seed resolution with the release's own lock, not the current
+          # default branch of nss-rs (which no longer satisfies Neqo's range).
+          cp "$RUNNER_TEMP/neqo-upstream/Cargo.lock" "$RUNNER_TEMP/bridge-candidate/Cargo.lock"
           cd "$RUNNER_TEMP/bridge-candidate"
-          cargo +1.100.1 update
-          cargo +1.100.1 update -p nss-rs --precise "$NSS_RS_REV"
-          cargo +1.100.1 metadata --locked --format-version 1 > "$RUNNER_TEMP/mozilla-candidate/cargo-metadata.json"
+          cargo +1.100.1 metadata --format-version 1 > "$RUNNER_TEMP/mozilla-candidate/cargo-metadata.json"
+          cargo +1.100.1 metadata --locked --format-version 1 > /dev/null
           python3 - <<'PY'
           import os, pathlib, tomllib
           lock = tomllib.loads(pathlib.Path("Cargo.lock").read_text())
-          for package in lock["package"]:
+          packages = lock["package"]
+          for name in ("neqo-common", "neqo-http3", "neqo-transport", "nss-rs"):
+              assert sum(p["name"] == name for p in packages) == 1, name
+          for package in packages:
               if package["name"].startswith("neqo-"):
                   assert package["version"] == "0.37.0"
                   assert package["source"].endswith("#" + os.environ["NEQO_REV"])

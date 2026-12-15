@@ -100,3 +100,11 @@ Sources:
 - https://github.com/mozilla/neqo/blob/v0.37.0/Cargo.lock
 - https://bugzilla.mozilla.org/show_bug.cgi?id=2094831
 - https://developer.mozilla.org/en-US/docs/Mozilla/Firefox/Releases/162
+
+Candidate resolution follow-up: the first executed Mozilla refresh failed
+because the default nss-rs Git branch now contains version 0.17.0, which
+cannot satisfy Neqo v0.37.0's 0.16.4 dependency range. Seed the temporary
+bridge Cargo.lock from the verified upstream release, resolve only the new
+root graph, and verify exact revisions with locked metadata. The existing
+half-close patch did not apply to the new source; it requires separate review.
+No production Mozilla lock or source patch is changed by this step.
