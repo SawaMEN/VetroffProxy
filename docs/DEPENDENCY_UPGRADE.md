@@ -157,3 +157,15 @@ unqualified headers: a separately reviewed NSS/NSPR runtime is required.
 References:
 - https://source.firefox.dev/docs/security/nss/releases/nss_3_134.html
 - https://blog.mozilla.org/security/2026/08/10/updated-gpg-key-for-signing-firefox-and-thunderbird-releases/
+
+CI 49470359032 confirmed that signed Firefox 162.0 actually carries NSS
+3.134 and NSPR 4.40; that pair is rejected by the NSPR 4.41 qualification
+requirement. CI 49470093273 additionally found an upstream Rust fetch API
+change (request target now borrowed). The candidate compile workflow now
+builds standalone NSS 3.135 (08b07f30e0c1263a68c4206a1d4a8480c77b6513)
+and NSPR 4.41 from pinned upstream source tags, verifies pkg-config and
+actual runtime versions, and compiles/tests the temporary Rust bridge with
+the borrowed request target and previously verified Neqo patch. The
+standalone build is a compile/test candidate, not an approved replacement
+for the Firefox-based release runtime. Runtime packaging, license inventory,
+ABI and integration gates remain required; active release pins are unchanged.
