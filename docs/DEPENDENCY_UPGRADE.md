@@ -144,3 +144,16 @@ published primary and release signing subkey fingerprints, extracts the
 license from the verified archive, and checks NSS_GetVersion before build.
 The existing release lock is not changed. NSS 3.135 is a separate upgrade
 candidate. The existing NSPR header pin remains pending compatibility tests.
+
+NSS 3.134 release notes require NSPR 4.41 or newer. The existing NSPR 4.39
+headers are not qualified for the candidate. Verify NSS_GetVersion and
+PR_GetVersion from the signed archive itself before building; require an
+exact match to the candidate header pin. NSPR 4.41 headers are generated
+from upstream NSPR_4_41_RTM at 4bd7005e86c9f19f92aef21d1b6118771065f31c
+in the scratch runner. The Firefox 162.0 source tag
+(e1faf9f52600559fe0ac1366c4f05c58cf746cd7) reports NSPR 4.40, so the
+archive may fail this gate. If it does, do not mix the Firefox binary with
+unqualified headers: a separately reviewed NSS/NSPR runtime is required.
+References:
+- https://source.firefox.dev/docs/security/nss/releases/nss_3_134.html
+- https://blog.mozilla.org/security/2026/08/10/updated-gpg-key-for-signing-firefox-and-thunderbird-releases/

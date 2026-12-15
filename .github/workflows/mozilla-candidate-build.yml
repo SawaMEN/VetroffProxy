@@ -71,7 +71,22 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/candidate"
           python3 scripts/prepare_mozilla_candidate.py --out "$RUNNER_TEMP/mozilla-runtime-candidate"
-      - name: Build candidate against verified NSS runtime
+      - name: Prepare exact NSPR headers
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/nspr-upstream"
+          git init "$src"
+          git -C "$src" fetch --depth=1 https://github.com/mozilla/nspr refs/tags/NSPR_4_41_RTM
+          git -C "$src" checkout --detach FETCH_HEAD
+          test "$(git -C "$src" rev-parse HEAD)" = 4bd7005e86c9f19f92aef21d1b6118771065f31c
+          mkdir -p "$RUNNER_TEMP/nspr-build"
+          cd "$RUNNER_TEMP/nspr-build"
+          "$src/configure" --enable-64bit --prefix="$RUNNER_TEMP/nspr-install"
+          make -j2
+          make install
+          test -f "$RUNNER_TEMP/nspr-install/include/nspr/prinit.h"
+      - name: Build candidate against verified NSS and NSPR runtime
         run: |
           cd "$RUNNER_TEMP/candidate"
           python3 - <<'PY'
@@ -80,9 +95,13 @@ jobs:
           s = p.read_text()
           old = "Version: 3.130"
           assert s.count(old) == 1
-          p.write_text(s.replace(old, "Version: 3.134"))
+          s = s.replace(old, "Version: 3.134")
+          assert s.count("4.39") == 3
+          s = s.replace("4.39", "4.41")
+          s = s.replace('#define PR_VERSION  "4.41"', '#define PR_VERSION "4.41"')
+          p.write_text(s)
           PY
-          python3 scripts/build_neqo.py --mozilla-runtime "$RUNNER_TEMP/mozilla-runtime-candidate/runtime"
+          python3 scripts/build_neqo.py --mozilla-runtime "$RUNNER_TEMP/mozilla-runtime-candidate/runtime" --nspr-include "$RUNNER_TEMP/nspr-install/include/nspr"
       - name: Test Rust bridge
         run: |
           cd "$RUNNER_TEMP/candidate"
@@ -98,6 +117,7 @@ jobs:
             ${{ runner.temp }}/candidate/scripts/mozilla-runtime.lock.json
             ${{ runner.temp }}/mozilla-runtime-candidate/SHA256SUMS*
             ${{ runner.temp }}/mozilla-runtime-candidate/signer.txt
+            ${{ runner.temp }}/mozilla-runtime-candidate/runtime-versions.json
             ${{ runner.temp }}/candidate/rust/neqo-bridge/target/vetroff-build/provenance.json
           if-no-files-found: warn
           retention-days: 7

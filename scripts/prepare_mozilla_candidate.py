@@ -13,6 +13,7 @@ import mozilla_runtime
 
 FIREFOX = "162.0"
 NSS = "3.134"
+NSPR = "4.41"
 NSS_HEADERS = "72611a02c4348e03bccc684c32990b8c93497648"
 PRIMARY = "14F26682D0916CDD81E37B6D61B7B526D98F0353"
 SIGNER = "827E658608679618CD349F93678E455D76767AA3"
@@ -89,13 +90,25 @@ def main():
             raise ValueError("candidate license extraction failed")
         lock["license_sha256"] = hashlib.sha256(result.stdout).hexdigest()
         # Check the actual signed runtime, not a version label from the manifest.
-        probe = ("import ctypes; n=ctypes.CDLL('libnss3.so'); "
+        probe = ("import ctypes, json, pathlib, sys; "
+                 "p=pathlib.Path(sys.argv[1]); "
+                 "r=ctypes.CDLL(str(p/'libnspr4.so')); "
+                 "r.PR_GetVersion.restype=ctypes.c_char_p; "
+                 "n=ctypes.CDLL(str(p/'libnss3.so')); "
                  "n.NSS_GetVersion.restype=ctypes.c_char_p; "
-                 "print(n.NSS_GetVersion().decode())")
-        version = run("python3", "-c", probe, capture_output=True, text=True,
-                      env={**os.environ, "LD_LIBRARY_PATH": str(extracted / "lib")}).stdout.strip()
-        if version.split()[0] != NSS:
-            raise ValueError("candidate archive NSS version differs: " + version)
+                 "print(json.dumps({'nss': n.NSS_GetVersion().decode(), "
+                 "'nspr': r.PR_GetVersion().decode()}))")
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("LD_PRELOAD", "LD_AUDIT", "LD_LIBRARY_PATH")}
+        env["LD_LIBRARY_PATH"] = str(extracted / "lib")
+        versions = json.loads(run("python3", "-c", probe, extracted / "lib",
+                                  capture_output=True, text=True, env=env).stdout)
+        (out / "runtime-versions.json").write_text(json.dumps(versions, indent=2) + "\n")
+        print("Signed runtime versions:", versions, flush=True)
+        if versions["nss"].split()[0] != NSS:
+            raise ValueError("candidate archive NSS version differs")
+        if versions["nspr"].split()[0] != NSPR:
+            raise ValueError("candidate NSPR differs from required header pin " + NSPR)
         mozilla_runtime.LOCK.write_text(json.dumps(lock, indent=2) + "\n")
         mozilla_runtime.prepare("amd64", out / "runtime", archive)
         (out / "SHA256SUMS").write_bytes(sums.read_bytes())
