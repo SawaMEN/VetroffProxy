@@ -11,7 +11,7 @@
     "nsprpub/pr/include/prinit.h": "02036495d18ae11988bbf7a733072207eab065e8",
     "third_party/rust/neqo-http3/Cargo.toml": "875b4aac4594d634e9a233b0527596c18d9d70f4",
     "third_party/rust/neqo-common/Cargo.toml": "bb5b8c00dffa37207fc255e13663a6dc02256da7",
-    "third_party/rust/neqo-qpack/Cargo.toml": "e860ad7e794043f5d31826f6e0e7c36a7d8969",
+    "third_party/rust/neqo-qpack/Cargo.toml": "e860ad7e794043f5d31826f6a6e0e7c36a7d8969",
     "third_party/rust/neqo-transport/Cargo.toml": "ec2cba96eff8093610ef9a750cdd3af49acd78c8",
     "third_party/rust/neqo-udp/Cargo.toml": "0e2013bfde36cc661c3db885040bbf69f6876b51"
   }
