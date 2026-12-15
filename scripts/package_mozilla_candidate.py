@@ -136,7 +136,8 @@ def package(args):
                        ("rust/neqo-bridge/Cargo.toml", "Cargo.toml"),
                        ("rust/neqo-bridge/Cargo.lock", "Cargo.lock"),
                        ("scripts/neqo.lock.json", "neqo.lock.json"),
-                       (patch["path"], "neqo-source.patch")):
+                       (patch["path"], "neqo-source.patch"),
+                       ("rust/candidates/neqo-0.37.0/bridge-compatibility.patch", "bridge-compatibility.patch")):
         copy_regular(root / path, out / "build-inputs" / dest)
     env = dict(os.environ, GOOS="linux", GOARCH="amd64", GOAMD64="v1",
                CGO_ENABLED="1", GOWORK="off", GOFLAGS="")

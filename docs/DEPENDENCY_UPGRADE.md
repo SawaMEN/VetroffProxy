@@ -329,3 +329,14 @@ a locally built trusted artifact. The build entry point uses that explicit
 option. Add bounds, case-fold duplicate and executable-mode checks plus
 negative archive tests and shell syntax checking. Archive hashes are integrity
 checks, not signatures. The release publication gate is unchanged.
+
+CI 49620188412 passed the reusable build entry point, 11 build integrity
+and 3 archive tests, four Rust tests, selected Go native regressions and
+257-asset archive smoke check. Store the already tested project-side
+Neqo API/version compatibility changes as a reviewed patch in
+rust/candidates/neqo-0.37.0/bridge-compatibility.patch rather than changing
+Rust and Go source text through inline Python. The candidate builder checks
+patch applicability in its scratch source, packages the patch and validates
+it against the trusted checkout. The embedded Go inputs are also compared
+with the trusted checkout. The Firefox 158-specific runtime guards remain
+unchanged, and the standalone build remains qualification-only.

@@ -61,14 +61,10 @@ assert lock["source_patch"]["after_sha256"] == digest(target)
 dest = root / lock["source_patch"]["path"]
 dest.write_bytes(patch.read_bytes())
 lockpath.write_text(json.dumps(lock, indent=2) + "\n")
-api = root / "internal/neqo/api.go"
-text = api.read_text()
-import re
-for name, value in (("Version", lock["neqo_version"]), ("Revision", lock["neqo_commit"])):
-    text, n = re.subn(r'^const ' + name + r' = "[^"]+"$', 'const ' + name + ' = "' + value + '"', text, flags=re.M)
-    assert n == 1
-api.write_text(text)
 PY
+# Reviewed project-side API compatibility changes are tracked, not generated.
+git apply --check rust/candidates/neqo-0.37.0/bridge-compatibility.patch
+git apply rust/candidates/neqo-0.37.0/bridge-compatibility.patch
 
 printf '\n== %s ==\n' 'Build matched upstream NSS and NSPR from pinned source'
 set -euo pipefail
@@ -118,17 +114,6 @@ import json, os, pathlib, sys
 sys.path.insert(0, "scripts")
 import build_neqo
 root = pathlib.Path.cwd()
-src = root / "rust/neqo-bridge/src/lib.rs"
-text = src.read_text()
-old = "                (scheme, authority, path),"
-assert text.count(old) == 1
-text = text.replace(old, "                &(scheme, authority, path),")
-assert text.count('b"3.130"') == 1
-src.write_text(text.replace('b"3.130"', 'b"3.135"'))
-native = root / "internal/neqo/native.go"
-text = native.read_text()
-assert text.count("pinned NSS 3.130 runtime mismatch") == 1
-native.write_text(text.replace("pinned NSS 3.130 runtime mismatch", "pinned NSS 3.135 runtime mismatch"))
 lock = json.loads(build_neqo.LOCK.read_text())
 assert lock == json.loads((root / "scripts/standalone-native.lock.json").read_text())
 assert lock["nss_version"] == "3.135" and lock["nspr_version"] == "4.41"

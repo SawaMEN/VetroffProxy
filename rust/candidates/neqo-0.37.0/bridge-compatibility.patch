@@ -1,0 +1,47 @@
+diff --git a/internal/neqo/api.go b/internal/neqo/api.go
+--- a/internal/neqo/api.go
++++ b/internal/neqo/api.go
+@@ -10,8 +10,8 @@
+ 	"time"
+ )
+ 
+-const Version = "0.33.0"
+-const Revision = "1ec4c2a3ccd7ada264112d1b70b070381557d844"
++const Version = "0.37.0"
++const Revision = "7a57baeddeb3841819e8d591e8efd0e5f2bce380"
+ 
+ var ErrUnavailable = errors.New("Neqo unavailable: build on Linux amd64 with CGO and -tags nss,neqo after building the pinned Rust bridge")
+ var ErrCapacity = errors.New("Neqo connection or stream capacity reached")
+diff --git a/internal/neqo/native.go b/internal/neqo/native.go
+--- a/internal/neqo/native.go
++++ b/internal/neqo/native.go
+@@ -37,7 +37,7 @@
+ }
+ func checkABI() error {
+ 	if C.ftn_abi() != 2 || C.ftn_init() != 0 {
+-		return errors.New("Neqo ABI or pinned NSS 3.130 runtime mismatch")
++		return errors.New("Neqo ABI or pinned NSS 3.135 runtime mismatch")
+ 	}
+ 	return nil
+ }
+diff --git a/rust/neqo-bridge/src/lib.rs b/rust/neqo-bridge/src/lib.rs
+--- a/rust/neqo-bridge/src/lib.rs
++++ b/rust/neqo-bridge/src/lib.rs
+@@ -91,7 +91,7 @@
+ pub extern "C" fn ftn_init() -> i32 {
+     guarded(|| {
+         let version = unsafe { NSS_GetVersion() };
+-        if version.is_null() || unsafe { CStr::from_ptr(version) }.to_bytes() != b"3.130" {
++        if version.is_null() || unsafe { CStr::from_ptr(version) }.to_bytes() != b"3.135" {
+             return Err(());
+         };
+         nss::init().map_err(|_| ())?;
+@@ -414,7 +414,7 @@
+             e.client.fetch(
+                 Instant::now(),
+                 method,
+-                (scheme, authority, path),
++                &(scheme, authority, path),
+                 &headers,
+                 Priority::default(),
+             )

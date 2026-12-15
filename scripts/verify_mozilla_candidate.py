@@ -74,14 +74,18 @@ def verify(archive, checksum, expected_commit, *, smoke=False):
                     "THIRD_PARTY_NOTICES.txt", "licenses/nss.txt", "licenses/nspr.txt",
                     "rust-dependencies.json",
                     *("build-inputs/" + name for name in
-                      ("go.mod", "go.sum", "Cargo.toml", "Cargo.lock", "neqo.lock.json", "neqo-source.patch"))}
+                      ("go.mod", "go.sum", "Cargo.toml", "Cargo.lock", "neqo.lock.json",
+                       "neqo-source.patch", "bridge-compatibility.patch"))}
         if not required <= seen:
             raise ValueError("candidate assets missing")
         if read_json(root / "build-inputs/neqo.lock.json") != PINS:
             raise ValueError("embedded standalone dependency lock differs")
         if hashes["build-inputs/neqo-source.patch"] != PINS["source_patch"]["sha256"]:
             raise ValueError("embedded Neqo patch differs from trusted lock")
-        for filename in ("Cargo.toml", "Cargo.lock"):
+        for filename in ("go.mod", "go.sum"):
+            if hashes["build-inputs/" + filename] != digest(ROOT / filename):
+                raise ValueError("embedded Go input differs from trusted checkout")
+        for filename in ("Cargo.toml", "Cargo.lock", "bridge-compatibility.patch"):
             reference = ROOT / "rust/candidates" / ("neqo-" + PINS["neqo_version"]) / filename
             if hashes["build-inputs/" + filename] != digest(reference):
                 raise ValueError("embedded Cargo input differs from trusted candidate")
