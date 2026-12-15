@@ -57,3 +57,17 @@ Upstream references:
 The hybrid TLS group X25519MLKEM768 uses per-session key shares. Do not
 persist these as an extra static REALITY credential. No hybrid handshake is
 implemented by these helpers. Never log private seeds, keys or client secrets.
+
+## Identity configuration boundary
+
+ServerIdentity and ClientIdentity are separate, validated key-material types.
+GenerateIdentity creates a server key and one random ID, optionally with an
+ML-DSA-65 signature seed. ServerIdentity.Client derives public settings for
+an authorized ID without exporting the private key or private signature seed.
+Only full-length lowercase hexadecimal IDs are accepted; duplicate IDs and
+low-order X25519 public keys are rejected. These are internal data structures,
+not an enabled server configuration or a supported connection URI.
+
+The current upstream REALITY main branch requires Go 1.27; the VetroffProxy
+module declares Go 1.26.12. Do not silently bump the core toolchain or add an
+unreviewed upstream dependency. The handshake integration remains pending.
