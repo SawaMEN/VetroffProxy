@@ -9,7 +9,8 @@ if [[ $# != 1 ]]; then
 fi
 GITHUB_WORKSPACE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$GITHUB_WORKSPACE"
-test "$(uname -s)" = Linux && test "$(uname -m)" = x86_64
+test "$(uname -s)" = Linux
+test "$(uname -m)" = x86_64
 test -z "$(git status --porcelain --untracked-files=normal)"
 GITHUB_SHA="$(git rev-parse HEAD)"
 test "$(go env GOVERSION)" = go1.27.5
@@ -21,7 +22,7 @@ done
 mkdir -- "$1"
 RUNNER_TEMP="$(cd -- "$1" && pwd -P)"
 export RUNNER_TEMP GITHUB_WORKSPACE GITHUB_SHA
-unset LD_PRELOAD LD_AUDIT LD_LIBRARY_PATH CARGO_TARGET_DIR
+unset LD_PRELOAD LD_AUDIT LD_LIBRARY_PATH CARGO_TARGET_DIR PYTHONOPTIMIZE
 export LC_ALL=C
 printf '\n== %s ==\n' 'Stage candidate in temporary checkout'
 set -euo pipefail
@@ -179,6 +180,6 @@ unset NSS_DIR NSS_NO_PKG_CONFIG PKG_CONFIG_PATH
 epoch=$(git -C "$GITHUB_WORKSPACE" show -s --format=%ct HEAD)
 go build -mod=readonly -trimpath -buildvcs=false -tags nss,neqo,mozilla -ldflags "-X github.com/SawaMEN/VetroffProxy/internal/buildinfo.Commit=$GITHUB_SHA" -o "$RUNNER_TEMP/vetroff-candidate" ./cmd/vetroff
 python3 scripts/package_mozilla_candidate.py --source "$RUNNER_TEMP/mozilla-source" --binary "$RUNNER_TEMP/vetroff-candidate" --out "$RUNNER_TEMP/mozilla-qualification" --rust-inventory "$RUNNER_TEMP/candidate-rust-inventory" --commit "$GITHUB_SHA" --epoch "$epoch"
-python3 scripts/verify_mozilla_candidate.py --archive "$RUNNER_TEMP/mozilla-source-qualification.tar.gz" --checksum "$RUNNER_TEMP/mozilla-source-qualification.tar.gz.sha256" --commit "$GITHUB_SHA"
+python3 scripts/verify_mozilla_candidate.py --archive "$RUNNER_TEMP/mozilla-source-qualification.tar.gz" --checksum "$RUNNER_TEMP/mozilla-source-qualification.tar.gz.sha256" --commit "$GITHUB_SHA" --smoke
 
 printf '\nQualification archive: %s\n' "$RUNNER_TEMP/mozilla-source-qualification.tar.gz"

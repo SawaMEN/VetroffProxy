@@ -321,3 +321,11 @@ directory, uses a private Cargo home and performs the existing patch,
 source, library, Rust, Go and archive verification steps. It neither edits
 the checkout nor publishes a release. The previous Firefox release builder
 is unchanged. This refactor requires its own CI result before promotion.
+
+CI 49618283172 passed the independent standalone lock checks. The new
+qualification verifier defaults to offline validation and never invokes ldd
+or the packaged executable unless the caller explicitly selects --smoke for
+a locally built trusted artifact. The build entry point uses that explicit
+option. Add bounds, case-fold duplicate and executable-mode checks plus
+negative archive tests and shell syntax checking. Archive hashes are integrity
+checks, not signatures. The release publication gate is unchanged.

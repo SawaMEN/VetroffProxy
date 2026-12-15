@@ -12,6 +12,7 @@ on:
       - 'scripts/build_standalone_mozilla.sh'
       - 'scripts/release.py'
       - 'scripts/verify_mozilla_candidate.py'
+      - 'scripts/test_verify_mozilla_candidate.py'
       - 'scripts/build_neqo.py'
       - 'scripts/test_build_neqo.py'
       - 'rust/patches/neqo-0.37.0-classic-connect-half-close.patch'
@@ -36,7 +37,10 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install 1.100.1 --profile minimal
       - name: Test build integrity and license inventory
-        run: python3 -m unittest discover -s scripts -p test_build_neqo.py -v
+        run: |
+          python3 -m unittest discover -s scripts -p test_build_neqo.py -v
+          python3 -m unittest discover -s scripts -p test_verify_mozilla_candidate.py -v
+          bash -n scripts/build_standalone_mozilla.sh
       - name: Build and verify standalone Mozilla qualification bundle
         shell: bash
         run: bash scripts/build_standalone_mozilla.sh "$RUNNER_TEMP/standalone-build"
