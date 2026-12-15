@@ -103,7 +103,7 @@ jobs:
             android-necko/mozconfig
           if-no-files-found: error
       - name: Restore pinned Gecko Gradle dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6.1.0
         with:
           path: |
             gradle-necko/caches/modules-2
