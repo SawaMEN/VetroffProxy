@@ -124,3 +124,14 @@ review artifacts, not active Cargo inputs. The existing native lock remains
 unchanged until the candidate compiles and passes runtime tests. The candidate
 build workflow checks the existing pinned NSS runtime first; a successful
 build against NSS 3.130 does not qualify NSS 3.135 or any new Firefox runtime.
+
+Android native integration follow-up: the previously hard-coded module run
+47553833180 no longer has the required unexpired artifact. Default module
+selection now uses the matching event and exact source revision; the source
+producer runs the baseline profile for automatic push/PR builds and its
+main-branch paths cover the integration consumer's inputs. Compact and lite
+profiles remain available through explicit dispatch. The existing successful
+run, artifact availability, module hash and AAR verification checks remain
+mandatory. Checkout and artifact actions in these three workflows use the
+same versions as the upgraded core workflows. No Android app source or
+runtime version is changed by this CI correction.

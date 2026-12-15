@@ -30,7 +30,7 @@ on:
         description: 'Successful pinned module-enabled native build'
         required: false
         type: string
-        default: '47553833180'
+        default: 'auto'
       tun_run_id:
         description: 'Successful native TUN AAR build'
         required: false
@@ -48,12 +48,12 @@ jobs:
     env:
       PR_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
       NATIVE_INPUT_EVENT: ${{ github.event_name == 'pull_request' && 'pull_request' || 'push' }}
-      # Verified schema-2 native build. Exact source/module digest checks
-      # remain mandatory; choose auto when rebuilding the module.
-      MODULE_RUN_ID: ${{ inputs.module_run_id || '47553833180' }}
+      # Default to a fresh same-revision baseline. Explicit run IDs are
+      # still supported, with mandatory source/module digest verification.
+      MODULE_RUN_ID: ${{ inputs.module_run_id || 'auto' }}
       TUN_RUN_ID: ${{ inputs.tun_run_id || 'auto' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-java@v4
@@ -68,21 +68,21 @@ jobs:
         run: |
           bash scripts/select_necko_android_input.sh necko-android-experiment.yml "$MODULE_RUN_ID" MODULE_RUN_ID
           bash scripts/select_necko_android_input.sh android-tun.yml "$TUN_RUN_ID" TUN_RUN_ID
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: android-necko-geckoview-module-unqualified
           run-id: ${{ env.MODULE_RUN_ID }}
           repository: ${{ github.repository }}
           github-token: ${{ github.token }}
           path: build/integration/gecko
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: android-necko-build-provenance
           run-id: ${{ env.MODULE_RUN_ID }}
           repository: ${{ github.repository }}
           github-token: ${{ github.token }}
           path: build/integration/provenance
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: vetroff-native-tun-android-arm64
           run-id: ${{ env.TUN_RUN_ID }}
@@ -150,7 +150,7 @@ jobs:
             -cp "$CP:$ROOT/dist/vetroff-necko-integration-experimental.jar" \
             -d "$ROOT/consumer" android/necko-integration/consumer-smoke/IntegratedApiSmoke.java
           (cd "$ROOT/dist" && sha256sum *.jar > SHA256SUMS)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: vetroff-necko-integration-experimental
           path: build/integration/dist/

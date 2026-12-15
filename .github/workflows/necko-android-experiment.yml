@@ -7,6 +7,15 @@ on:
       - 'scripts/build_necko_android.py'
       - 'scripts/test_build_necko_android.py'
       - '.github/workflows/necko-android-experiment.yml'
+      - 'scripts/select_necko_android_input.sh'
+      - 'host/tun/**'
+      - 'scripts/export_necko_module.py'
+      - 'experiments/firefox-necko/client.js'
+      - 'android/necko-integration/**'
+      - 'android/necko-host/**'
+      - 'scripts/check_necko_smoke_module.py'
+      - 'scripts/test_check_necko_smoke_module.py'
+      - '.github/workflows/necko-android-integration.yml'
   pull_request:
     paths:
       - 'android/necko-host/**'
@@ -37,8 +46,9 @@ permissions:
   contents: read
 
 concurrency:
-  # Profile-specific groups keep the running compact experiment independent.
-  group: necko-android-${{ github.ref }}-${{ inputs.profile || (github.event_name == 'push' && 'lite' || 'baseline') }}
+  # Default baseline supplies same-revision integration inputs on push and PR.
+  # Compact and lite remain available through explicit workflow dispatch.
+  group: necko-android-${{ github.ref }}-${{ inputs.profile || 'baseline' }}
   cancel-in-progress: true
 
 jobs:
@@ -46,13 +56,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
-      BUILD_PROFILE: ${{ inputs.profile || (github.event_name == 'push' && 'lite' || 'baseline') }}
+      BUILD_PROFILE: ${{ inputs.profile || 'baseline' }}
       MOZBUILD_STATE_PATH: ${{ github.workspace }}/mozbuild-android
       MACH_BUILD_PYTHON_NATIVE_PACKAGE_SOURCE: pip
       GRADLE_FLAGS: '--stacktrace --console=plain'
       GRADLE_USER_HOME: ${{ github.workspace }}/gradle-necko
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           path: vetroff
           persist-credentials: false
@@ -74,7 +84,7 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc
           df -h .
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           repository: mozilla-firefox/firefox
           ref: ${{ steps.lock.outputs.revision }}
@@ -85,7 +95,7 @@ jobs:
         working-directory: vetroff
         run: python3 scripts/build_necko_android.py --source ../gecko --out ../android-necko --prepare-only --include-runtime-module --profile "$BUILD_PROFILE"
       - name: Preserve source preparation evidence
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: android-necko-source-preparation
           path: |
@@ -123,7 +133,7 @@ jobs:
           } > android-necko/build-environment.txt 2>&1
       - name: Preserve Gradle failure diagnostics
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: android-necko-native-build-diagnostics
           path: |
@@ -134,7 +144,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Preserve experimental AAR (not an Android Vetroff runtime)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: ${{ env.BUILD_PROFILE == 'lite' && 'android-necko-geckoview-lite-unqualified' || (env.BUILD_PROFILE == 'compact' && 'android-necko-geckoview-compact-unqualified' || 'android-necko-geckoview-module-unqualified') }}
           path: android-necko/geckoview-android-arm64.aar
@@ -142,7 +152,7 @@ jobs:
           retention-days: 7
       - name: Preserve last successful build stage
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: ${{ env.BUILD_PROFILE == 'lite' && 'android-necko-lite-provenance' || (env.BUILD_PROFILE == 'compact' && 'android-necko-compact-provenance' || 'android-necko-build-provenance') }}
           path: |

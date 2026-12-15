@@ -48,8 +48,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: host/tun/go.mod
           cache: true
@@ -141,7 +141,7 @@ jobs:
             -cp "dist/classes.jar:dist/vetroff-tun-host.jar:$ANDROID_HOME/platforms/android-28/android.jar" \
             -d "$API_TEST" consumer-smoke/AndroidSessionApiSmoke.java
           (cd dist && sha256sum vetroff-tun-android-arm64.aar vetroff-tun-host.jar > SHA256SUMS)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: vetroff-native-tun-android-arm64
           path: |
