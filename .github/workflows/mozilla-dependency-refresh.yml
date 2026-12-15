@@ -1,0 +1,85 @@
+name: Verify Mozilla dependency candidates
+on:
+  push:
+    branches:
+      - upgrade/current-components
+    paths:
+      - '.github/workflows/mozilla-dependency-refresh.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NEQO_REV: 7a57baeddeb3841819e8d591e8efd0e5f2bce380
+      NSS_RS_REV: 891693f4eec31c81d3024b73e892ab1c09b3a7b0
+      CARGO_HOME: ${{ runner.temp }}/mozilla-cargo
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Check upstream source and resolve candidate Cargo lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/mozilla-candidate"
+          git init "$RUNNER_TEMP/neqo-upstream"
+          git -C "$RUNNER_TEMP/neqo-upstream" fetch --depth=1 https://github.com/mozilla/neqo refs/tags/v0.37.0
+          git -C "$RUNNER_TEMP/neqo-upstream" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/neqo-upstream" rev-parse HEAD)" = "$NEQO_REV"
+          cp -a rust/neqo-bridge "$RUNNER_TEMP/bridge-candidate"
+          python3 - <<'PY'
+          import os, pathlib, tomllib
+          p = pathlib.Path(os.environ["RUNNER_TEMP"])
+          upstream = tomllib.loads((p / "neqo-upstream/Cargo.toml").read_text())
+          lock = tomllib.loads((p / "neqo-upstream/Cargo.lock").read_text())
+          assert upstream["workspace"]["package"]["version"] == "0.37.0"
+          nss = [x for x in lock["package"] if x["name"] == "nss-rs"]
+          assert len(nss) == 1 and nss[0]["version"] == "0.16.4"
+          assert nss[0]["source"].endswith("#" + os.environ["NSS_RS_REV"])
+          manifest = p / "bridge-candidate/Cargo.toml"
+          text = manifest.read_text()
+          import re
+          text, count = re.subn(r'rev = "[0-9a-f]{40}"', 'rev = "' + os.environ["NEQO_REV"] + '"', text)
+          assert count == 3
+          assert 'version = "0.16.1"' in text
+          manifest.write_text(text.replace('version = "0.16.1"', 'version = "0.16.4"').replace('rust-version = "1.90"', 'rust-version = "1.95"'))
+          PY
+          cd "$RUNNER_TEMP/bridge-candidate"
+          cargo +1.100.1 update
+          cargo +1.100.1 update -p nss-rs --precise "$NSS_RS_REV"
+          cargo +1.100.1 metadata --locked --format-version 1 > "$RUNNER_TEMP/mozilla-candidate/cargo-metadata.json"
+          python3 - <<'PY'
+          import os, pathlib, tomllib
+          lock = tomllib.loads(pathlib.Path("Cargo.lock").read_text())
+          for package in lock["package"]:
+              if package["name"].startswith("neqo-"):
+                  assert package["version"] == "0.37.0"
+                  assert package["source"].endswith("#" + os.environ["NEQO_REV"])
+              if package["name"] == "nss-rs":
+                  assert package["version"] == "0.16.4"
+                  assert package["source"].endswith("#" + os.environ["NSS_RS_REV"])
+          PY
+          cp Cargo.toml Cargo.lock "$RUNNER_TEMP/mozilla-candidate/"
+      - name: Check existing patch applicability without modifying upstream
+        shell: bash
+        run: |
+          set -eu
+          if git -C "$RUNNER_TEMP/neqo-upstream" apply --check "$GITHUB_WORKSPACE/rust/patches/neqo-classic-connect-half-close.patch" > "$RUNNER_TEMP/mozilla-candidate/patch-check.txt" 2>&1; then
+            echo "Existing patch applies; review and recompute source hashes before use." >> "$RUNNER_TEMP/mozilla-candidate/patch-check.txt"
+          else
+            echo "Existing patch requires review against new upstream." >> "$RUNNER_TEMP/mozilla-candidate/patch-check.txt"
+          fi
+          cat "$RUNNER_TEMP/mozilla-candidate/patch-check.txt"
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: mozilla-dependency-candidates
+          path: ${{ runner.temp }}/mozilla-candidate/
+          if-no-files-found: error
+          retention-days: 7

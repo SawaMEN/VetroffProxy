@@ -78,3 +78,25 @@ The independent HTTP/3 reverse-half-close fixture explicitly flushes the 200
 response before writing or finishing the hijacked stream, as required by
 quic-go v0.66.0. Tests for absent and explicit false/true HTTP/3 settings
 use the upstream -1 sentinel. Existing half-close acceptance criteria remain.
+
+## Mozilla candidate resolution (not deployed)
+
+Neqo v0.37.0 resolves to commit 7a57baeddeb3841819e8d591e8efd0e5f2bce380.
+Its upstream Cargo.lock uses nss-rs 0.16.4, commit
+891693f4eec31c81d3024b73e892ab1c09b3a7b0, and its minimum Rust is 1.95.
+The current Rust 1.100.1 is sufficient for that requirement. A read-only CI
+workflow generates a candidate Cargo manifest and lock in a temporary directory,
+checks upstream revisions and reports applicability of the existing patch.
+It does not replace the runtime lock or certify a working native build.
+
+Firefox 162 is the current stable release series; NSS 3.135 is associated
+with Firefox 163 development. Do not equate the newest NSS source revision
+with a verified compatible stable Firefox binary archive. Review the Firefox
+release archive, signed checksum manifest, NSS header revision, runtime library
+inventory and license digest as one set before replacing the native lock.
+
+Sources:
+- https://github.com/mozilla/neqo/releases/tag/v0.37.0
+- https://github.com/mozilla/neqo/blob/v0.37.0/Cargo.lock
+- https://bugzilla.mozilla.org/show_bug.cgi?id=2094831
+- https://developer.mozilla.org/en-US/docs/Mozilla/Firefox/Releases/162
