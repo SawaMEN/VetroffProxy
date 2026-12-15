@@ -171,6 +171,11 @@ func reverseProxy(t *testing.T, mode string, payload, response []byte, result ch
 		}
 		stream := w.(http3.HTTPStreamer).HTTPStream()
 		stream.SetDeadline(time.Now().Add(10 * time.Second))
+		w.WriteHeader(http.StatusOK)
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			reportReverseResult(result, err)
+			return
+		}
 		if len(response) > 0 {
 			if _, err := stream.Write(response); err != nil {
 				reportReverseResult(result, err)

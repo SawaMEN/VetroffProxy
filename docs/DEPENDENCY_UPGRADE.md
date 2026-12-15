@@ -73,3 +73,8 @@ and exposes optional HTTP/3 SETTINGS as int64 values with -1 meaning absent.
 The existing loopback diagnostic consumers are updated for this API. The wire
 capture's existing boolean JSON fields remain boolean; absent settings remain
 omitted. No new capture features or changes to the protocol's wire format.
+
+The independent HTTP/3 reverse-half-close fixture explicitly flushes the 200
+response before writing or finishing the hijacked stream, as required by
+quic-go v0.66.0. Tests for absent and explicit false/true HTTP/3 settings
+use the upstream -1 sentinel. Existing half-close acceptance criteria remain.
