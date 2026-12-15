@@ -16,7 +16,7 @@ jobs:
   harness-validation:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - name: Check stage-8 offline harness invariants
         run: python3 -m unittest discover -s scripts -p test_field_h2_h3.py -v
 
@@ -24,8 +24,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version: '1.26.11'
       - name: Install pinned runtime build tools
@@ -87,7 +87,7 @@ jobs:
           cp "$work/stage8-loopback.json" stage8-ci-output/report.json
           # Do not export the private CA/key, passwords, or raw process logs.
       - name: Upload laboratory results (NOT independent field data)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: stage8-h2-h3-loopback-only
           path: stage8-ci-output/report.json

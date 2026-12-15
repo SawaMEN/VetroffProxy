@@ -16,7 +16,7 @@ jobs:
   historical-audit:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - name: Validate conservative evidence classification
         run: python3 -m unittest discover -s scripts -p test_fingerprint_audit.py -v
       - name: Compare historical Firefox 158 and pre-stage-3 VetroffProxy NSS
@@ -27,7 +27,7 @@ jobs:
             --firefox docs/measurements/2026-10-18/firefox-158-linux.json \
             --vetroff docs/measurements/2026-10-19/nss-firefox158-page.json \
             --out stage10-report/historical-audit.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: stage10-historical-ff158-nss-prestage3-not-naive
           path: stage10-report/historical-audit.json
@@ -37,8 +37,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version: '1.26.11'
       - name: Install pinned Mozilla NSS and Neqo dependencies
@@ -70,7 +70,7 @@ jobs:
             --firefox docs/measurements/2026-10-18/firefox-158-linux.json \
             --vetroff stage10-report/current-nss-h2.json \
             --out stage10-report/current-nss-vs-historical-firefox.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: stage10-current-nss-h2-vs-historical-firefox-not-naive
           path: stage10-report/

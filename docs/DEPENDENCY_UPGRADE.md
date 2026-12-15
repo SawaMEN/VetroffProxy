@@ -169,3 +169,15 @@ the borrowed request target and previously verified Neqo patch. The
 standalone build is a compile/test candidate, not an approved replacement
 for the Firefox-based release runtime. Runtime packaging, license inventory,
 ABI and integration gates remain required; active release pins are unchanged.
+
+## Workflow dependency refresh
+
+The 46 workflow files were reviewed for version-tagged first-party actions.
+Standardize checkout v7.0.1, setup-go v7.1.0, upload-artifact v7.0.2,
+download-artifact v8.0.2, cache v6.1.0, setup-java v6.3.0, setup-python
+v7.1.0, setup-node v7.2.0 and github-script v9.0.0 wherever already used.
+Preserve SHA-pinned actions, permissions, test commands, and artifact
+verification. CI compatibility is still pending. Native toolchain candidates
+remain independent. Android NDK r30 is the current LTS target; the active r27d
+pin must be changed only after validating the exact SDK package and native
+builds. No changes to application code or panel integration.
