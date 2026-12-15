@@ -14,6 +14,13 @@ COMMIT = "a" * 40
 
 
 class MozillaReleaseVerifyContracts(unittest.TestCase):
+    def test_trusted_native_pins_match_active_locks(self):
+        native, runtime = release.trusted_native_pins()
+        self.assertEqual(native["rust_toolchain"], "1.100.1")
+        self.assertEqual(native["nss_version"], runtime["nss_version"])
+        self.assertEqual(len(native["neqo_commit"]), 40)
+        self.assertIn("libnss3.so", runtime["libraries"])
+
     def make(self, path, *, tamper=False, member_name="LICENSE"):
         filename = f"vetroff_{TAG[1:]}_linux_amd64_mozilla.tar.gz"
         archive = path / filename

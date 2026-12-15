@@ -276,3 +276,13 @@ conditions, version-request gate, signed-Firefox release verifier and active
 NSS/Neqo versions are unchanged. The new candidate remains explicitly
 non-release, pending the latest full archive CI and a separately verified
 release-format migration. No release request or tag is created here.
+
+CI 49612342369 passed the complete source qualification archive check (257
+assets, 84 Rust packages, Mozilla flavor). Fix the existing production
+Mozilla offline verifier's obsolete Rust 1.99.1 literal by reading dependency
+versions and revision from the trusted verifier checkout's native lock, never
+from archive metadata. Also compare the embedded native provenance and
+Firefox archive/source hashes, URL pins, exact library inventory and license
+hash to trusted locks. Keep the existing Firefox release schema unchanged.
+The candidate archive is still explicitly not a production release; no
+publication or active native dependency migration is performed here.

@@ -134,7 +134,7 @@ def package(argv):
         append_asset(files, 'rust-dependencies.json', dependency_manifest)
         append_asset(files, 'vetroff', required_bytes(executable))
         notices = files['THIRD_PARTY_NOTICES.txt'].decode()
-        notices += ('Pinned Neqo 0.33.0 / Rust dependencies: rust-dependencies.json, '
+        notices += (f'Pinned Neqo {lock["neqo_version"]} / Rust dependencies: rust-dependencies.json, '
                     'neqo-provenance.json and licenses/Rust-*.txt (mapped by rust-license-index.json).\n')
         files['THIRD_PARTY_NOTICES.txt'] = notices.encode()
         asset_hashes = {name: hashlib.sha256(content).hexdigest()

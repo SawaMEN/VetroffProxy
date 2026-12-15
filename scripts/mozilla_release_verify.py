@@ -24,6 +24,16 @@ from release_verify import (
 SHA = re.compile(r"[0-9a-f]{64}\Z")
 COMMIT = re.compile(r"[0-9a-f]{40}\Z")
 MAX_FILES = 1024
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def trusted_native_pins():
+    """Read expected dependencies from the trusted verifier checkout only."""
+    native = read_json_bytes((ROOT / "scripts/neqo.lock.json").read_bytes())
+    runtime = read_json_bytes((ROOT / "scripts/mozilla-runtime.lock.json").read_bytes())
+    if native.get("nss_version") != runtime.get("nss_version"):
+        raise ValueError("trusted native locks disagree")
+    return native, runtime
 REQUIRED = {
     "vetroff", "build.json", "LICENSE", "THIRD_PARTY_NOTICES.txt",
     "mozilla-runtime.json", "neqo-provenance.json",
@@ -131,13 +141,16 @@ def validate_bundle(archive: Path, metadata: Path, tag: str, commit: str) -> dic
     contract = read_json_bytes((Path(__file__).resolve().parents[1] / "integration/contract.json").read_bytes())
     if not same_json(documents.get("integration.json"), contract):
         raise ValueError("embedded integration contract mismatch")
+    native_lock, runtime_lock = trusted_native_pins()
     source_fields = {
         "product": "protocol-core", "integration_schema": 1,
         "schema": 1, "version": tag, "commit": commit,
         "target": "linux/amd64/mozilla", "engine": "mozilla",
         "build_flavor": "mozilla", "protocol_draft": "vetroff-draft-0",
-        "nss_version": "3.130", "neqo_version": "0.33.0",
-        "rust_toolchain": "1.99.1",
+        "nss_version": native_lock["nss_version"],
+        "neqo_version": native_lock["neqo_version"],
+        "neqo_revision": native_lock["neqo_commit"],
+        "rust_toolchain": native_lock["rust_toolchain"],
         "experimental": True, "native_compiled": True,
         "tests_run": False, "binary_executed": False,
     }
@@ -159,8 +172,19 @@ def validate_bundle(archive: Path, metadata: Path, tag: str, commit: str) -> dic
     mozilla = runtime.get("mozilla")
     if not isinstance(mozilla, dict) or not same_json(mozilla, documents["mozilla-runtime.json"]):
         raise ValueError("Mozilla provenance mismatch")
+    expected_runtime = {
+        "firefox_version": runtime_lock["firefox_version"],
+        "nss_version": runtime_lock["nss_version"],
+        "archive_sha256": runtime_lock["archives"]["amd64"]["sha256"],
+        "source_sha256": runtime_lock["source"]["sha256"],
+        "archive_url": runtime_lock["base_url"] + runtime_lock["archives"]["amd64"]["path"],
+        "source_url": runtime_lock["base_url"] + runtime_lock["source"]["path"],
+    }
+    for key, value in expected_runtime.items():
+        if mozilla.get(key) != value:
+            raise ValueError("Mozilla runtime differs from trusted lock: " + key)
     libraries = mozilla.get("libraries")
-    if not isinstance(libraries, dict) or "libnss3.so" not in libraries:
+    if not isinstance(libraries, dict) or set(libraries) != set(runtime_lock["libraries"]):
         raise ValueError("missing bundled NSS libraries")
     if {f"lib/{name}" for name in libraries} != {name for name in hashes if name.startswith("lib/")}:
         raise ValueError("unexpected/missing dynamic libraries")
@@ -170,8 +194,10 @@ def validate_bundle(archive: Path, metadata: Path, tag: str, commit: str) -> dic
         raise ValueError("Neqo provenance checksum mismatch")
     if hashes["rust-dependencies.json"] != runtime.get("rust_dependencies_sha256"):
         raise ValueError("Rust dependencies checksum mismatch")
-    if documents["neqo-provenance.json"].get("neqo_version") != "0.33.0":
-        raise ValueError("Neqo dependency version mismatch")
+    if not same_json(documents["neqo-provenance.json"], native_lock):
+        raise ValueError("Neqo provenance differs from trusted lock")
+    if hashes.get("licenses/Mozilla-about-license.html") != runtime_lock["license_sha256"]:
+        raise ValueError("Mozilla license digest differs from trusted lock")
     license_index = documents["rust-license-index.json"]
     entries = license_index.get("entries") if isinstance(license_index, dict) else None
     if (not isinstance(entries, dict) or not entries
