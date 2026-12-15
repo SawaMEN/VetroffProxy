@@ -10,6 +10,8 @@ import shutil
 import subprocess
 import tarfile
 
+from release_verify import safe_name
+
 NSS_REV = "08b07f30e0c1263a68c4206a1d4a8480c77b6513"
 NSPR_REV = "4bd7005e86c9f19f92aef21d1b6118771065f31c"
 NEQO_REV = "7a57baeddeb3841819e8d591e8efd0e5f2bce380"
@@ -83,7 +85,29 @@ def package(args):
         sidecar = lib / (name.removesuffix(".so") + ".chk")
         if sidecar.exists():
             copy_regular(sidecar, out / "lib" / sidecar.name)
-    files = {str(p.relative_to(out)): digest(p) for p in sorted(out.rglob("*")) if p.is_file()}
+    inventory = args.rust_inventory.resolve()
+    manifest = json.loads((inventory / "rust-dependencies.json").read_text())
+    if manifest.get("schema") != 1 or not manifest.get("packages"):
+        raise ValueError("missing Rust dependency inventory")
+    expected = set()
+    for package in manifest["packages"]:
+        name = package["name"] + "-" + package["version"]
+        safe_name(name)
+        if name in expected:
+            raise ValueError("duplicate Rust package identity: " + name)
+        expected.add(name)
+        base = inventory / "licenses" / name
+        entries = sorted(base.iterdir())
+        if not entries or not any(p.name.upper().startswith(("LICENSE", "COPYING", "NOTICE")) for p in entries):
+            raise ValueError("missing Rust license files for " + name)
+        for path in entries:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > 2 * 1024 * 1024:
+                raise ValueError("unsafe Rust license entry")
+            dest = safe_name("licenses/rust/" + name + "/" + path.name)
+            copy_regular(path, out / dest)
+    copy_regular(inventory / "rust-dependencies.json", out / "rust-dependencies.json")
+    files = {safe_name(str(p.relative_to(out))): digest(p)
+             for p in sorted(out.rglob("*")) if p.is_file()}
     info = {"schema": 1, "qualification_only": True, "published": False,
             "nss": {"version": "3.135", "commit": NSS_REV},
             "nspr": {"version": "4.41", "commit": NSPR_REV},
@@ -120,4 +144,5 @@ if __name__ == "__main__":
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--rust-inventory", type=Path, required=True)
     package(parser.parse_args())

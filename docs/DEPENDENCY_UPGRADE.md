@@ -236,3 +236,12 @@ not the existing signed-Firefox release schema. Full Cargo license inventory,
 release verification schema migration, packaged runtime tests and release
 qualification remain required before replacing the active Mozilla runtime.
 No release is published by this workflow.
+
+CI 49599148480 passed the standalone dependency closure and generated a
+qualification artifact (16907763503, 13,929,178 bytes). Next, export the locked
+Rust dependency inventory using the existing license collector, include each
+package's license files in the candidate archive, and verify the full archive
+inventory and SHA-256 after fresh extraction. Run only the packaged executable's
+version command with a sanitized library environment and compare the reported
+NSS, Neqo and build commit to the expected values. This remains a qualification
+artifact; it does not migrate the release schema or change active pins.
