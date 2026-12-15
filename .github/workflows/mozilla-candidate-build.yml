@@ -1,0 +1,84 @@
+name: Compile Mozilla bridge candidate
+on:
+  push:
+    branches:
+      - upgrade/current-components
+    paths:
+      - '.github/workflows/mozilla-candidate-build.yml'
+      - 'rust/candidates/neqo-0.37.0/**'
+      - 'rust/patches/neqo-0.37.0-classic-connect-half-close.patch'
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install build tools
+        run: sudo apt-get update -qq && sudo apt-get install -y pkg-config libclang-dev gcc g++ binutils
+      - name: Install Rust
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Stage candidate in temporary checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/candidate"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/candidate"
+          cd "$RUNNER_TEMP/candidate"
+          cp rust/candidates/neqo-0.37.0/Cargo.toml rust/candidates/neqo-0.37.0/Cargo.lock rust/neqo-bridge/
+          git init "$RUNNER_TEMP/upstream"
+          git -C "$RUNNER_TEMP/upstream" fetch --depth=1 https://github.com/mozilla/neqo refs/tags/v0.37.0
+          git -C "$RUNNER_TEMP/upstream" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/upstream" rev-parse HEAD)" = 7a57baeddeb3841819e8d591e8efd0e5f2bce380
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, subprocess
+          root = pathlib.Path.cwd()
+          src = pathlib.Path(os.environ["RUNNER_TEMP"]) / "upstream"
+          path = "neqo-http3/src/connection.rs"
+          patch = root / "rust/patches/neqo-0.37.0-classic-connect-half-close.patch"
+          target = src / path
+          digest = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
+          before = digest(target)
+          subprocess.run(["git", "-C", str(src), "apply", "--check", str(patch)], check=True)
+          subprocess.run(["git", "-C", str(src), "apply", str(patch)], check=True)
+          subprocess.run(["git", "-C", str(src), "diff", "--check"], check=True)
+          lockpath = root / "scripts/neqo.lock.json"
+          lock = json.loads(lockpath.read_text())
+          lock.update(neqo_version="0.37.0", neqo_commit="7a57baeddeb3841819e8d591e8efd0e5f2bce380", nss_rs_version="0.16.4", nss_rs_commit="891693f4eec31c81d3024b73e892ab1c09b3a7b0")
+          # The existing validator expects this path. Only the scratch checkout changes.
+          dest = root / lock["source_patch"]["path"]
+          dest.write_bytes(patch.read_bytes())
+          lock["source_patch"].update(sha256=digest(dest), before_sha256=before, after_sha256=digest(target))
+          lockpath.write_text(json.dumps(lock, indent=2) + "\n")
+          api = root / "internal/neqo/api.go"
+          text = api.read_text()
+          import re
+          for name, value in (("Version", lock["neqo_version"]), ("Revision", lock["neqo_commit"])):
+              text, n = re.subn(r'^const ' + name + r' = "[^"]+"$', 'const ' + name + ' = "' + value + '"', text, flags=re.M)
+              assert n == 1
+          api.write_text(text)
+          PY
+      - name: Build candidate against existing pinned NSS runtime
+        run: |
+          cd "$RUNNER_TEMP/candidate"
+          python3 scripts/build_neqo.py
+      - name: Test Rust bridge
+        run: |
+          cd "$RUNNER_TEMP/candidate"
+          source rust/neqo-bridge/target/vetroff-build/env.sh
+          cd rust/neqo-bridge
+          cargo test --locked --release
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: mozilla-candidate-build-provenance
+          path: |
+            ${{ runner.temp }}/candidate/scripts/neqo.lock.json
+            ${{ runner.temp }}/candidate/rust/neqo-bridge/target/vetroff-build/provenance.json
+          if-no-files-found: warn
+          retention-days: 7

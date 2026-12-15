@@ -1,0 +1,20 @@
+[package]
+name = "vetroff-neqo"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+neqo-common = { git = "https://github.com/mozilla/neqo", rev = "7a57baeddeb3841819e8d591e8efd0e5f2bce380" }
+neqo-http3 = { git = "https://github.com/mozilla/neqo", rev = "7a57baeddeb3841819e8d591e8efd0e5f2bce380" }
+neqo-transport = { git = "https://github.com/mozilla/neqo", rev = "7a57baeddeb3841819e8d591e8efd0e5f2bce380", default-features = false }
+nss = { package = "nss-rs", version = "0.16.4", git = "https://github.com/mozilla/nss-rs" }
+
+[profile.release]
+panic = "unwind"
+lto = false

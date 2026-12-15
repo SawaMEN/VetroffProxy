@@ -117,3 +117,10 @@ checkout and records the patch and before/after source SHA-256 digests.
 These checks establish patch applicability, not runtime interoperability.
 Keep the deployed lock and original patch unchanged until native builds
 and directional EOF tests succeed.
+
+The candidate Cargo manifest and lock are retained under
+rust/candidates/neqo-0.37.0/ from successful CI run 49469018826. They are
+review artifacts, not active Cargo inputs. The existing native lock remains
+unchanged until the candidate compiles and passes runtime tests. The candidate
+build workflow checks the existing pinned NSS runtime first; a successful
+build against NSS 3.130 does not qualify NSS 3.135 or any new Firefox runtime.
