@@ -303,3 +303,21 @@ obsolete Firefox-runtime and NSPR 4.39 header inputs. Packaging and extraction
 verification compare the complete embedded lock, exact retained Cargo files
 and patch digest against the trusted source checkout. The production
 Firefox lock remains separate; no automatic release publication is enabled.
+
+## Reusable standalone build entry point
+
+The qualification workflow now calls scripts/build_standalone_mozilla.sh
+instead of embedding five shell build stages in YAML. On a clean Linux
+amd64 checkout with Go 1.27.5, Rust 1.100.1 and the same native build
+prerequisites installed, run:
+
+```sh
+bash scripts/build_standalone_mozilla.sh /tmp/vetroff-standalone-build
+```
+
+The output directory must not exist. The script records the checked-out
+commit, checks toolchain versions, builds from a git archive in the output
+directory, uses a private Cargo home and performs the existing patch,
+source, library, Rust, Go and archive verification steps. It neither edits
+the checkout nor publishes a release. The previous Firefox release builder
+is unchanged. This refactor requires its own CI result before promotion.
