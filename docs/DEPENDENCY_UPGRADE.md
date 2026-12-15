@@ -245,3 +245,12 @@ inventory and SHA-256 after fresh extraction. Run only the packaged executable's
 version command with a sanitized library environment and compare the reported
 NSS, Neqo and build commit to the expected values. This remains a qualification
 artifact; it does not migrate the release schema or change active pins.
+
+CI 49601329368 failed at the packaging filename heuristic for enum-map 2.7.3.
+The existing Cargo collector already locates license files inside LICENSES
+and honors Cargo's explicit license_file field. Record each selected license
+basename and SHA-256 in the inventory and verify that exact inventory during
+packaging and after extraction, rather than assuming every basename starts
+with LICENSE/COPYING/NOTICE. Add regression tests for REUSE-style MIT.txt
+and a nonstandard explicit Cargo license file. Keep missing license texts
+and mismatching digests fatal. The candidate is not release-qualified yet.

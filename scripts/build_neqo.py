@@ -202,16 +202,21 @@ def export_licenses(out, env):
             raise ValueError('missing license text for ' + name)
         target = out / 'licenses' / name
         target.mkdir(parents=True, exist_ok=True)
+        license_digests = {}
         for path in sorted(set(license_files)):
-            if path.stat().st_size > 2 << 20:
-                raise ValueError('oversized license file')
+            if not path.is_file() or path.is_symlink() or not 0 < path.stat().st_size <= 2 << 20:
+                raise ValueError('invalid license file: ' + str(path))
+            digest = mozilla_runtime.digest(path)
+            if path.name in license_digests and license_digests[path.name] != digest:
+                raise ValueError('ambiguous license basename: ' + path.name)
+            license_digests[path.name] = digest
             shutil.copyfile(path, target / path.name)
         # Preserve authors/attribution where a REUSE-style crate puts generic
         # SPDX license texts in LICENSES and copyright notices in its README.
         for readme in base.glob('README*'):
             if readme.is_file() and readme.stat().st_size < 128 << 10:
                 shutil.copyfile(readme,target / readme.name)
-        packages.append(dict(name=package['name'], version=package['version'], license=package['license'], source=package['source']))
+        packages.append(dict(name=package['name'], version=package['version'], license=package['license'], source=package['source'], license_files=license_digests))
     (out / 'rust-dependencies.json').write_text(json.dumps(dict(schema=1, packages=packages), indent=2) + '\n')
 
 

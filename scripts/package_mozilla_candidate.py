@@ -98,8 +98,13 @@ def package(args):
         expected.add(name)
         base = inventory / "licenses" / name
         entries = sorted(base.iterdir())
-        if not entries or not any(p.name.upper().startswith(("LICENSE", "COPYING", "NOTICE")) for p in entries):
-            raise ValueError("missing Rust license files for " + name)
+        license_files = package.get("license_files")
+        if not isinstance(license_files, dict) or not license_files:
+            raise ValueError("missing Rust license inventory for " + name)
+        for filename, sha in license_files.items():
+            safe_name(filename)
+            if "/" in filename or not (base / filename).is_file() or digest(base / filename) != sha:
+                raise ValueError("Rust license digest mismatch: " + name + "/" + filename)
         for path in entries:
             if path.is_symlink() or not path.is_file() or path.stat().st_size > 2 * 1024 * 1024:
                 raise ValueError("unsafe Rust license entry")

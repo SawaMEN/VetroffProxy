@@ -63,8 +63,13 @@ def verify(archive, checksum, expected_commit):
             raise ValueError("invalid Rust dependency inventory")
         for p in rust["packages"]:
             prefix = "licenses/rust/" + p["name"] + "-" + p["version"] + "/"
-            if not any(n.startswith(prefix) for n in seen):
-                raise ValueError("missing packaged Rust license: " + prefix)
+            license_files = p.get("license_files")
+            if not isinstance(license_files, dict) or not license_files:
+                raise ValueError("missing packaged Rust license inventory: " + prefix)
+            for filename, sha in license_files.items():
+                safe_name(filename)
+                if "/" in filename or hashes.get(prefix + filename) != sha:
+                    raise ValueError("packaged Rust license differs: " + prefix + filename)
         exe = root / "vetroff"
         exe.chmod(0o755)
         env = {k: v for k, v in os.environ.items()
