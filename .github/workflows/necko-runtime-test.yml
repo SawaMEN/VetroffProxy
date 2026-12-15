@@ -3,6 +3,8 @@ on:
   push:
     branches: [main, firefox, fx, xfd, xfd-h3, xfd-arm64, xfd-identity]
     paths:
+      - 'go.mod'
+      - 'go.sum'
       - 'vetroff*.go'
       - 'necko_integration_test.go'
       - 'scripts/analyze_firefox_self.py'
@@ -168,7 +170,7 @@ jobs:
           exit "$result"
       - uses: actions/setup-go@v7.1.0
         with:
-          go-version: '1.26.11'
+          go-version-file: go.mod
       - name: FX buffer and fingerprint audit unit regressions
         run: |
           node --test experiments/firefox-necko/client_test.cjs
