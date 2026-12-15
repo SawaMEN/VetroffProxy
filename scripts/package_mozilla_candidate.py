@@ -14,9 +14,12 @@ import tarfile
 import release
 from release_verify import safe_name
 
-NSS_REV = "08b07f30e0c1263a68c4206a1d4a8480c77b6513"
-NSPR_REV = "4bd7005e86c9f19f92aef21d1b6118771065f31c"
-NEQO_REV = "7a57baeddeb3841819e8d591e8efd0e5f2bce380"
+ROOT = Path(__file__).resolve().parents[1]
+STANDALONE_LOCK = ROOT / "scripts/standalone-native.lock.json"
+PINS = json.loads(STANDALONE_LOCK.read_text())
+NSS_REV = PINS["nss_headers_commit"]
+NSPR_REV = PINS["nspr_commit"]
+NEQO_REV = PINS["neqo_commit"]
 ROOT_LIBS = {"libnss3.so", "libnssutil3.so", "libssl3.so", "libsmime3.so",
              "libnspr4.so", "libplc4.so", "libplds4.so", "libsoftokn3.so",
              "libfreeblpriv3.so"}
@@ -119,9 +122,12 @@ def package(args):
     # production lock. Candidate patches remain visible in this evidence.
     root = Path(__file__).resolve().parents[1]
     lock = json.loads((root / "scripts/neqo.lock.json").read_text())
-    if (lock.get("neqo_commit") != NEQO_REV or lock.get("nss_version") != "3.135"
-            or lock.get("nss_headers_commit") != NSS_REV):
+    if lock != PINS or lock.get("runtime_kind") != "standalone-source":
         raise ValueError("unexpected staged native dependency lock")
+    for filename in ("Cargo.toml", "Cargo.lock"):
+        candidate = root / "rust/candidates" / ("neqo-" + PINS["neqo_version"]) / filename
+        if digest(root / "rust/neqo-bridge" / filename) != digest(candidate):
+            raise ValueError("staged Cargo input differs from retained candidate: " + filename)
     patch = lock["source_patch"]
     patch_path = root / safe_name(patch["path"])
     if digest(patch_path) != patch["sha256"]:
@@ -151,9 +157,11 @@ def package(args):
     files = {safe_name(str(p.relative_to(out))): digest(p)
              for p in sorted(out.rglob("*")) if p.is_file()}
     info = {"schema": 1, "qualification_only": True, "published": False,
-            "nss": {"version": "3.135", "commit": NSS_REV},
-            "nspr": {"version": "4.41", "commit": NSPR_REV},
-            "neqo": {"version": "0.37.0", "commit": NEQO_REV},
+            "nss": {"version": PINS["nss_version"], "commit": NSS_REV},
+            "nspr": {"version": PINS["nspr_version"], "commit": NSPR_REV},
+            "neqo": {"version": PINS["neqo_version"], "commit": NEQO_REV},
+            "nss_rs": {"version": PINS["nss_rs_version"], "commit": PINS["nss_rs_commit"]},
+            "rust_toolchain": PINS["rust_toolchain"],
             "source_commit": args.commit, "source_date_epoch": args.epoch,
             "build_tags": ["nss", "neqo", "mozilla"],
             "staged_source": True,

@@ -8,6 +8,7 @@ on:
       - 'rust/candidates/neqo-0.37.0/**'
       - 'scripts/prepare_mozilla_candidate.py'
       - 'scripts/package_mozilla_candidate.py'
+      - 'scripts/standalone-native.lock.json'
       - 'scripts/verify_mozilla_candidate.py'
       - 'scripts/build_neqo.py'
       - 'scripts/test_build_neqo.py'
@@ -62,12 +63,16 @@ jobs:
           subprocess.run(["git", "-C", str(src), "diff", "--check"], check=True)
           assert digest(target) == "041d9350adbdd8f14b4d43d9e7ff6db0126c307ad811bc7b0aa44cbd49abe7da"
           lockpath = root / "scripts/neqo.lock.json"
-          lock = json.loads(lockpath.read_text())
-          lock.update(neqo_version="0.37.0", neqo_commit="7a57baeddeb3841819e8d591e8efd0e5f2bce380", nss_rs_version="0.16.4", nss_rs_commit="891693f4eec31c81d3024b73e892ab1c09b3a7b0")
-          # The existing validator expects this path. Only the scratch checkout changes.
+          lock = json.loads((root / "scripts/standalone-native.lock.json").read_text())
+          assert lock["runtime_kind"] == "standalone-source"
+          assert lock["neqo_commit"] == subprocess.check_output(
+              ["git", "-C", str(src), "rev-parse", "HEAD"], text=True).strip()
+          assert lock["source_patch"]["sha256"] == digest(patch)
+          assert lock["source_patch"]["before_sha256"] == before
+          assert lock["source_patch"]["after_sha256"] == digest(target)
+          # Only the scratch checkout uses the standalone lock.
           dest = root / lock["source_patch"]["path"]
           dest.write_bytes(patch.read_bytes())
-          lock["source_patch"].update(sha256=digest(dest), before_sha256=before, after_sha256=digest(target))
           lockpath.write_text(json.dumps(lock, indent=2) + "\n")
           api = root / "internal/neqo/api.go"
           text = api.read_text()
@@ -140,8 +145,8 @@ jobs:
           assert text.count("pinned NSS 3.130 runtime mismatch") == 1
           native.write_text(text.replace("pinned NSS 3.130 runtime mismatch", "pinned NSS 3.135 runtime mismatch"))
           lock = json.loads(build_neqo.LOCK.read_text())
-          lock.update(nss_version="3.135", nss_headers_commit="08b07f30e0c1263a68c4206a1d4a8480c77b6513")
-          build_neqo.LOCK.write_text(json.dumps(lock, indent=2) + "\n")
+          assert lock == json.loads((root / "scripts/standalone-native.lock.json").read_text())
+          assert lock["nss_version"] == "3.135" and lock["nspr_version"] == "4.41"
           out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "bridge-private"
           out.mkdir()
           build_neqo.prepare_patched_neqo(out, os.environ.copy(), lock)

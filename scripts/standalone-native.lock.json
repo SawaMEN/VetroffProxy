@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "runtime_kind": "standalone-source",
+  "rust_toolchain": "1.100.1",
+  "neqo_version": "0.37.0",
+  "neqo_commit": "7a57baeddeb3841819e8d591e8efd0e5f2bce380",
+  "nss_rs_version": "0.16.4",
+  "nss_rs_commit": "891693f4eec31c81d3024b73e892ab1c09b3a7b0",
+  "nss_version": "3.135",
+  "nss_headers_commit": "08b07f30e0c1263a68c4206a1d4a8480c77b6513",
+  "nspr_version": "4.41",
+  "nspr_commit": "4bd7005e86c9f19f92aef21d1b6118771065f31c",
+  "initial_target": "linux/amd64",
+  "source_patch": {
+    "path": "rust/patches/neqo-classic-connect-half-close.patch",
+    "sha256": "97ae232b30b65f6cec7aa31eb4f78a1be419df0bfaa74c53364ade744c6626a3",
+    "source_path": "neqo-http3/src/connection.rs",
+    "before_sha256": "cd54ee71fd630bd217171a0135aeb0a7bb4fd794cf924a215065c4de7e6dc0a1",
+    "after_sha256": "041d9350adbdd8f14b4d43d9e7ff6db0126c307ad811bc7b0aa44cbd49abe7da"
+  }
+}

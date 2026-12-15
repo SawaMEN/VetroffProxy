@@ -9,7 +9,7 @@ import subprocess
 import tarfile
 import tempfile
 
-from package_mozilla_candidate import digest, NSS_REV, NSPR_REV, NEQO_REV
+from package_mozilla_candidate import digest, NSS_REV, NSPR_REV, NEQO_REV, PINS, ROOT
 from release_verify import safe_name
 
 MAX_TOTAL = 256 * 1024 * 1024
@@ -49,7 +49,9 @@ def verify(archive, checksum, expected_commit):
                 or meta.get("staged_source") is not True
                 or meta.get("nss") != {"version": "3.135", "commit": NSS_REV}
                 or meta.get("nspr") != {"version": "4.41", "commit": NSPR_REV}
-                or meta.get("neqo") != {"version": "0.37.0", "commit": NEQO_REV}):
+                or meta.get("neqo") != {"version": PINS["neqo_version"], "commit": NEQO_REV}
+                or meta.get("nss_rs") != {"version": PINS["nss_rs_version"], "commit": PINS["nss_rs_commit"]}
+                or meta.get("rust_toolchain") != PINS["rust_toolchain"]):
             raise ValueError("invalid candidate provenance")
         hashes = meta["asset_sha256"]
         if seen != set(hashes) | {"candidate-provenance.json"}:
@@ -64,6 +66,14 @@ def verify(archive, checksum, expected_commit):
                       ("go.mod", "go.sum", "Cargo.toml", "Cargo.lock", "neqo.lock.json", "neqo-source.patch"))}
         if not required <= seen:
             raise ValueError("candidate assets missing")
+        if json.loads((root / "build-inputs/neqo.lock.json").read_text()) != PINS:
+            raise ValueError("embedded standalone dependency lock differs")
+        if hashes["build-inputs/neqo-source.patch"] != PINS["source_patch"]["sha256"]:
+            raise ValueError("embedded Neqo patch differs from trusted lock")
+        for filename in ("Cargo.toml", "Cargo.lock"):
+            reference = ROOT / "rust/candidates" / ("neqo-" + PINS["neqo_version"]) / filename
+            if hashes["build-inputs/" + filename] != digest(reference):
+                raise ValueError("embedded Cargo input differs from trusted candidate")
         rust = json.loads((root / "rust-dependencies.json").read_text())
         if rust.get("schema") != 1 or not rust.get("packages"):
             raise ValueError("invalid Rust dependency inventory")

@@ -294,3 +294,12 @@ Android binding tools: both ARM64 SDK and native TUN builds now pin
  the upgraded Go baseline. The existing go get -tool, matching gomobile
  and gobind installs, API 24 target and consumer compile tests remain.
  New AAR builds must pass before this revision is qualified.
+
+The standalone candidate now has an explicit independent dependency lock
+(scripts/standalone-native.lock.json), including NSS 3.135, NSPR 4.41,
+Neqo 0.37.0, NSS-RS 0.16.4, Rust 1.100.1 and the verified source patch.
+The staged native lock is copied from this record rather than inheriting
+obsolete Firefox-runtime and NSPR 4.39 header inputs. Packaging and extraction
+verification compare the complete embedded lock, exact retained Cargo files
+and patch digest against the trusted source checkout. The production
+Firefox lock remains separate; no automatic release publication is enabled.
