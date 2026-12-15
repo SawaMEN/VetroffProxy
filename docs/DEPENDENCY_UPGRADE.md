@@ -15,9 +15,9 @@ verified checksums. Upgrade native/runtime dependencies in compatible sets.
 | CIRCL | 1.6.5 | 1.6.5 |
 | QPACK | 0.6.0 | 0.6.0 |
 
-This initial change updates the Go module baseline and primary test workflow.
-Other workflow toolchain pins, module versions and checksums still require
-synchronization. Resolve and verify module checksums with official Go tooling.
+This branch updates the Go module baseline and the main core, release,
+security and native integration workflow toolchain pins. Go module versions
+and checksums still require synchronization. Resolve and verify module checksums with official Go tooling.
 Review standard-library crypto/mldsa before replacing CIRCL. Review Neqo,
 NSS, Gecko, Rust, Android NDK and build actions independently, preserving
 compatible revisions and lockfiles. Do not merge before native and core CI.
@@ -25,3 +25,30 @@ compatible revisions and lockfiles. Do not merge before native and core CI.
 REALITY remains unimplemented; a toolchain upgrade alone is not interoperability.
 
 Sources: https://go.dev/dl/ and https://pkg.go.dev/ .
+
+## Native and build components
+
+| Component | Existing | Stable target / status |
+| --- | --- | --- |
+| Rust (Neqo bridge) | 1.99.1 | 1.100.1 — updated |
+| actions/checkout (primary test) | v4 | v7.0.1 — updated |
+| actions/setup-go (primary test) | v5 | v7.1.0 — updated |
+| actions/upload-artifact | v4 in release | v7.0.2 — pending |
+| actions/download-artifact | v4 in release | v8.0.2 — pending |
+| NSS | pinned per build | 3.135 — review compatibility |
+| Neqo | pinned source revisions | v0.37.0 — review compatibility |
+
+Dependabot configuration covers the root and two consumer Go modules and
+GitHub Actions. It requests reviewed PRs, not automatic production merges.
+Version updates for Rust dependencies and the Mozilla/Android native stack
+remain separate compatibility work; keep their source revisions and lockfiles
+consistent. Review every CI job, including cross-platform artifacts.
+
+Additional upstream sources:
+- https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/
+- https://github.com/actions/checkout/releases/tag/v7.0.1
+- https://github.com/actions/setup-go/releases/tag/v7.1.0
+- https://github.com/actions/upload-artifact/releases/tag/v7.0.2
+- https://github.com/actions/download-artifact/releases/tag/v8.0.2
+- https://source.firefox.dev/docs/security/nss/releases/nss_3_135.html
+- https://github.com/mozilla/neqo/releases/tag/v0.37.0
