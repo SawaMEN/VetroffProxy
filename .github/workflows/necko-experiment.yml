@@ -71,13 +71,13 @@ jobs:
       - name: Verify pinned patches before downloading build toolchains
         working-directory: vetroff
         run: python3 scripts/build_necko.py --source ../gecko --out ../necko-build --jobs 3 --prepare-only
-      - uses: actions/cache@v6.1.0
+      - uses: actions/cache@v6
         with:
           path: ${{ env.MOZBUILD_STATE_PATH }}
           key: necko-toolchains-ubuntu24${{ matrix.suffix }}-${{ steps.lock.outputs.revision }}
       - name: Restore compiled C and C++ cache
         id: compiler-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         continue-on-error: true
         with:
           path: ${{ env.SCCACHE_DIR }}
@@ -182,7 +182,7 @@ jobs:
           retention-days: 30
       - name: Preserve compiled cache even when native compilation or gates fail
         if: ${{ !cancelled() && (steps.build.outcome == 'success' || steps.build.outcome == 'failure') }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         continue-on-error: true
         with:
           path: ${{ env.SCCACHE_DIR }}
