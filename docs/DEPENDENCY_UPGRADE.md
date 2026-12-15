@@ -181,3 +181,22 @@ verification. CI compatibility is still pending. Native toolchain candidates
 remain independent. Android NDK r30 is the current LTS target; the active r27d
 pin must be changed only after validating the exact SDK package and native
 builds. No changes to application code or panel integration.
+
+## Native compile and toolchain follow-up
+
+Candidate CI 49471839412 succeeded: source-built NSS 3.135 and NSPR 4.41
+reported their exact versions and the Neqo 0.37.0 Rust bridge compiled and
+passed all four unit tests. The production lock and release packaging still
+use their original Mozilla runtime. Full linked integration and packaging
+checks remain mandatory before switching those pins.
+
+Auxiliary CI still pinned Go 1.26.11 despite the upgraded Go 1.27.5 module
+requirement. Align those workflows to 1.27.5 and replace Rust 1.99.1 with
+1.100.1 where it was still used. Preserve older explicit FFI experiment
+compiler pins pending separate qualification. The Android SDK and native TUN
+workflows now select stable NDK r30 (30.0.16248370) and verify the installed
+package revision. Android API 24 binding target and API 28 Java compile
+platform are unchanged. Existing archive checks and consumer compile tests
+remain mandatory; the new NDK has not yet been qualified by CI.
+
+Source: https://groups.google.com/g/android-ndk-announce
