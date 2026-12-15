@@ -62,7 +62,7 @@ func (c *capture) RecordEvent(e qlogwriter.Event) {
 	defer c.mu.Unlock()
 	switch e := e.(type) {
 	case qlog.ParametersSet:
-		if e.Initiator != qlog.InitiatorRemote || e.Restore {
+		if e.Initiator != qlog.InitiatorRemote {
 			return
 		}
 		// These are effective peer values exposed by the endpoint decoder, including
@@ -83,11 +83,11 @@ func (c *capture) RecordEvent(e qlogwriter.Event) {
 		if s.MaxFieldSectionSize >= 0 {
 			c.result.H3.Settings = append(c.result.H3.Settings, value{6, s.MaxFieldSectionSize})
 		}
-		if s.Datagram != nil {
-			c.result.H3.Settings = append(c.result.H3.Settings, value{0x33, *s.Datagram})
+		if s.Datagram >= 0 {
+			c.result.H3.Settings = append(c.result.H3.Settings, value{0x33, s.Datagram != 0})
 		}
-		if s.ExtendedConnect != nil {
-			c.result.H3.Settings = append(c.result.H3.Settings, value{8, *s.ExtendedConnect})
+		if s.ExtendedConnect >= 0 {
+			c.result.H3.Settings = append(c.result.H3.Settings, value{8, s.ExtendedConnect != 0})
 		}
 		for id, v := range s.Other {
 			c.result.H3.Settings = append(c.result.H3.Settings, value{id, v})

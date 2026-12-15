@@ -28,7 +28,7 @@ jobs:
       GRADLE_FLAGS: '--stacktrace --console=plain'
       GRADLE_USER_HOME: ${{ github.workspace }}/gradle-necko
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           path: vetroff
           persist-credentials: false
@@ -49,7 +49,7 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc
           df -h .
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           repository: mozilla-firefox/firefox
           ref: ${{ steps.lock.outputs.revision }}
@@ -74,7 +74,7 @@ jobs:
       - name: Verify native adapter objects
         working-directory: vetroff
         run: python3 scripts/stage_necko_xpcom_adapter.py --out ../xpcom-experiment --verify-objects
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: necko-xpcom-compile-evidence

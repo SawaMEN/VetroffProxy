@@ -7,8 +7,20 @@ on:
       - 'experiments/firefox-necko/client.js'
       - 'experiments/firefox-necko/client_test.cjs'
       - 'scripts/export_necko_module.py'
+      - 'scripts/select_necko_android_input.sh'
+      - 'scripts/check_necko_smoke_module.py'
+      - 'scripts/test_check_necko_smoke_module.py'
+      - 'scripts/build_necko_android.py'
+      - 'scripts/build_necko.py'
+      - 'experiments/firefox-necko/gecko.lock.json'
+      - 'experiments/firefox-necko/patches/**'
       - '.github/workflows/necko-android-host.yml'
   workflow_dispatch:
+    inputs:
+      module_run_id:
+        description: Successful module-enabled baseline source build run ID
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -17,24 +29,47 @@ permissions:
 jobs:
   compile-host:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 210
+    env:
+      PR_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+      NATIVE_INPUT_EVENT: pull_request
+      MODULE_RUN_ID: ${{ inputs.module_run_id || 'auto' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
           java-version: '17'
-      # Compile against the exact successful native experiment, not an
-      # unrelated upstream release or an unverified replacement artifact.
-      - uses: actions/download-artifact@v4
+      - name: Test native module provenance verification
+        run: python3 -m unittest discover -s scripts -p 'test_check_necko_smoke_module.py' -v
+      - name: Resolve verified native source build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/select_necko_android_input.sh necko-android-experiment.yml "$MODULE_RUN_ID" MODULE_RUN_ID
+      - uses: actions/download-artifact@v8.0.2
         with:
-          name: android-necko-geckoview-unqualified
-          run-id: 47220843771
+          name: android-necko-geckoview-module-unqualified
+          run-id: ${{ env.MODULE_RUN_ID }}
           repository: ${{ github.repository }}
           github-token: ${{ github.token }}
           path: gecko-artifact
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: android-necko-build-provenance
+          run-id: ${{ env.MODULE_RUN_ID }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: gecko-provenance
+      - name: Verify native archive and embedded module against current source
+        run: |
+          set -euo pipefail
+          python3 scripts/check_necko_smoke_module.py gecko-artifact/geckoview-android-arm64.aar gecko-provenance/provenance.json
+          mkdir -p build/necko-host
+          python3 scripts/export_necko_module.py --out build/necko-host/expected-module.mjs
+          expected=$(sha256sum build/necko-host/expected-module.mjs | cut -d' ' -f1)
+          jq -e --arg digest "$expected" '.embedded_module.sha256 == $digest' gecko-provenance/provenance.json
       - name: Compile host adapter against native experiment Java API
         shell: bash
         run: |
@@ -89,7 +124,7 @@ jobs:
             android/necko-host/src/main/java/com/vetroff/necko/NeckoUdpProbe.java \
             android/necko-host/src/test/java/com/vetroff/necko/NeckoUdpProbeTest.java
           java -cp build/fixture-test com.vetroff.necko.NeckoUdpProbeTest
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: necko-host-java-experimental
           path: |

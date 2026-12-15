@@ -1,0 +1,51 @@
+name: Verify dependency refresh
+on:
+  push:
+    branches:
+      - upgrade/current-components
+    paths:
+      - '.github/workflows/dependency-refresh.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GOTOOLCHAIN: local
+      GOPROXY: https://proxy.golang.org
+      GOSUMDB: sum.golang.org
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Resolve verified module versions
+        run: |
+          set -eu
+          go get github.com/quic-go/quic-go@v0.66.0 github.com/coder/websocket@v1.8.16 golang.org/x/net@v0.65.0 golang.org/x/sys@v0.51.0 golang.org/x/crypto@v0.61.0 golang.org/x/text@v0.45.0
+          go mod tidy
+          go mod verify
+          for dir in host/tun integration/external; do
+            (cd "$dir" && go mod tidy && go mod verify)
+          done
+      - name: Save reviewable module patch
+        run: |
+          git diff -- go.mod go.sum host/tun/go.mod host/tun/go.sum integration/external/go.mod integration/external/go.sum > "$RUNNER_TEMP/dependencies.patch"
+          cat "$RUNNER_TEMP/dependencies.patch"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: dependency-refresh-patch
+          path: ${{ runner.temp }}/dependencies.patch
+          if-no-files-found: error
+          retention-days: 7
+      - name: Check root and external consumer
+        run: |
+          go test -mod=readonly -race ./... -count=1 -timeout=180s
+          (cd integration/external && go test -mod=readonly -race ./... -count=1 -timeout=120s)
+          (cd host/tun && go test -mod=readonly ./... -count=1 -timeout=120s)

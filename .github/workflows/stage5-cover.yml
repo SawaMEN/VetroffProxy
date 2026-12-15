@@ -36,10 +36,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
         with:
-          go-version: '1.26.11'
+          go-version: '1.27.5'
       - name: Go formatting
         run: |
           gofmt -d internal/tunnel/server.go internal/tunnel/access.go internal/tunnel/cover.go internal/tunnel/cover_test.go internal/tunnel/stage5_cover_test.go internal/tunnel/stage5_routing_test.go internal/tunnel/stage5_https_test.go internal/tunnel/stage5_load_test.go internal/tunnel/stage5_h3_test.go

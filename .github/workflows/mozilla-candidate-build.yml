@@ -1,0 +1,64 @@
+name: Compile Mozilla bridge candidate
+on:
+  push:
+    branches:
+      - upgrade/current-components
+    paths:
+      - '.github/workflows/mozilla-candidate-build.yml'
+      - 'rust/candidates/neqo-0.37.0/**'
+      - 'scripts/prepare_mozilla_candidate.py'
+      - 'scripts/package_mozilla_candidate.py'
+      - 'scripts/standalone-native.lock.json'
+      - 'scripts/build_standalone_mozilla.sh'
+      - 'scripts/release.py'
+      - 'scripts/verify_mozilla_candidate.py'
+      - 'scripts/test_verify_mozilla_candidate.py'
+      - 'scripts/build_neqo.py'
+      - 'scripts/test_build_neqo.py'
+      - 'rust/patches/neqo-0.37.0-classic-connect-half-close.patch'
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version: '1.27.5'
+      - name: Install build tools
+        run: sudo apt-get update -qq && sudo apt-get install -y pkg-config libclang-dev gcc g++ binutils gyp ninja-build zlib1g-dev
+      - name: Install Rust
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Test build integrity and license inventory
+        run: |
+          python3 -m unittest discover -s scripts -p test_build_neqo.py -v
+          python3 -m unittest discover -s scripts -p test_verify_mozilla_candidate.py -v
+          bash -n scripts/build_standalone_mozilla.sh
+      - name: Build and verify standalone Mozilla qualification bundle
+        shell: bash
+        run: bash scripts/build_standalone_mozilla.sh "$RUNNER_TEMP/standalone-build"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: mozilla-source-qualification-not-release
+          path: |
+            ${{ runner.temp }}/standalone-build/mozilla-source-qualification.tar.gz
+            ${{ runner.temp }}/standalone-build/mozilla-source-qualification.tar.gz.sha256
+            ${{ runner.temp }}/standalone-build/mozilla-qualification/candidate-provenance.json
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: mozilla-source-candidate-provenance
+          path: |
+            ${{ runner.temp }}/standalone-build/candidate/scripts/neqo.lock.json
+            ${{ runner.temp }}/standalone-build/mozilla-source-versions.json
+          if-no-files-found: warn
+          retention-days: 7

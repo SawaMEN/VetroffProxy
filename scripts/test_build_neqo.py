@@ -166,6 +166,27 @@ class NeqoBuildIntegrity(unittest.TestCase):
                 build_neqo.export_licenses(out, {})
             self.assertEqual((out / 'licenses/fixture-1/MIT.txt').read_text(), 'MIT license text')
             self.assertIn('author', (out / 'licenses/fixture-1/README.md').read_text())
+            manifest = json.loads((out / 'rust-dependencies.json').read_text())
+            self.assertEqual(manifest['packages'][0]['license_files'],
+                             {'MIT.txt': hashlib.sha256(b'MIT license text').hexdigest()})
+
+    def test_explicit_cargo_license_file_with_nonstandard_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            crate = root / 'crate'
+            crate.mkdir()
+            (crate / 'legal.txt').write_text('fixture license text')
+            metadata = {'resolve': {'nodes': [{'id': 'crate'}]},
+                        'packages': [{'id': 'crate', 'name': 'fixture', 'version': '1',
+                                      'license': None, 'license_file': 'legal.txt',
+                                      'manifest_path': str(crate / 'Cargo.toml'), 'source': None}]}
+            out = root / 'out'
+            out.mkdir()
+            with mock.patch('subprocess.check_output', return_value=json.dumps(metadata).encode()):
+                build_neqo.export_licenses(out, {})
+            manifest = json.loads((out / 'rust-dependencies.json').read_text())
+            self.assertEqual(manifest['packages'][0]['license_files'],
+                             {'legal.txt': hashlib.sha256(b'fixture license text').hexdigest()})
 
 
 if __name__ == '__main__':

@@ -1,0 +1,15 @@
+--- a/neqo-http3/src/connection.rs
++++ b/neqo-http3/src/connection.rs
+@@ -928,8 +928,11 @@
+     ) -> Res<StreamId> {
+         let stream_id = self.create_bidi_transport_stream(conn)?;
+ 
+-        let stream_type = if request.connect_type.is_some() {
++        // Classic CONNECT remains an ordinary bidirectional HTTP stream.
++        // Closing the send half must not discard the receive half.
++        // Extended CONNECT keeps its dedicated session handling.
++        let stream_type = if matches!(request.connect_type, Some(ConnectType::Extended(_))) {
+             Http3StreamType::ExtendedConnect
+         } else {
+             Http3StreamType::Http
+         };
