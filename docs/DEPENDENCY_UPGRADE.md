@@ -200,3 +200,12 @@ platform are unchanged. Existing archive checks and consumer compile tests
 remain mandatory; the new NDK has not yet been qualified by CI.
 
 Source: https://groups.google.com/g/android-ndk-announce
+
+Android workflow repair: the previous NDK edit accidentally duplicated the
+YAML suffix during string substitution. Restore both workflow files from the
+last valid revision and apply only the NDK version and revision check. The
+candidate Mozilla CI now also updates the exact NSS version check in its
+scratch Rust bridge (3.135, not a bypass), links the Go bridge to the built
+static archive and runs selected existing loopback trust, cancellation and
+HTTP/3 lifecycle tests. Firefox-158-specific profile pins remain unchanged.
+Neither the standalone runtime nor the new Android NDK is release-qualified.

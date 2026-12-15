@@ -20,6 +20,9 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version: '1.27.5'
       - name: Install build tools
         run: sudo apt-get update -qq && sudo apt-get install -y pkg-config libclang-dev gcc g++ binutils gyp ninja-build zlib1g-dev
       - name: Install Rust
@@ -122,7 +125,13 @@ jobs:
           text = src.read_text()
           old = "                (scheme, authority, path),"
           assert text.count(old) == 1
-          src.write_text(text.replace(old, "                &(scheme, authority, path),"))
+          text = text.replace(old, "                &(scheme, authority, path),")
+          assert text.count('b"3.130"') == 1
+          src.write_text(text.replace('b"3.130"', 'b"3.135"'))
+          native = root / "internal/neqo/native.go"
+          text = native.read_text()
+          assert text.count("pinned NSS 3.130 runtime mismatch") == 1
+          native.write_text(text.replace("pinned NSS 3.130 runtime mismatch", "pinned NSS 3.135 runtime mismatch"))
           lock = json.loads(build_neqo.LOCK.read_text())
           lock.update(nss_version="3.135", nss_headers_commit="08b07f30e0c1263a68c4206a1d4a8480c77b6513")
           build_neqo.LOCK.write_text(json.dumps(lock, indent=2) + "\n")
@@ -134,6 +143,27 @@ jobs:
           cd rust/neqo-bridge
           cargo build --locked --release
           cargo test --locked --release
+      - name: Check linked Go and Rust ABI and ordinary TLS HTTP3 regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/candidate"
+          export PKG_CONFIG_LIBDIR="$RUNNER_TEMP/mozilla-source/dist/Release/lib/pkgconfig"
+          export LD_LIBRARY_PATH="$RUNNER_TEMP/mozilla-source/dist/Release/lib"
+          export CGO_LDFLAGS="-L$LD_LIBRARY_PATH"
+          unset NSS_DIR NSS_NO_PKG_CONFIG PKG_CONFIG_PATH
+          python3 - <<'PY'
+          import sys
+          sys.path.insert(0, "scripts")
+          import build_neqo
+          crate = build_neqo.CRATE
+          archive = crate / "target/cgo/libvetroff_neqo.a"
+          build_neqo.prepare_cgo_archive(crate / "target/release/libvetroff_neqo.a", archive)
+          digest = build_neqo.mozilla_runtime.digest(archive)
+          (build_neqo.ROOT / "internal/neqo/build_stamp.h").write_text('#define FT_NEQO_ARCHIVE_SHA256 "' + digest + '"\n')
+          PY
+          go test -race -tags nss,neqo ./internal/neqo -run '^(TestIndependentH3EchoReuseAndColdHandshake|TestTrustBeforeCredentials|TestConcurrentDuplexAndCancellation|TestPeerResetClosesIdleUpload|TestEarlyResponsePreservesBodyAfterUploadStopped|TestFinalH3ReadDeliversBytesBeforeEOF)$' -count=1 -timeout=120s
+          go test -race -tags nss,neqo ./internal/nsstls -run '^(TestHandshakeCancellation|TestConcurrentCloseUnblocksRead|TestALPNRequired|TestNSSVerifierHonorsTLSConfigTime)$' -count=1 -timeout=120s
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
