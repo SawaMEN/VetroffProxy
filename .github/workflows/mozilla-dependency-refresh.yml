@@ -16,7 +16,6 @@ jobs:
     env:
       NEQO_REV: 7a57baeddeb3841819e8d591e8efd0e5f2bce380
       NSS_RS_REV: 891693f4eec31c81d3024b73e892ab1c09b3a7b0
-      CARGO_HOME: ${{ runner.temp }}/mozilla-cargo
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -25,6 +24,8 @@ jobs:
         run: rustup toolchain install 1.100.1 --profile minimal
       - name: Check upstream source and resolve candidate Cargo lock
         shell: bash
+        env:
+          CARGO_HOME: ${{ runner.temp }}/mozilla-cargo
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/mozilla-candidate"
@@ -66,10 +67,18 @@ jobs:
                   assert package["source"].endswith("#" + os.environ["NSS_RS_REV"])
           PY
           cp Cargo.toml Cargo.lock "$RUNNER_TEMP/mozilla-candidate/"
+          git diff --no-index "$GITHUB_WORKSPACE/rust/neqo-bridge/Cargo.toml" Cargo.toml || test "$?" -eq 1
+          git diff --no-index "$GITHUB_WORKSPACE/rust/neqo-bridge/Cargo.lock" Cargo.lock || test "$?" -eq 1
       - name: Check existing patch applicability without modifying upstream
+        if: always()
         shell: bash
         run: |
           set -eu
+          mkdir -p "$RUNNER_TEMP/mozilla-candidate"
+          if [ ! -d "$RUNNER_TEMP/neqo-upstream/.git" ]; then
+            echo 'Upstream checkout unavailable.' > "$RUNNER_TEMP/mozilla-candidate/patch-check.txt"
+            exit 1
+          fi
           if git -C "$RUNNER_TEMP/neqo-upstream" apply --check "$GITHUB_WORKSPACE/rust/patches/neqo-classic-connect-half-close.patch" > "$RUNNER_TEMP/mozilla-candidate/patch-check.txt" 2>&1; then
             echo "Existing patch applies; review and recompute source hashes before use." >> "$RUNNER_TEMP/mozilla-candidate/patch-check.txt"
           else
