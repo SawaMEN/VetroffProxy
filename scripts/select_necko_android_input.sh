@@ -25,7 +25,7 @@ for attempt in $(seq 1 380); do
     run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$selected")
   fi
   if [[ -n "$run" ]]; then
-    jq -e --arg path ".github/workflows/$workflow" '.path == $path' <<<"$run" >/dev/null
+    jq -e --arg path ".github/workflows/$workflow" --arg repo "$GITHUB_REPOSITORY" '.path == $path and .head_repository.full_name == $repo' <<<"$run" >/dev/null
     echo "Native input $workflow: run $(jq -r '.id' <<<"$run"), status $(jq -r '.status' <<<"$run"), poll $attempt"
     if jq -e '.status == "completed"' <<<"$run" >/dev/null; then
       jq -e '.conclusion == "success"' <<<"$run" >/dev/null

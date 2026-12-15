@@ -1,10 +1,6 @@
 name: Android Necko size comparison
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/necko-android-size.yml'
   workflow_run:
     workflows: ["Android Necko source experiment"]
     types: [completed]
@@ -16,14 +12,14 @@ on:
         required: true
         type: string
       baseline_run_id:
-        description: Successful matching baseline on main or the pinned historical baseline
+        description: Successful matching baseline on main (auto selects live same-revision artifacts)
         required: false
-        default: '47553833180'
+        default: auto
         type: string
       tun_run_id:
-        description: Successful compatible TUN AAR build on main (compile-only check)
+        description: Successful matching TUN AAR build on main (auto selects live same-revision artifacts)
         required: false
-        default: '47624768034'
+        default: auto
         type: string
 
 permissions:
@@ -36,13 +32,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      CANDIDATE_RUN: ${{ inputs.candidate_run_id || github.event.workflow_run.id || '47627292201' }}
-      BASELINE_RUN: ${{ inputs.baseline_run_id || '47553833180' }}
-      TUN_RUN: ${{ inputs.tun_run_id || '47624768034' }}
+      CANDIDATE_RUN: ${{ inputs.candidate_run_id || github.event.workflow_run.id }}
+      BASELINE_RUN: ${{ inputs.baseline_run_id || 'auto' }}
+      TUN_RUN: ${{ inputs.tun_run_id || 'auto' }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - name: Test live input selection
+        run: python3 -m unittest discover -s scripts -p test_resolve_necko_size_input.py -v
       - name: Resolve successful native builds
         id: resolve
         env:
@@ -50,19 +49,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for run in "$CANDIDATE_RUN" "$BASELINE_RUN"; do
-            [[ "$run" =~ ^[0-9]+$ ]]
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" |
-              jq -e --arg repo "$GITHUB_REPOSITORY" --arg run "$run" --arg baseline "$BASELINE_RUN" '
-                .path == ".github/workflows/necko-android-experiment.yml"
-                and .head_repository.full_name == $repo
-                and (.head_branch == "main" or
-                  ($run == $baseline and $run == "47553833180"
-                   and .head_sha == "7e79a5eb7b493de6550c46b2a692be97166ef47d"
-                   and .event == "pull_request"))
-                and .status == "completed" and .conclusion == "success"
-              ' >/dev/null
-          done
+          [[ "$CANDIDATE_RUN" =~ ^[0-9]+$ ]]
+          head="$(git rev-parse HEAD)"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" |
+            jq -e --arg repo "$GITHUB_REPOSITORY" --arg head "$head" '
+              .path == ".github/workflows/necko-android-experiment.yml"
+              and .head_repository.full_name == $repo
+              and .head_branch == "main" and .head_sha == $head
+              and .status == "completed" and .conclusion == "success"
+            ' >/dev/null
           artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN/artifacts?per_page=100")
           profile=""
           for candidate in compact lite; do
@@ -82,7 +77,9 @@ jobs:
             echo "profile=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          [[ "$CANDIDATE_RUN" != "$BASELINE_RUN" ]]
+          # No historical run IDs: require fresh, matching, unexpired inputs.
+          bash scripts/resolve_necko_size_input.sh necko-android-experiment.yml "$BASELINE_RUN" BASELINE_RUN "$head"
+          bash scripts/resolve_necko_size_input.sh android-tun.yml "$TUN_RUN" TUN_RUN "$head"
           echo "profile=$profile" >> "$GITHUB_OUTPUT"
       - name: Test comparator
         if: steps.resolve.outputs.profile != ''
@@ -211,7 +208,7 @@ jobs:
           cp "$ROOT/comparison.json" "$KIT/"
           cp "$ROOT/integration-compile.json" "$KIT/"
           python3 - <<'PY'
-          import hashlib, json, os
+          import hashlib, json, os, subprocess
           from pathlib import Path
           kit = Path("build/size/test-kit")
           comparison = json.loads((kit / "comparison.json").read_text())
@@ -233,7 +230,7 @@ jobs:
               "candidate_run": os.environ["CANDIDATE_RUN"],
               "tun_run": os.environ["TUN_RUN"],
               "baseline_run": os.environ["BASELINE_RUN"],
-              "integration_source_revision": os.environ["GITHUB_SHA"],
+              "integration_source_revision": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
               "source_revision": comparison[profile]["source_revision"],
               "module_sha256": comparison[profile]["module_sha256"],
               "files": {},

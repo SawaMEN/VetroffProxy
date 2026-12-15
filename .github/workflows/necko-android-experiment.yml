@@ -16,6 +16,15 @@ on:
       - 'scripts/check_necko_smoke_module.py'
       - 'scripts/test_check_necko_smoke_module.py'
       - '.github/workflows/necko-android-integration.yml'
+      - 'scripts/build_necko.py'
+      - 'scripts/stage_necko_android_module.py'
+      - 'scripts/necko_android_dependencies.py'
+      - 'scripts/test_necko_android_dependencies.py'
+      - 'experiments/firefox-necko/gecko.lock.json'
+      - 'experiments/firefox-necko/android-native-dependencies.json'
+      - 'experiments/firefox-necko/patches/**'
+      - 'experiments/firefox-necko/client_test.cjs'
+      - '.github/workflows/necko-android-host.yml'
   pull_request:
     paths:
       - '.github/workflows/necko-android-host.yml'
@@ -36,6 +45,9 @@ on:
       - 'experiments/firefox-necko/gecko.lock.json'
       - 'experiments/firefox-necko/patches/**'
       - '.github/workflows/necko-android-experiment.yml'
+      - 'scripts/necko_android_dependencies.py'
+      - 'scripts/test_necko_android_dependencies.py'
+      - 'experiments/firefox-necko/android-native-dependencies.json'
   workflow_dispatch:
     inputs:
       profile:
@@ -74,6 +86,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m unittest discover -s scripts -p 'test_build_necko*.py' -v
+          python3 -m unittest discover -s scripts -p 'test_necko_android_dependencies.py' -v
           python3 - <<'PY'
           import os, sys
           sys.path.insert(0, "scripts")

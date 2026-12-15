@@ -99,6 +99,9 @@ def route_evidence(status: dict, route: str, minimum: int) -> dict:
     count = h2 if route == "h2" else h3
     return {
         "expected_route": route,
+        "engine": status.get("engine"),
+        "tls_backend": status.get("tls_backend"),
+        "quic_backend": status.get("quic_backend"),
         "h2_selected": h2,
         "h3_selected": h3,
         "h3_probes": int(status.get("h3_probes", 0)),

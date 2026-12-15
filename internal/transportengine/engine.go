@@ -203,23 +203,39 @@ func resolveMozilla(cfg Config) (Plan, error) {
 		}
 		cfg.QUICBackend = "quic-go" // Unused by H2/WSS/XHTTP.
 		cfg.H3Fallback = "none"
-		if cfg.TLSClientProfile == "" || cfg.TLSClientProfile == "default" {
-			cfg.TLSClientProfile = nsstls.Firefox158
-		}
-		switch cfg.Transport {
-		case "wss":
-			// WSS uses HTTP/1.1 externally; its H2 is carried inside WS.
-			if cfg.HTTP2ReceiveProfile != "" && cfg.HTTP2ReceiveProfile != "default" {
-				return Plan{}, errors.New("WSS cannot use the outer HTTP/2 receive profile")
-			}
-			cfg.HTTP2ReceiveProfile = ""
-		default:
-			if cfg.HTTP2ReceiveProfile == "" || cfg.HTTP2ReceiveProfile == "default" {
-				cfg.HTTP2ReceiveProfile = "firefox-158"
-			}
+		var err error
+		cfg, err = resolveMozillaTCPProfiles(cfg, buildinfo.Current().NSSVersion)
+		if err != nil {
+			return Plan{}, err
 		}
 	}
 	return Plan{Config: cfg}, nil
+}
+
+// A measured Firefox 158 preset remains bound to its exact historical NSS
+// version. A standalone newer NSS runtime uses ordinary native TLS/H2
+// defaults instead of failing startup or silently substituting Go TLS.
+func resolveMozillaTCPProfiles(cfg Config, nssVersion string) (Config, error) {
+	pinned := nssVersion == nsstls.Firefox158NSSVersion
+	if cfg.TLSClientProfile == nsstls.Firefox158 && !pinned {
+		return Config{}, errors.New("firefox-158 TLS client profile requires the pinned NSS 3.130 runtime")
+	}
+	if pinned && (cfg.TLSClientProfile == "" || cfg.TLSClientProfile == "default") {
+		cfg.TLSClientProfile = nsstls.Firefox158
+	}
+	switch cfg.Transport {
+	case "wss":
+		// WSS uses HTTP/1.1 externally; its H2 is carried inside WS.
+		if cfg.HTTP2ReceiveProfile != "" && cfg.HTTP2ReceiveProfile != "default" {
+			return Config{}, errors.New("WSS cannot use the outer HTTP/2 receive profile")
+		}
+		cfg.HTTP2ReceiveProfile = ""
+	default:
+		if pinned && (cfg.HTTP2ReceiveProfile == "" || cfg.HTTP2ReceiveProfile == "default") {
+			cfg.HTTP2ReceiveProfile = h2profile.Firefox158
+		}
+	}
+	return cfg, nil
 }
 
 // Apply uses the same order as the original CLI/SDK setters. Trust policy

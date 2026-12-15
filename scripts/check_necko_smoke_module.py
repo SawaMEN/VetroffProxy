@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 
 import build_necko
+import necko_android_dependencies
 import stage_necko_android_module as module
 
 
@@ -20,6 +21,7 @@ def verify(aar, provenance):
             or embedded.get("autostart") is not False
             or embedded.get("archive_verified") is not True):
         raise ValueError("unqualified module build provenance")
+    necko_android_dependencies.verify_record(record)
     if record.get("aar", {}).get("sha256") != build_necko.sha256(aar):
         raise ValueError("AAR digest mismatch")
     module.verify_packaged_module(aar, embedded.get("sha256"))

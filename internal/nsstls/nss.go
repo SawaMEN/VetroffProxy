@@ -417,7 +417,7 @@ func checkClientProfile(name string) error {
 	if err := ValidateClientProfile(name); err != nil {
 		return err
 	}
-	if name == Firefox158 && Version() != "3.130" {
+	if name == Firefox158 && Version() != Firefox158NSSVersion {
 		return i18n.Error("firefox-158 TLS client profile requires the pinned NSS 3.130 runtime")
 	}
 	return nil

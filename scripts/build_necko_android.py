@@ -10,6 +10,7 @@ import sys
 import zipfile
 
 import build_necko
+import necko_android_dependencies
 import stage_necko_android_module as runtime_module
 
 
@@ -119,6 +120,7 @@ def build(source, out, jobs, prepare_only, include_runtime_module=False,
     if not prepare_only and (out / "obj").exists():
         raise ValueError("use a fresh Android object directory for native compilation")
     lock = build_necko.load_lock()
+    native_dependencies = necko_android_dependencies.verify_source(source, lock["revision"])
     # Reuse the pinned source/patch integrity contract, not the Linux
     # executable or its platform qualification. Android remains experimental.
     allowed = []
@@ -154,6 +156,7 @@ def build(source, out, jobs, prepare_only, include_runtime_module=False,
         "target_platform": TARGET,
         "build_profile": profile,
         "source_revision": lock["revision"],
+        "gecko_native_dependencies": native_dependencies,
         "source_lock_sha256": build_necko.sha256(build_necko.LOCK),
         "mozconfig_sha256": build_necko.sha256(config),
         "status": "source-prepared",

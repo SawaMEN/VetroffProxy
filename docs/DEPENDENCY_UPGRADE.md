@@ -340,3 +340,43 @@ patch applicability in its scratch source, packages the patch and validates
 it against the trusted checkout. The embedded Go inputs are also compared
 with the trusted checkout. The Firefox 158-specific runtime guards remain
 unchanged, and the standalone build remains qualification-only.
+
+## Main-branch native qualification and Android provenance
+
+The standalone build workflow now runs on relevant changes to main and pull
+requests. The existing pinned Firefox production release workflow remains
+independent. An ordinary Mozilla TCP/H2 client previously selected the
+measured Firefox 158 preferences even with NSS 3.135, causing startup to
+fail against the exact NSS 3.130 guard. Select ordinary native TLS/H2
+preferences for newer NSS; explicit Firefox 158 requests still fail closed
+unless its measured runtime is present. No Go TLS fallback is introduced.
+
+The trusted-local archive smoke test now checks the extracted NSS and NSPR
+version functions (not the build host), the Neqo bridge revision, and executes
+authenticated H2 and H3 echo transfers on loopback. The report requires
+successful byte verification, native NSS/Neqo route evidence, and no H3-to-H2
+fallback; it must accompany the qualification archive. This is not external
+network or device validation. The extra smoke option is never for
+untrusted downloaded archives.
+
+Android's pinned Gecko source revision contains Neqo 0.33.0, NSS 3.132 Beta
+and NSPR 4.40, rather than the standalone Linux versions. The separate
+android-native-dependencies.json records the checked upstream source blob
+identities; the source builder checks their versions and the same inventory
+is mandatory in the AAR provenance and integration/size comparison. These
+are source version checks, not Android device runtime claims. Do not copy
+standalone NSS/NSPR libraries into GeckoView.
+
+The size workflow no longer runs a default comparison on push with expired
+historical IDs. It runs after a successful compact/lite build or manual
+dispatch; matching baseline/TUN artifacts are selected from successful
+main runs at exactly the candidate revision and must still be live. Explicit
+IDs receive the same checks. If inputs have expired, rebuild the baseline
+and TUN at that revision. Source and integration workflow path filters are
+aligned for dependency/Gecko changes.
+
+Promotion remains blocked on a new successful standalone CI result and
+Android source/TUN/integration CI. A device-level Android Necko check must
+still exercise real JNI loading, lifecycle, verified TLS and H2/H3 traffic;
+neither archive verification nor Java compile implies runtime qualification.
+No uTLS or REALITY transport integration is part of this change.

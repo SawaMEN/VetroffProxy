@@ -13,6 +13,18 @@ on:
       - 'scripts/check_necko_smoke_module.py'
       - 'scripts/test_check_necko_smoke_module.py'
       - '.github/workflows/necko-android-integration.yml'
+      - 'scripts/build_necko_android.py'
+      - 'scripts/test_build_necko_android.py'
+      - 'scripts/build_necko.py'
+      - 'scripts/stage_necko_android_module.py'
+      - 'scripts/necko_android_dependencies.py'
+      - 'scripts/test_necko_android_dependencies.py'
+      - 'experiments/firefox-necko/gecko.lock.json'
+      - 'experiments/firefox-necko/android-native-dependencies.json'
+      - 'experiments/firefox-necko/patches/**'
+      - 'experiments/firefox-necko/client_test.cjs'
+      - '.github/workflows/necko-android-experiment.yml'
+      - '.github/workflows/necko-android-host.yml'
   pull_request:
     paths:
       - 'scripts/select_necko_android_input.sh'
@@ -24,6 +36,18 @@ on:
       - 'scripts/check_necko_smoke_module.py'
       - 'scripts/test_check_necko_smoke_module.py'
       - '.github/workflows/necko-android-integration.yml'
+      - 'scripts/build_necko_android.py'
+      - 'scripts/test_build_necko_android.py'
+      - 'scripts/build_necko.py'
+      - 'scripts/stage_necko_android_module.py'
+      - 'scripts/necko_android_dependencies.py'
+      - 'scripts/test_necko_android_dependencies.py'
+      - 'experiments/firefox-necko/gecko.lock.json'
+      - 'experiments/firefox-necko/android-native-dependencies.json'
+      - 'experiments/firefox-necko/patches/**'
+      - 'experiments/firefox-necko/client_test.cjs'
+      - '.github/workflows/necko-android-experiment.yml'
+      - '.github/workflows/necko-android-host.yml'
   workflow_dispatch:
     inputs:
       module_run_id:

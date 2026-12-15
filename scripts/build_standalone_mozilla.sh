@@ -15,7 +15,7 @@ test -z "$(git status --porcelain --untracked-files=normal)"
 GITHUB_SHA="$(git rev-parse HEAD)"
 test "$(go env GOVERSION)" = go1.27.5
 test "$(cd rust/neqo-bridge && rustc --version | cut -d' ' -f2)" = 1.100.1
-for tool in git python3 cargo pkg-config gcc g++ readelf objcopy gyp ninja; do
+for tool in git python3 cargo pkg-config gcc g++ readelf objcopy gyp ninja openssl; do
   command -v "$tool" >/dev/null
 done
 # Require a fresh output directory so no stale inputs or artifacts can be reused.
@@ -155,6 +155,8 @@ PY
 go test -race -tags nss,neqo ./internal/neqo -run '^(TestIndependentH3EchoReuseAndColdHandshake|TestTrustBeforeCredentials|TestConcurrentDuplexAndCancellation|TestPeerResetClosesIdleUpload|TestEarlyResponsePreservesBodyAfterUploadStopped|TestFinalH3ReadDeliversBytesBeforeEOF)$' -count=1 -timeout=120s
 go test -race -tags nss,neqo ./internal/nsstls -run '^(TestHandshakeCancellation|TestConcurrentCloseUnblocksRead|TestALPNRequired|TestNSSVerifierHonorsTLSConfigTime)$' -count=1 -timeout=120s
 
+go test -race -tags nss,neqo ./internal/transportengine -count=1 -timeout=120s
+
 printf '\n== %s ==\n' 'Verify standalone native bundle dependency closure'
 set -euo pipefail
 cd "$RUNNER_TEMP/candidate"
@@ -165,6 +167,6 @@ unset NSS_DIR NSS_NO_PKG_CONFIG PKG_CONFIG_PATH
 epoch=$(git -C "$GITHUB_WORKSPACE" show -s --format=%ct HEAD)
 go build -mod=readonly -trimpath -buildvcs=false -tags nss,neqo,mozilla -ldflags "-X github.com/SawaMEN/VetroffProxy/internal/buildinfo.Commit=$GITHUB_SHA" -o "$RUNNER_TEMP/vetroff-candidate" ./cmd/vetroff
 python3 scripts/package_mozilla_candidate.py --source "$RUNNER_TEMP/mozilla-source" --binary "$RUNNER_TEMP/vetroff-candidate" --out "$RUNNER_TEMP/mozilla-qualification" --rust-inventory "$RUNNER_TEMP/candidate-rust-inventory" --commit "$GITHUB_SHA" --epoch "$epoch"
-python3 scripts/verify_mozilla_candidate.py --archive "$RUNNER_TEMP/mozilla-source-qualification.tar.gz" --checksum "$RUNNER_TEMP/mozilla-source-qualification.tar.gz.sha256" --commit "$GITHUB_SHA" --smoke
+python3 scripts/verify_mozilla_candidate.py --archive "$RUNNER_TEMP/mozilla-source-qualification.tar.gz" --checksum "$RUNNER_TEMP/mozilla-source-qualification.tar.gz.sha256" --commit "$GITHUB_SHA" --smoke --transport-report "$RUNNER_TEMP/mozilla-transport-smoke.json"
 
 printf '\nQualification archive: %s\n' "$RUNNER_TEMP/mozilla-source-qualification.tar.gz"

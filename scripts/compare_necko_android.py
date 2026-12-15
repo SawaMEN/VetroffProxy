@@ -12,6 +12,7 @@ import tempfile
 import zipfile
 
 import build_necko
+import necko_android_dependencies
 import build_necko_android as android
 import stage_necko_android_module as module
 
@@ -128,6 +129,7 @@ def inspect(aar, provenance, profile):
             or embedded.get("autostart") is not False
             or embedded.get("archive_verified") is not True):
         raise ValueError("invalid " + profile + " comparison provenance")
+    necko_android_dependencies.verify_record(record)
     if record.get("aar", {}).get("sha256") != build_necko.sha256(aar):
         raise ValueError("AAR digest mismatch: " + profile)
     module.verify_packaged_module(aar, embedded.get("sha256"))

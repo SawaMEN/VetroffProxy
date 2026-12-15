@@ -24,6 +24,7 @@ class SmokeModuleTests(unittest.TestCase):
             record = {
                 "target_platform": "android-arm64",
                 "source_revision": check.build_necko.load_lock()["revision"],
+                "gecko_native_dependencies": check.necko_android_dependencies.expected(check.build_necko.load_lock()["revision"]),
                 "source_lock_sha256": check.build_necko.sha256(check.build_necko.LOCK),
                 "status": "archive-checked-not-runtime-tested",
                 "proxy_runtime_qualified": False,
@@ -36,6 +37,11 @@ class SmokeModuleTests(unittest.TestCase):
             }
             manifest.write_text(json.dumps(record))
             check.verify(aar, manifest)
+            native = record.pop("gecko_native_dependencies")
+            manifest.write_text(json.dumps(record))
+            with self.assertRaisesRegex(ValueError, "dependency provenance"):
+                check.verify(aar, manifest)
+            record["gecko_native_dependencies"] = native
             record["build_profile"] = "compact"
             manifest.write_text(json.dumps(record))
             with self.assertRaisesRegex(ValueError, "provenance"):

@@ -50,8 +50,13 @@ class FieldH2H3Validation(unittest.TestCase):
         self.assertNotIn("private.example", json.dumps(s))
 
     def test_route_evidence_counts_only_matching_route(self):
-        snap = {"h3_selected": 9, "h2_selected": 0}
-        self.assertTrue(f.route_evidence(snap, "h3", 1)["observed"])
+        snap = {"h3_selected": 9, "h2_selected": 0, "engine": "mozilla",
+                "tls_backend": "nss", "quic_backend": "neqo"}
+        evidence = f.route_evidence(snap, "h3", 1)
+        self.assertTrue(evidence["observed"])
+        self.assertEqual(evidence["engine"], "mozilla")
+        self.assertEqual(evidence["tls_backend"], "nss")
+        self.assertEqual(evidence["quic_backend"], "neqo")
         self.assertFalse(f.route_evidence(snap, "h2", 1)["observed"])
 
     def test_non_privileged_loopback_ports(self):

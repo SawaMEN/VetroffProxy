@@ -94,6 +94,7 @@ class AndroidNeckoBuildTests(unittest.TestCase):
                  patch.object(android.build_necko, "git", return_value="a" * 40), \
                  patch.object(android, "planned_packaging",
                               return_value=(path, "adjusted")), \
+                 patch.object(android.necko_android_dependencies, "verify_source", return_value={"fixture": True}), \
                  patch.object(android.build_necko, "prepare") as prepare, \
                  patch.object(android.build_necko, "run") as run:
                 android.build(source, out, 2, True, profile="compact")
@@ -130,6 +131,7 @@ class AndroidNeckoBuildTests(unittest.TestCase):
             out = Path(folder) / "out"
             with patch.object(android.build_necko, "load_lock",
                               return_value={"revision": "a" * 40}), \
+                 patch.object(android.necko_android_dependencies, "verify_source", return_value={"fixture": True}), \
                  patch.object(android.build_necko, "prepare") as prepare, \
                  patch.object(android.build_necko, "run") as run:
                 android.build(source, out, 2, True)

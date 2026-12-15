@@ -20,6 +20,28 @@ class CandidateArchiveTests(unittest.TestCase):
                 tar.addfile(member, io.BytesIO(b"x"))
         return archive
 
+    def test_packaged_versions_are_exact_and_use_extracted_libs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = {"PATH": "/usr/bin"}
+            with patch.object(verifier.subprocess, "check_output",
+                              return_value='{"libnspr4.so":"4.41","libnss3.so":"3.135"}') as run:
+                self.assertEqual(verifier.packaged_versions(root, env),
+                                 {"libnspr4.so": "4.41", "libnss3.so": "3.135"})
+                self.assertEqual(run.call_args.kwargs["env"]["LD_LIBRARY_PATH"], str(root / "lib"))
+                self.assertNotIn("LD_LIBRARY_PATH", env)
+            with patch.object(verifier.subprocess, "check_output",
+                              return_value='{"libnspr4.so":"4.40","libnss3.so":"3.135"}'):
+                with self.assertRaisesRegex(ValueError, "packaged NSS/NSPR versions"):
+                    verifier.packaged_versions(root, env)
+
+    def test_transport_smoke_requires_explicit_trusted_execution(self):
+        with patch.object(verifier.subprocess, "run") as run:
+            with self.assertRaisesRegex(ValueError, "trusted local build"):
+                verifier.verify(Path("archive"), Path("checksum"), "a" * 40,
+                                transport_report=Path("smoke.json"))
+            run.assert_not_called()
+
     def test_extract_regular_members(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

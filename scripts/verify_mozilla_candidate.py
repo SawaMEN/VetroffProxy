@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 from pathlib import Path
 import subprocess
 import tarfile
@@ -35,7 +36,32 @@ def unpack(archive, target):
     return seen
 
 
-def verify(archive, checksum, expected_commit, *, smoke=False):
+def packaged_versions(root, env):
+    # Load the exact extracted libraries in a fresh process. RPATH on vetroff
+    # does not apply to a Python process, so explicitly limit its library path.
+    library_env = dict(env, LD_LIBRARY_PATH=str(root / "lib"))
+    code = """
+import ctypes, json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+versions = {}
+for name, function in (("libnspr4.so", "PR_GetVersion"), ("libnss3.so", "NSS_GetVersion")):
+    f = getattr(ctypes.CDLL(str(root / name)), function)
+    f.restype = ctypes.c_char_p
+    versions[name] = f().decode()
+print(json.dumps(versions))
+"""
+    versions = json.loads(subprocess.check_output(
+        [sys.executable, "-I", "-c", code, str(root / "lib")],
+        cwd=root, env=library_env, text=True, timeout=15))
+    expected = {"libnspr4.so": PINS["nspr_version"], "libnss3.so": PINS["nss_version"]}
+    if versions != expected:
+        raise ValueError("unexpected packaged NSS/NSPR versions: " + str(versions))
+    return versions
+
+
+def verify(archive, checksum, expected_commit, *, smoke=False, transport_report=None):
+    if transport_report is not None and not smoke:
+        raise ValueError("transport smoke requires a trusted local build")
     if not re.fullmatch(r"[a-f0-9]{40}", expected_commit):
         raise ValueError("expected commit must be a full trusted SHA")
     if (archive.is_symlink() or checksum.is_symlink() or not archive.is_file()
@@ -128,7 +154,14 @@ def verify(archive, checksum, expected_commit, *, smoke=False):
                 or versions.get("build_flavor") != "mozilla"
                 or versions.get("dirty") is not True):
             raise ValueError("unexpected packaged executable version: " + str(versions))
-        result.update(binary_executed=True, version=versions)
+        result.update(binary_executed=True, version=versions,
+                      packaged_library_versions=packaged_versions(root, env))
+        if transport_report is not None:
+            subprocess.run(
+                ["bash", str(ROOT / "scripts/smoke_mozilla_transport.sh"),
+                 str(exe), str(transport_report.resolve())],
+                cwd=root, env=env, check=True, timeout=180)
+            result["transport_smoke"] = True
         print(json.dumps(result, sort_keys=True))
         return result
 
@@ -140,5 +173,8 @@ if __name__ == "__main__":
     parser.add_argument("--commit", required=True)
     parser.add_argument("--smoke", action="store_true",
                         help="execute a freshly built, trusted local archive only")
+    parser.add_argument("--transport-report", type=Path,
+                        help="also test loopback H2/H3 on the extracted trusted binary")
     args = parser.parse_args()
-    verify(args.archive, args.checksum, args.commit, smoke=args.smoke)
+    verify(args.archive, args.checksum, args.commit, smoke=args.smoke,
+           transport_report=args.transport_report)

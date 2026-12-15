@@ -6,6 +6,9 @@ import "github.com/SawaMEN/VetroffProxy/internal/i18n"
 // It is deliberately not a claim of full Firefox/Necko fingerprint parity.
 const Firefox158 = "firefox-158"
 
+// Firefox158NSSVersion is the measured runtime, not a minimum NSS version.
+const Firefox158NSSVersion = "3.130"
+
 func ValidateClientProfile(name string) error {
 	if name != "" && name != "default" && name != Firefox158 {
 		return i18n.Error("unknown TLS client profile (choose default or firefox-158)")
