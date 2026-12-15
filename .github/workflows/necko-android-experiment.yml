@@ -18,6 +18,8 @@ on:
       - '.github/workflows/necko-android-integration.yml'
   pull_request:
     paths:
+      - '.github/workflows/necko-android-host.yml'
+      - 'experiments/firefox-necko/client_test.cjs'
       - 'android/necko-host/**'
       - 'android/necko-integration/**'
       - 'host/tun/**'

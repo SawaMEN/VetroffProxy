@@ -209,3 +209,20 @@ scratch Rust bridge (3.135, not a bypass), links the Go bridge to the built
 static archive and runs selected existing loopback trust, cancellation and
 HTTP/3 lifecycle tests. Firefox-158-specific profile pins remain unchanged.
 Neither the standalone runtime nor the new Android NDK is release-qualified.
+
+## Linked candidate and Android qualification
+
+At commit 66d29cc2c6d9fa3be12a7cf451f62f41ab798e1b, CI completed 30 of 31
+workflows successfully. Candidate run 49490239545 passed the exact NSS 3.135
+and NSPR 4.41 runtime checks, four Rust bridge unit tests, and selected
+ordinary TLS/HTTP3 Go integration regressions. Android ARM64 and native TUN
+AAR builds passed with NDK r30. The module-enabled Android integration also
+passed. These results do not qualify the standalone NSS runtime for release
+packaging or update the Gecko source lock.
+
+The remaining host-only workflow failed because it requested an old expired
+artifact from run 47220843771. Reuse the same revision-aware source resolver
+and module provenance checks as Android integration. Automatic PR runs select
+an exact-head baseline; manual dispatch requires an explicit successful
+module build run. Check the source lock, AAR SHA-256 and embedded module
+digest before compiling the host adapter. Keep all existing tests.
