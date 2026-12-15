@@ -271,7 +271,7 @@ func (t *fpH3Trace) RecordEvent(event qlogwriter.Event) {
 	defer c.Unlock()
 	switch e := event.(type) {
 	case qlog.ParametersSet:
-		if e.Initiator == qlog.InitiatorRemote && !e.Restore {
+		if e.Initiator == qlog.InitiatorRemote {
 			p.Parameters = []fpSetting{{1, uint64(e.MaxIdleTimeout.Milliseconds())}, {3, uint64(e.MaxUDPPayloadSize)}, {4, uint64(e.InitialMaxData)}, {5, uint64(e.InitialMaxStreamDataBidiLocal)}, {6, uint64(e.InitialMaxStreamDataBidiRemote)}, {7, uint64(e.InitialMaxStreamDataUni)}, {8, uint64(e.InitialMaxStreamsBidi)}, {9, uint64(e.InitialMaxStreamsUni)}, {10, uint64(e.AckDelayExponent)}, {11, uint64(e.MaxAckDelay.Milliseconds())}, {14, e.ActiveConnectionIDLimit}}
 		}
 	case h3log.FrameParsed:
@@ -284,19 +284,11 @@ func (t *fpH3Trace) RecordEvent(event qlogwriter.Event) {
 			if f.MaxFieldSectionSize >= 0 {
 				p.Settings = append(p.Settings, fpSetting{6, uint64(f.MaxFieldSectionSize)})
 			}
-			if f.Datagram != nil {
-				v := uint64(0)
-				if *f.Datagram {
-					v = 1
-				}
-				p.Settings = append(p.Settings, fpSetting{0x33, v})
+			if f.Datagram >= 0 {
+				p.Settings = append(p.Settings, fpSetting{0x33, uint64(f.Datagram)})
 			}
-			if f.ExtendedConnect != nil {
-				v := uint64(0)
-				if *f.ExtendedConnect {
-					v = 1
-				}
-				p.Settings = append(p.Settings, fpSetting{8, v})
+			if f.ExtendedConnect >= 0 {
+				p.Settings = append(p.Settings, fpSetting{8, uint64(f.ExtendedConnect)})
 			}
 			for id, v := range f.Other {
 				p.Settings = append(p.Settings, fpSetting{id, v})

@@ -67,3 +67,9 @@ until the carrier is established, while established multiplexed connections
 retain their independent lifetime. Existing setup-timeout regression tests
 remain unchanged. The new cancellation unit tests and full CI must pass before
 this branch is merged.
+
+The quic-go v0.66.0 qlog API separates ParametersRestored from ParametersSet
+and exposes optional HTTP/3 SETTINGS as int64 values with -1 meaning absent.
+The existing loopback diagnostic consumers are updated for this API. The wire
+capture's existing boolean JSON fields remain boolean; absent settings remain
+omitted. No new capture features or changes to the protocol's wire format.
