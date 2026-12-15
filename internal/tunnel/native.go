@@ -205,6 +205,10 @@ type wssTransport struct {
 	outer *http.Transport
 }
 
+func (t *wssTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	return t.Transport.RoundTrip(withCarrierSetupContext(r))
+}
+
 func (t *wssTransport) CloseIdleConnections() {
 	t.Transport.CloseIdleConnections()
 	t.outer.CloseIdleConnections()
@@ -232,6 +236,8 @@ func newWSSTransport(backend string, config *tls.Config, auth, clientProfile str
 	client := &http.Client{Transport: outer, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	h2 := &http2.Transport{TLSClientConfig: config.Clone(), DisableCompression: true, IdleConnTimeout: 90 * time.Second}
 	h2.DialTLSContext = func(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
+		ctx, finish := carrierDialContext(ctx)
+		defer finish()
 		u := url.URL{Scheme: "wss", Host: addr, Path: wsPath}
 		header := make(http.Header)
 		header.Set("Proxy-Authorization", auth)
@@ -240,6 +246,10 @@ func newWSSTransport(backend string, config *tls.Config, auth, clientProfile str
 			if resp != nil {
 				return nil, errors.Join(errWSHandshake, err)
 			}
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			_ = conn.CloseNow()
 			return nil, err
 		}
 		// The HTTP/2 transport owns the socket after setup; the dial context must
@@ -323,11 +333,17 @@ func newXHTTPWithOuter(mode string, config *tls.Config, auth string, settings xh
 	inner := &http2.Transport{TLSClientConfig: config.Clone(), DisableCompression: true, IdleConnTimeout: 90 * time.Second}
 	t := &xhttpTransport{Transport: inner, outer: outer, carriers: make(map[net.Conn]bool)}
 	inner.DialTLSContext = func(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
+		ctx, finish := carrierDialContext(ctx)
+		defer finish()
 		t.mu.Lock()
 		generation := t.generation
 		t.mu.Unlock()
 		conn, err := xhttp.DialWithSettings(ctx, outer, "https://"+addr, mode, auth, config.ServerName, settings)
 		if err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			_ = conn.Close()
 			return nil, err
 		}
 		t.mu.Lock()
@@ -390,7 +406,7 @@ func (t *xhttpTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	t.active++
 	t.mu.Unlock()
 	release := func() { t.mu.Lock(); t.active--; t.closeDrainedLocked(); t.mu.Unlock() }
-	resp, err := t.Transport.RoundTrip(r)
+	resp, err := t.Transport.RoundTrip(withCarrierSetupContext(r))
 	if err != nil {
 		release()
 		return nil, err

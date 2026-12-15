@@ -60,3 +60,10 @@ changes automatically. Core and consumer tests run against the resolved graph.
 Core release, security and selected native workflows now use the updated GitHub
 checkout, setup-go and artifact actions where applicable. Remaining workflows
 and artifact interoperability still need review.
+
+Go 1.27 HTTP/2 can detach connection dials from the initiating request's
+cancellation. WSS/XHTTP now explicitly retain the setup cancellation signal
+until the carrier is established, while established multiplexed connections
+retain their independent lifetime. Existing setup-timeout regression tests
+remain unchanged. The new cancellation unit tests and full CI must pass before
+this branch is merged.
