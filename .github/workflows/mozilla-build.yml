@@ -11,8 +11,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version: '1.26.11'
       - name: Install pinned native build prerequisites
@@ -22,7 +22,7 @@ jobs:
           rustup toolchain install 1.99.1 --profile minimal
       - name: Package Go + NSS + Neqo Mozilla flavor (no test suite)
         run: python3 scripts/build_mozilla.py --version v0.0.0-ci
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: vetroff-linux-amd64-mozilla
           path: |

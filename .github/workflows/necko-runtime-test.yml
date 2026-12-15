@@ -63,7 +63,7 @@ jobs:
     outputs:
       run_id: ${{ steps.source.outputs.run_id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - name: Look up both compiled architectures
         id: source
         env:
@@ -90,7 +90,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 240
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - name: Select compiled runtime for this verification
         id: source
         env:
@@ -106,13 +106,13 @@ jobs:
           else
             python3 scripts/select_necko_runtime.py --arch ${{ matrix.arch }} --output "$GITHUB_OUTPUT"
           fi
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: necko-linux-${{ matrix.arch }}-runtime
           run-id: ${{ steps.source.outputs.run_id }}
           github-token: ${{ github.token }}
           path: runtime-archive
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: necko-source-provenance${{ matrix.suffix }}
           run-id: ${{ steps.source.outputs.run_id }}
@@ -166,7 +166,7 @@ jobs:
             wait "$runtime_pid"
           fi
           exit "$result"
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version: '1.26.11'
       - name: FX buffer and fingerprint audit unit regressions
@@ -189,7 +189,7 @@ jobs:
           python3 scripts/compare_necko_firefox.py --observations necko-fingerprint/observations --out necko-fingerprint/comparison.json --minimum-repetitions 9
           python3 scripts/analyze_firefox_self.py --observations necko-fingerprint/observations/firefox-self --out necko-fingerprint/firefox-self.json
           python3 scripts/evaluate_fx_fingerprint.py --candidate necko-fingerprint/comparison.json --control necko-fingerprint/firefox-self.json --out necko-fingerprint/fx-audit.json --minimum-repetitions 9 --enforce
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: necko-firefox-fingerprint${{ matrix.suffix }}
@@ -239,14 +239,14 @@ jobs:
           VETROFF_MANAGED_SOAK_SECONDS: '60'
           VETROFF_MANAGED_SOAK_OUT: ${{ github.workspace }}/necko-managed-operations
         run: go test -race ./experiments/firefox-necko -run '^TestGeckoManagedSoak$' -v -count=1 -timeout=1200s
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: necko-managed-operations${{ matrix.suffix }}
           path: necko-managed-operations/
           if-no-files-found: ignore
           retention-days: 14
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: necko-integrated-fingerprint${{ matrix.suffix }}
@@ -289,7 +289,7 @@ jobs:
             python3 scripts/report_fx_operations.py --current necko-operations --out necko-operations/fx-resource-report.json
           fi
           python3 scripts/report_fx_operations.py --current necko-operations-paired-current --paired-baseline necko-operations-paired-baseline --out necko-operations/paired-fx-report.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: necko-paired-operations${{ matrix.suffix }}
@@ -298,7 +298,7 @@ jobs:
             necko-operations-paired-current/
           if-no-files-found: ignore
           retention-days: 14
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: vetroff-necko-linux-${{ matrix.arch }}
           path: |
@@ -307,14 +307,14 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: necko-operations${{ matrix.suffix }}
           path: necko-operations/
           if-no-files-found: ignore
           retention-days: 14
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: necko-runtime-diagnostics${{ matrix.suffix }}
