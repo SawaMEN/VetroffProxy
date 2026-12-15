@@ -1,6 +1,6 @@
 module github.com/SawaMEN/VetroffProxy/host/tun
 
-go 1.26.12
+go 1.27.5
 
 require (
 	github.com/SawaMEN/VetroffProxy v0.0.0
