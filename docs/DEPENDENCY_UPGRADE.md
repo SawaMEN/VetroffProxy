@@ -286,3 +286,11 @@ Firefox archive/source hashes, URL pins, exact library inventory and license
 hash to trusted locks. Keep the existing Firefox release schema unchanged.
 The candidate archive is still explicitly not a production release; no
 publication or active native dependency migration is performed here.
+
+Android binding tools: both ARM64 SDK and native TUN builds now pin
+ golang.org/x/mobile at 8278c22f72ca5265d495839eebb0f0512978cd6e
+ (upstream commit 2026-12-10), replacing the 2026-10-11 revision. The
+ upstream module requires Go 1.26.0 and uses x/sys 0.51.0, compatible with
+ the upgraded Go baseline. The existing go get -tool, matching gomobile
+ and gobind installs, API 24 target and consumer compile tests remain.
+ New AAR builds must pass before this revision is qualified.

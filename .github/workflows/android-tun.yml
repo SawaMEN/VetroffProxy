@@ -113,7 +113,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          REV=19777044486779222400e9ca16c4306f9c6dbfa9
+          REV=8278c22f72ca5265d495839eebb0f0512978cd6e
           # Current gomobile requires the gobind module in the build graph.
           go get -tool "golang.org/x/mobile/cmd/gobind@$REV"
           go install "golang.org/x/mobile/cmd/gomobile@$REV"
