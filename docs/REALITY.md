@@ -7,7 +7,9 @@ unchanged. No UI, panel, or external application changes are in scope.
 ## Current implementation
 
 The internal/realityidentity package generates X25519 key pairs and random
-identifiers using the Go standard library. It is not wired into the runtime.
+identifiers, ML-DSA-65 seed/verification keys, and standalone ML-KEM-768
+seed/encapsulation keys. ML-DSA-65 uses CIRCL v1.6.5 (BSD-3-Clause);
+X25519 and ML-KEM-768 use the Go standard library. It is not wired into the runtime.
 Do not advertise REALITY in supported capabilities until interoperability
 tests pass. No configuration is silently accepted as ordinary TLS.
 
@@ -41,3 +43,17 @@ tests pass. No configuration is silently accepted as ordinary TLS.
 Upstream references:
 - https://github.com/XTLS/REALITY
 - https://github.com/XTLS/Xray-core/tree/main/transport/internet/reality
+
+## Key material API
+
+- GenerateKeyPair / PublicKey: X25519, raw 32-byte keys in unpadded base64url.
+- GenerateShortID: random 8-byte ID, 16 lowercase hex characters.
+- GenerateMLDSA65 / MLDSA65VerifyKey: 32-byte private seed and 1952-byte
+  verification key in unpadded base64url.
+- GenerateMLKEM768 / MLKEM768EncapsulationKey: 64-byte private seed and
+  1184-byte encapsulation key in unpadded base64url. This is a standalone
+  FIPS 203 primitive; it is not a static REALITY configuration key.
+
+The hybrid TLS group X25519MLKEM768 uses per-session key shares. Do not
+persist these as an extra static REALITY credential. No hybrid handshake is
+implemented by these helpers. Never log private seeds, keys or client secrets.
