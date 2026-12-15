@@ -264,3 +264,15 @@ Build the candidate with the existing Mozilla flavor tag. The scratch source
 has local changes, so its binary remains dirty and the archive remains marked
 qualification-only. This is not a production release or a change to the
 signed-Firefox release verifier; runtime migration still requires that work.
+
+## Manual Mozilla build entry point
+
+The existing Mozilla unified build workflow now defaults to the standalone
+qualification candidate via a reusable, read-only workflow call. The
+pinned-firefox option keeps the previous artifact contract and source pins.
+Both that path and the existing Stage 11 publication workflow use Go 1.27.5
+and Rust 1.100.1, matching the module and Rust toolchain locks. Publication
+conditions, version-request gate, signed-Firefox release verifier and active
+NSS/Neqo versions are unchanged. The new candidate remains explicitly
+non-release, pending the latest full archive CI and a separately verified
+release-format migration. No release request or tag is created here.
