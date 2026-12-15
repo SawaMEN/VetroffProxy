@@ -5,6 +5,7 @@ on:
       - upgrade/current-components
     paths:
       - '.github/workflows/mozilla-dependency-refresh.yml'
+      - 'rust/patches/neqo-0.37.0-classic-connect-half-close.patch'
   workflow_dispatch:
 permissions:
   contents: read
@@ -74,22 +75,28 @@ jobs:
           cp Cargo.toml Cargo.lock "$RUNNER_TEMP/mozilla-candidate/"
           git diff --no-index "$GITHUB_WORKSPACE/rust/neqo-bridge/Cargo.toml" Cargo.toml || test "$?" -eq 1
           git diff --no-index "$GITHUB_WORKSPACE/rust/neqo-bridge/Cargo.lock" Cargo.lock || test "$?" -eq 1
-      - name: Check existing patch applicability without modifying upstream
+      - name: Verify candidate half-close patch and record source hashes
         if: always()
         shell: bash
         run: |
-          set -eu
-          mkdir -p "$RUNNER_TEMP/mozilla-candidate"
-          if [ ! -d "$RUNNER_TEMP/neqo-upstream/.git" ]; then
-            echo 'Upstream checkout unavailable.' > "$RUNNER_TEMP/mozilla-candidate/patch-check.txt"
-            exit 1
-          fi
-          if git -C "$RUNNER_TEMP/neqo-upstream" apply --check "$GITHUB_WORKSPACE/rust/patches/neqo-classic-connect-half-close.patch" > "$RUNNER_TEMP/mozilla-candidate/patch-check.txt" 2>&1; then
-            echo "Existing patch applies; review and recompute source hashes before use." >> "$RUNNER_TEMP/mozilla-candidate/patch-check.txt"
-          else
-            echo "Existing patch requires review against new upstream." >> "$RUNNER_TEMP/mozilla-candidate/patch-check.txt"
-          fi
-          cat "$RUNNER_TEMP/mozilla-candidate/patch-check.txt"
+          set -euo pipefail
+          out="$RUNNER_TEMP/mozilla-candidate"
+          mkdir -p "$out"
+          src="$RUNNER_TEMP/neqo-upstream"
+          test "$(git -C "$src" rev-parse HEAD)" = "$NEQO_REV"
+          test -z "$(git -C "$src" status --porcelain)"
+          patch="$GITHUB_WORKSPACE/rust/patches/neqo-0.37.0-classic-connect-half-close.patch"
+          target="$src/neqo-http3/src/connection.rs"
+          git -C "$src" apply --check "$patch"
+          before="$(sha256sum "$target" | cut -d ' ' -f1)"
+          git -C "$src" apply "$patch"
+          git -C "$src" diff --check
+          test "$(git -C "$src" diff --name-only)" = "neqo-http3/src/connection.rs"
+          after="$(sha256sum "$target" | cut -d ' ' -f1)"
+          digest="$(sha256sum "$patch" | cut -d ' ' -f1)"
+          test "$before" != "$after"
+          printf 'revision=%s\npatch_sha256=%s\nbefore_sha256=%s\nafter_sha256=%s\n' "$NEQO_REV" "$digest" "$before" "$after" | tee "$out/patch-check.txt"
+          git -C "$src" diff -- neqo-http3/src/connection.rs > "$out/source-change.patch"
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:

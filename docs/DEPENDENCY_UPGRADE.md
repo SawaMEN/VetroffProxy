@@ -108,3 +108,12 @@ bridge Cargo.lock from the verified upstream release, resolve only the new
 root graph, and verify exact revisions with locked metadata. The existing
 half-close patch did not apply to the new source; it requires separate review.
 No production Mozilla lock or source patch is changed by this step.
+
+The Neqo 0.37.0 candidate half-close patch is separate from the deployed
+0.33.0 patch. It changes only classic CONNECT stream classification; the
+existing Extended CONNECT path remains unchanged. The candidate workflow
+checks the exact upstream revision, applies the patch to an isolated clean
+checkout and records the patch and before/after source SHA-256 digests.
+These checks establish patch applicability, not runtime interoperability.
+Keep the deployed lock and original patch unchanged until native builds
+and directional EOF tests succeed.
