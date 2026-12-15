@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/mozilla-candidate-build.yml'
       - 'rust/candidates/neqo-0.37.0/**'
+      - 'scripts/prepare_mozilla_candidate.py'
       - 'rust/patches/neqo-0.37.0-classic-connect-half-close.patch'
   workflow_dispatch:
 permissions:
@@ -20,7 +21,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install build tools
-        run: sudo apt-get update -qq && sudo apt-get install -y pkg-config libclang-dev gcc g++ binutils
+        run: sudo apt-get update -qq && sudo apt-get install -y pkg-config libclang-dev gcc g++ binutils curl gnupg unzip
       - name: Install Rust
         run: rustup toolchain install 1.100.1 --profile minimal
       - name: Stage candidate in temporary checkout
@@ -44,9 +45,12 @@ jobs:
           target = src / path
           digest = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
           before = digest(target)
+          assert before == 'cd54ee71fd630bd217171a0135aeb0a7bb4fd794cf924a215065c4de7e6dc0a1'
+          assert digest(patch) == '97ae232b30b65f6cec7aa31eb4f78a1be419df0bfaa74c53364ade744c6626a3'
           subprocess.run(["git", "-C", str(src), "apply", "--check", str(patch)], check=True)
           subprocess.run(["git", "-C", str(src), "apply", str(patch)], check=True)
           subprocess.run(["git", "-C", str(src), "diff", "--check"], check=True)
+          assert digest(target) == "041d9350adbdd8f14b4d43d9e7ff6db0126c307ad811bc7b0aa44cbd49abe7da"
           lockpath = root / "scripts/neqo.lock.json"
           lock = json.loads(lockpath.read_text())
           lock.update(neqo_version="0.37.0", neqo_commit="7a57baeddeb3841819e8d591e8efd0e5f2bce380", nss_rs_version="0.16.4", nss_rs_commit="891693f4eec31c81d3024b73e892ab1c09b3a7b0")
@@ -63,10 +67,22 @@ jobs:
               assert n == 1
           api.write_text(text)
           PY
-      - name: Build candidate against existing pinned NSS runtime
+      - name: Prepare signed stable Firefox NSS candidate
         run: |
           cd "$RUNNER_TEMP/candidate"
-          python3 scripts/build_neqo.py
+          python3 scripts/prepare_mozilla_candidate.py --out "$RUNNER_TEMP/mozilla-runtime-candidate"
+      - name: Build candidate against verified NSS runtime
+        run: |
+          cd "$RUNNER_TEMP/candidate"
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path("scripts/build_neqo.py")
+          s = p.read_text()
+          old = "Version: 3.130"
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, "Version: 3.134"))
+          PY
+          python3 scripts/build_neqo.py --mozilla-runtime "$RUNNER_TEMP/mozilla-runtime-candidate/runtime"
       - name: Test Rust bridge
         run: |
           cd "$RUNNER_TEMP/candidate"
@@ -79,6 +95,9 @@ jobs:
           name: mozilla-candidate-build-provenance
           path: |
             ${{ runner.temp }}/candidate/scripts/neqo.lock.json
+            ${{ runner.temp }}/candidate/scripts/mozilla-runtime.lock.json
+            ${{ runner.temp }}/mozilla-runtime-candidate/SHA256SUMS*
+            ${{ runner.temp }}/mozilla-runtime-candidate/signer.txt
             ${{ runner.temp }}/candidate/rust/neqo-bridge/target/vetroff-build/provenance.json
           if-no-files-found: warn
           retention-days: 7

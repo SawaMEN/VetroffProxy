@@ -135,3 +135,12 @@ run, artifact availability, module hash and AAR verification checks remain
 mandatory. Checkout and artifact actions in these three workflows use the
 same versions as the upgraded core workflows. No Android app source or
 runtime version is changed by this CI correction.
+
+CI 49469146545 verified the Neqo 0.37.0 patch and exact source digests.
+CI 49469324676 failed because nss-rs 0.16.4 requires NSS >=3.134;
+NSS 3.130 is insufficient. The scratch candidate now targets stable Firefox
+162.0 with NSS 3.134, checks the official signed SHA256SUMS using Mozilla's
+published primary and release signing subkey fingerprints, extracts the
+license from the verified archive, and checks NSS_GetVersion before build.
+The existing release lock is not changed. NSS 3.135 is a separate upgrade
+candidate. The existing NSPR header pin remains pending compatibility tests.
