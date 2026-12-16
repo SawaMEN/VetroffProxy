@@ -91,3 +91,20 @@ registration, independent token cleanup and the actual nss-rs constructor.
 This is a prerequisite for native QUIC server work, not an HTTP/3 server:
 the existing H3 listener continues using quic-go until the Neqo server
 datagram and HTTP stream lifecycle are implemented and verified.
+
+### Experimental Neqo server protocol core
+
+The Rust server ABI now accepts UDP packets with explicit peer addresses,
+returns packets with their destinations and timer deadlines, and yields
+request headers/data, FIN, writable and reset events to one Go actor. Stream
+handles use globally unique IDs rather than raw QUIC stream IDs. The engine
+rejects 0-RTT, requires QUIC address validation, bounds admitted established
+connections and per-connection streams, and retains the NSS identity until
+destruction. A loopback-only experiment exercises native Neqo client to
+native Neqo server POST/CONNECT echo across independent connections.
+
+This is not yet a production listener. Remaining work includes pre-handshake
+admission limits, bounded application backpressure, wildcard UDP destination
+metadata, validated HTTP request/response conversion, cover/auth/egress
+integration, certificate rotation and graceful draining. The existing
+production HTTP/3 listener remains unchanged.

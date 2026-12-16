@@ -11,6 +11,7 @@ import "C"
 
 import (
 	"errors"
+	"net/netip"
 	"runtime"
 	"unsafe"
 )
@@ -139,3 +140,95 @@ func (e *engine) read(id uint64, p []byte) (int, bool, error) {
 	return n, e.finValue != 0, nil
 }
 func (e *engine) reset(id uint64) { C.ftn_reset(e.p, C.uint64_t(id)) }
+
+// serverEngine is the experimental native QUIC/H3 server protocol core. Its
+// caller owns the UDP socket, certificate token, HTTP authorization, admission,
+// request lifetimes and all operations on one locked OS thread.
+type serverEngine struct {
+	p                     unsafe.Pointer
+	wait                  C.uint64_t
+	remoteLen             C.size_t
+	remote                [128]byte
+	eventStream, eventArg C.uint64_t
+	eventKind             C.uint32_t
+}
+
+func newServerEngine(nickname, local string, limit int) (*serverEngine, error) {
+	if limit < 1 || limit > 64 {
+		return nil, errors.New("invalid experimental Neqo server limit")
+	}
+	if err := checkABI(); err != nil {
+		return nil, err
+	}
+	settings := putFields(nickname, local)
+	p := C.ftn_server_new(ptr(settings), C.size_t(len(settings)), C.size_t(limit))
+	if p == nil {
+		return nil, errBridge
+	}
+	return &serverEngine{p: p}, nil
+}
+
+func (e *serverEngine) close() {
+	C.ftn_server_free(e.p)
+	e.p = nil
+}
+
+func (e *serverEngine) input(remote netip.AddrPort, packet []byte) error {
+	addr := []byte(remote.String())
+	if C.ftn_server_input(e.p, ptr(addr), C.size_t(len(addr)), ptr(packet), C.size_t(len(packet))) < 0 {
+		return errProtocol
+	}
+	return nil
+}
+
+func (e *serverEngine) output(packet []byte) (int, netip.AddrPort, uint64, error) {
+	e.remoteLen, e.wait = 0, 0
+	n := int(C.ftn_server_output(e.p, ptr(packet), C.size_t(len(packet)),
+		ptr(e.remote[:]), C.size_t(len(e.remote)), &e.remoteLen, &e.wait))
+	if n < 0 || n > len(packet) || e.remoteLen > C.size_t(len(e.remote)) {
+		return 0, netip.AddrPort{}, 0, errProtocol
+	}
+	var remote netip.AddrPort
+	if n != 0 {
+		var err error
+		remote, err = netip.ParseAddrPort(string(e.remote[:int(e.remoteLen)]))
+		if err != nil {
+			return 0, netip.AddrPort{}, 0, errProtocol
+		}
+	}
+	return n, remote, uint64(e.wait), nil
+}
+
+func (e *serverEngine) event(buf []byte) (uint32, uint64, bool, int, error) {
+	e.eventKind, e.eventStream, e.eventArg = 0, 0, 0
+	n := int(C.ftn_server_event(e.p, &e.eventKind, &e.eventStream, &e.eventArg, ptr(buf), C.size_t(len(buf))))
+	if n < 0 || n > len(buf) {
+		return 0, 0, false, 0, errProtocol
+	}
+	return uint32(e.eventKind), uint64(e.eventStream), e.eventArg&1 != 0, n, nil
+}
+
+func (e *serverEngine) headers(id uint64, metadata []byte) error {
+	if C.ftn_server_headers(e.p, C.uint64_t(id), ptr(metadata), C.size_t(len(metadata))) < 0 {
+		return errProtocol
+	}
+	return nil
+}
+
+func (e *serverEngine) send(id uint64, data []byte) (int, error) {
+	n := int(C.ftn_server_send(e.p, C.uint64_t(id), ptr(data), C.size_t(len(data))))
+	if n < 0 || n > len(data) {
+		return 0, errProtocol
+	}
+	return n, nil
+}
+
+func (e *serverEngine) fin(id uint64) error {
+	if C.ftn_server_fin(e.p, C.uint64_t(id)) < 0 {
+		return errProtocol
+	}
+	return nil
+}
+
+func (e *serverEngine) reset(id uint64) { C.ftn_server_reset(e.p, C.uint64_t(id)) }
+func (e *serverEngine) shutdown()      { C.ftn_server_shutdown(e.p) }

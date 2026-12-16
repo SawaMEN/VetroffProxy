@@ -8,17 +8,20 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
 	"github.com/SawaMEN/VetroffProxy/internal/tlsidentity"
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
@@ -396,4 +399,224 @@ func TestFinalH3ReadDeliversBytesBeforeEOF(t *testing.T) {
 	if c.active != 0 {
 		t.Fatalf("Neqo active request leaked on EOF: %d", c.active)
 	}
+}
+
+// nativeServerEcho exercises the real Neqo server and client ABI over UDP.
+// It deliberately implements only a bounded test echo, not a production HTTP
+// handler, and never listens on an externally reachable address.
+func nativeServerEcho(ctx context.Context, socket *net.UDPConn, nickname string, ready chan<- error) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	e, err := newServerEngine(nickname, socket.LocalAddr().String(), 4)
+	ready <- err
+	if err != nil {
+		return err
+	}
+	defer e.close()
+	defer e.shutdown()
+	type echo struct {
+		pending []byte
+		fin     bool
+	}
+	streams := make(map[uint64]*echo)
+	seen := make(map[uint64]bool)
+	packet, meta := make([]byte, 65535), make([]byte, maxHeaders)
+	for ctx.Err() == nil {
+		progress := false
+		var wait uint64
+		for range 64 {
+			n, remote, delay, err := e.output(packet)
+			if err != nil {
+				return fmt.Errorf("server output: %w", err)
+			}
+			wait = delay
+			if n == 0 {
+				break
+			}
+			if _, err := socket.WriteToUDPAddrPort(packet[:n], remote); err != nil {
+				return err
+			}
+			progress = true
+		}
+		for range 64 {
+			kind, id, fin, n, err := e.event(meta)
+			if err != nil {
+				return fmt.Errorf("server event: %w", err)
+			}
+			if kind == 0 {
+				break
+			}
+			progress = true
+			switch kind {
+			case 1:
+				if id == 0 || seen[id] || len(seen) >= 16 {
+					return errors.New("server repeated or exceeded stream IDs")
+				}
+				seen[id] = true
+				fields, err := takeFields(meta[:n])
+				if err != nil || len(fields)%2 != 0 {
+					return errors.New("invalid request headers event")
+				}
+				var method string
+				for i := 0; i < len(fields); i += 2 {
+					if string(fields[i]) == ":method" {
+						method = string(fields[i+1])
+					}
+				}
+				if method != "POST" && method != "CONNECT" {
+					e.reset(id)
+					continue
+				}
+				if err := e.headers(id, putFields("200", "content-type", "application/octet-stream")); err != nil {
+					return fmt.Errorf("server headers: %w", err)
+				}
+				streams[id] = &echo{fin: fin}
+			case 2:
+				s := streams[id]
+				if s == nil || s.fin || len(s.pending)+n > 256<<10 {
+					return errors.New("invalid or oversized request data event")
+				}
+				s.pending = append(s.pending, meta[:n]...)
+				s.fin = fin
+			case 3:
+				// send below; a writable event never owns application bytes.
+			case 4:
+				delete(streams, id)
+			default:
+				return errors.New("unknown server event")
+			}
+		}
+		for id, s := range streams {
+			if len(s.pending) > 0 {
+				n, err := e.send(id, s.pending[:min(len(s.pending), chunkSize)])
+				if err != nil {
+					return fmt.Errorf("server send: %w", err)
+				}
+				s.pending = s.pending[n:]
+				progress = progress || n != 0
+			}
+			if s.fin && len(s.pending) == 0 {
+				if err := e.fin(id); err != nil {
+					return fmt.Errorf("server FIN: %w", err)
+				}
+				delete(streams, id)
+				progress = true
+			}
+		}
+		if progress {
+			continue
+		}
+		// This test uses a concrete loopback socket. The production actor will
+		// need packet destination metadata for wildcard/listening addresses.
+		delay := min(10*time.Millisecond, time.Duration(wait))
+		if delay <= 0 {
+			delay = time.Millisecond
+		}
+		if err := socket.SetReadDeadline(time.Now().Add(delay)); err != nil {
+			return err
+		}
+		n, remote, err := socket.ReadFromUDPAddrPort(packet)
+		if err != nil {
+			if ctx.Err() != nil {
+				break
+			}
+			if ne, ok := err.(net.Error); ok && ne.Timeout() {
+				continue
+			}
+			return err
+		}
+		if n > 0 {
+			if err := e.input(remote, packet[:n]); err != nil {
+				return fmt.Errorf("server input: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+func TestNeqoNativeServerLoopback(t *testing.T) {
+	material, err := tlsidentity.GenerateLocalIdentity("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair, err := tls.X509KeyPair(material.CertificatePEM, material.PrivateKeyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := nsstls.RegisterServerIdentity(&pair)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer identity.Close()
+	socket, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer socket.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ready, done := make(chan error, 1), make(chan error, 1)
+	go func() { done <- nativeServerEcho(ctx, socket, identity.Nickname(), ready) }()
+	defer func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Error("native server actor did not stop")
+			_ = socket.Close()
+			<-done
+		}
+	}()
+	if err := <-ready; err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(material.CertificatePEM) {
+		t.Fatal("missing server trust fixture")
+	}
+	// Separate client transports produce separate QUIC connections whose raw
+	// HTTP stream IDs start at zero. Both must be routed independently.
+	var clients [2]Transport
+	for i := range clients {
+		clients[i], err = NewTransport(Config{
+			TLS: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13}, HandshakeTimeout: 3 * time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer clients[i].CloseIdleConnections()
+	}
+	base := "https://" + socket.LocalAddr().String()
+	var workers sync.WaitGroup
+	for i, client := range clients {
+		workers.Go(func() {
+			for _, method := range []string{"POST", "CONNECT"} {
+				payload := bytes.Repeat([]byte{byte(i + 1), 0x7f, 0x00, 0x55}, 24<<10)
+				req, err := http.NewRequestWithContext(ctx, method, base+"/echo", bytes.NewReader(payload))
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if method == "CONNECT" {
+					req.Host = "127.0.0.1:12345"
+					req.ContentLength = -1
+				}
+				resp, err := client.RoundTrip(req)
+				if err != nil {
+					t.Errorf("native %s: %v", method, err)
+					return
+				}
+				got, err := io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+				if err != nil || resp.StatusCode != 200 || resp.ProtoMajor != 3 || resp.TLS == nil ||
+					resp.TLS.Version != tls.VersionTLS13 || !bytes.Equal(got, payload) {
+					t.Errorf("native %s echo: status=%d bytes=%d err=%v", method, resp.StatusCode, len(got), err)
+					return
+				}
+			}
+		})
+	}
+	workers.Wait()
 }

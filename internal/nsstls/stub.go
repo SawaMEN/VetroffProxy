@@ -60,3 +60,13 @@ func AcceptTLSContext(_ context.Context, raw net.Conn, _ *tls.Certificate, _ []s
 func ValidateServerCertificate(*tls.Certificate) error {
 	return i18n.Error("NSS backend unavailable: build on Linux with CGO_ENABLED=1 and -tags nss (NSS/NSPR development packages required)")
 }
+
+// ServerIdentity exists on non-native builds only to reject registration;
+// no substitute token or Go-backed identity is created.
+type ServerIdentity struct{}
+
+func RegisterServerIdentity(*tls.Certificate) (*ServerIdentity, error) {
+	return nil, i18n.Error("NSS backend unavailable: named server identity requires native NSS")
+}
+func (*ServerIdentity) Nickname() string { return "" }
+func (*ServerIdentity) Close() error     { return nil }

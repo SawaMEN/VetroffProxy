@@ -516,6 +516,547 @@ pub unsafe extern "C" fn ftn_shutdown(p: *mut Engine) -> i32 {
     })
 }
 
+// Experimental server-side ABI. It owns protocol state only, not sockets or
+// application authorization. Keep it separate from the client ABI and do not
+// select it for production until the HTTP handler/admission layer is tested.
+mod server_bridge {
+    use super::*;
+    use neqo_http3::{Http3OrWebTransportStream, Http3Server, Http3ServerEvent};
+    use neqo_transport::server::{ConnectionRef, ValidateAddress};
+    use nss::{AntiReplay, ZeroRttCheckResult, ZeroRttChecker};
+    use std::collections::{HashMap, VecDeque};
+
+    const CANCELLED: u64 = 0x10c;
+    const REJECTED: u64 = 0x10b;
+    const MAX_CONNECTIONS: usize = 64;
+    const STREAMS_PER_CONNECTION: usize = 32;
+
+    struct RejectEarlyData;
+    impl ZeroRttChecker for RejectEarlyData {
+        fn check(&self, _token: &[u8]) -> ZeroRttCheckResult {
+            ZeroRttCheckResult::Reject
+        }
+    }
+
+    struct ServerStream {
+        handle: Http3OrWebTransportStream,
+        headers_sent: bool,
+        recv_fin: bool,
+        send_fin: bool,
+    }
+
+    pub struct ServerEngine {
+        server: Http3Server,
+        local: SocketAddr,
+        packet: Option<Output>,
+        event: Option<Event>,
+        resets: VecDeque<u64>,
+        connections: Vec<ConnectionRef>,
+        streams: HashMap<u64, ServerStream>,
+        next_stream: u64,
+        max_connections: usize,
+    }
+
+    impl ServerEngine {
+        fn stream_id(&self, stream: &Http3OrWebTransportStream) -> Option<u64> {
+            self.streams
+                .iter()
+                .find_map(|(&id, s)| (&s.handle == stream).then_some(id))
+        }
+
+        fn retire(&mut self, id: u64) {
+            if self
+                .streams
+                .get(&id)
+                .is_some_and(|s| s.recv_fin && s.send_fin)
+            {
+                self.streams.remove(&id);
+            }
+        }
+
+        fn reset(&mut self, id: u64) {
+            if let Some(s) = self.streams.remove(&id) {
+                let _ = s.handle.stream_reset_send(CANCELLED);
+                let _ = s.handle.stream_stop_sending(CANCELLED);
+            }
+        }
+
+        fn retire_connection(&mut self, conn: &ConnectionRef) {
+            self.connections.retain(|c| c != conn);
+            self.streams.retain(|id, stream| {
+                if &stream.handle.conn == conn {
+                    self.resets.push_back(*id);
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+
+        fn poll_event(&mut self) -> Result<Option<Event>, ()> {
+            loop {
+                if let Some(id) = self.resets.pop_front() {
+                    return Ok(Some(Event {
+                        kind: 4,
+                        stream: id,
+                        arg: 0,
+                        data: Vec::new(),
+                    }));
+                }
+                let Some(event) = self.server.next_event() else {
+                    return Ok(None);
+                };
+                let mut out = Event {
+                    kind: 0,
+                    stream: 0,
+                    arg: 0,
+                    data: Vec::new(),
+                };
+                match event {
+                    Http3ServerEvent::StateChange {
+                        conn,
+                        state: Http3State::Connected,
+                    } => {
+                        let valid = {
+                            let c = conn.borrow();
+                            c.tls_info().is_some_and(|info| {
+                                info.version() == 0x0304
+                                    && info.alpn() == Some("h3")
+                                    && !info.early_data_accepted()
+                            })
+                        };
+                        if self.connections.contains(&conn) {
+                            continue;
+                        }
+                        if !valid || self.connections.len() >= self.max_connections {
+                            conn.borrow_mut()
+                                .close(Instant::now(), REJECTED, "server admission");
+                        } else {
+                            self.connections.push(conn);
+                        }
+                    }
+                    Http3ServerEvent::StateChange {
+                        conn,
+                        state: Http3State::Closing(_) | Http3State::Closed(_),
+                    } => self.retire_connection(&conn),
+                    Http3ServerEvent::Headers {
+                        stream,
+                        headers,
+                        fin,
+                    } => {
+                        // This ABI currently rejects request trailers rather than
+                        // interpreting them as a second request.
+                        if let Some(id) = self.stream_id(&stream) {
+                            self.reset(id);
+                            self.resets.push_back(id);
+                            continue;
+                        }
+                        if !stream.stream_info.is_http()
+                            || !self.connections.contains(&stream.conn)
+                            || self.streams.len() >= self.max_connections * STREAMS_PER_CONNECTION
+                            || headers.len() > 128
+                        {
+                            let _ = stream.cancel_fetch(REJECTED);
+                            continue;
+                        }
+                        if !headers.iter().all(|h| {
+                            put(&mut out.data, h.name().as_bytes()).is_ok()
+                                && put(&mut out.data, h.value()).is_ok()
+                                && out.data.len() <= MAX_HEADERS
+                        }) {
+                            let _ = stream.cancel_fetch(REJECTED);
+                            continue;
+                        }
+                        let id = self.next_stream;
+                        self.next_stream = id.checked_add(1).ok_or(())?;
+                        self.streams.insert(
+                            id,
+                            ServerStream {
+                                handle: stream,
+                                headers_sent: false,
+                                recv_fin: fin,
+                                send_fin: false,
+                            },
+                        );
+                        out.kind = 1;
+                        out.stream = id;
+                        out.arg = u64::from(fin);
+                    }
+                    Http3ServerEvent::Data { stream, data, fin } => {
+                        let Some(id) = self.stream_id(&stream) else {
+                            continue;
+                        };
+                        if data.len() > 32 << 10 {
+                            self.reset(id);
+                            self.resets.push_back(id);
+                            continue;
+                        }
+                        self.streams.get_mut(&id).ok_or(())?.recv_fin = fin;
+                        out.kind = 2;
+                        out.stream = id;
+                        out.arg = u64::from(fin);
+                        out.data = data;
+                        self.retire(id);
+                    }
+                    Http3ServerEvent::DataWritable { stream } => {
+                        let Some(id) = self.stream_id(&stream) else {
+                            continue;
+                        };
+                        out.kind = 3;
+                        out.stream = id;
+                    }
+                    Http3ServerEvent::StreamReset { stream, .. }
+                    | Http3ServerEvent::StreamStopSending { stream, .. } => {
+                        let Some(id) = self.stream_id(&stream) else {
+                            continue;
+                        };
+                        self.reset(id);
+                        out.kind = 4;
+                        out.stream = id;
+                    }
+                    _ => {}
+                }
+                if out.kind != 0 {
+                    return Ok(Some(out));
+                }
+            }
+        }
+    }
+
+    unsafe fn server_engine<'a>(p: *mut ServerEngine) -> Result<&'a mut ServerEngine, ()> {
+        unsafe { p.as_mut() }.ok_or(())
+    }
+
+    // Settings are bounded length-prefixed nickname and concrete local UDP
+    // address. The caller has registered the NSS token and retains it until
+    // ftn_server_free returns. All calls are on one locked OS thread.
+    /// # Safety
+    /// The caller owns the live engine and all valid, nonaliasing buffers,
+    /// uses the engine only on its creating OS thread, and retains no borrows.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn ftn_server_new(
+        p: *const u8,
+        n: usize,
+        max_connections: usize,
+    ) -> *mut ServerEngine {
+        catch_unwind(AssertUnwindSafe(|| -> Result<*mut ServerEngine, ()> {
+            if !(1..=MAX_CONNECTIONS).contains(&max_connections) {
+                return Err(());
+            }
+            let mut fields = Fields(unsafe { bytes(p, n, 4096)? });
+            let nickname = fields.text()?;
+            let local: SocketAddr = fields.text()?.parse().map_err(|_| ())?;
+            if !fields.0.is_empty()
+                || nickname.is_empty()
+                || nickname.len() > 128
+                || nickname.contains('\0')
+                || local.ip().is_unspecified()
+                || local.port() == 0
+            {
+                return Err(());
+            }
+            // Preflight the same identity before accepting UDP packets.
+            nss::Server::new(&[nickname]).map_err(|_| ())?;
+            let now = Instant::now();
+            let params = ConnectionParameters::default()
+                .disable_migration(true)
+                .datagram_size(0)
+                .idle_timeout(Duration::from_secs(30))
+                .max_data(1 << 20)
+                .max_streams(StreamType::BiDi, STREAMS_PER_CONNECTION as u64)
+                .max_streams(StreamType::UniDi, 8)
+                .max_stream_data(StreamDataLimit::BiDiRemote, 128 << 10);
+            let anti_replay =
+                AntiReplay::new(now, Duration::from_secs(10), 1, 3).map_err(|_| ())?;
+            let server = Http3Server::new(
+                now,
+                &[nickname],
+                &["h3"],
+                anti_replay,
+                Rc::new(RefCell::new(RandomConnectionIdGenerator::new(12))),
+                Http3Parameters::default()
+                    .http3_datagram(false)
+                    .webtransport(false)
+                    .connection_parameters(params)
+                    .max_table_size_decoder(4096)
+                    .max_table_size_encoder(4096)
+                    .max_blocked_streams(8),
+                Some(Box::new(RejectEarlyData)),
+            )
+            .map_err(|_| ())?;
+            // Require address validation, independently of HTTP authorization.
+            server.set_validation(ValidateAddress::Always);
+            Ok(Box::into_raw(Box::new(ServerEngine {
+                server,
+                local,
+                packet: None,
+                event: None,
+                resets: VecDeque::new(),
+                connections: Vec::new(),
+                streams: HashMap::new(),
+                next_stream: 1,
+                max_connections,
+            })))
+        }))
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or(std::ptr::null_mut())
+    }
+
+    /// # Safety
+    /// The caller owns the live engine and all valid, nonaliasing buffers,
+    /// uses the engine only on its creating OS thread, and retains no borrows.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn ftn_server_free(p: *mut ServerEngine) {
+        if !p.is_null() {
+            let _ = catch_unwind(AssertUnwindSafe(|| drop(unsafe { Box::from_raw(p) })));
+        }
+    }
+
+    /// # Safety
+    /// The caller owns the live engine and all valid, nonaliasing buffers,
+    /// uses the engine only on its creating OS thread, and retains no borrows.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn ftn_server_input(
+        p: *mut ServerEngine,
+        remote: *const u8,
+        remote_len: usize,
+        b: *const u8,
+        n: usize,
+    ) -> i32 {
+        guarded(|| {
+            let e = unsafe { server_engine(p)? };
+            // Process returns an immediate response. Never overwrite or discard
+            // that packet when accepting a second input.
+            if e.packet.is_some() {
+                return Err(());
+            }
+            let addr: SocketAddr = str::from_utf8(unsafe { bytes(remote, remote_len, 128)? })
+                .map_err(|_| ())?
+                .parse()
+                .map_err(|_| ())?;
+            let data = unsafe { bytes(b, n, 65535)? };
+            if data.is_empty() {
+                return Err(());
+            }
+            e.packet = Some(e.server.process(
+                Some(Datagram::new(
+                    addr,
+                    e.local,
+                    Default::default(),
+                    data.to_vec(),
+                )),
+                Instant::now(),
+            ));
+            Ok(0)
+        })
+    }
+
+    /// # Safety
+    /// The caller owns the live engine and all valid, nonaliasing buffers,
+    /// uses the engine only on its creating OS thread, and retains no borrows.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn ftn_server_output(
+        p: *mut ServerEngine,
+        b: *mut u8,
+        cap: usize,
+        remote: *mut u8,
+        remote_cap: usize,
+        remote_len: *mut usize,
+        wait: *mut u64,
+    ) -> i32 {
+        guarded(|| {
+            let e = unsafe { server_engine(p)? };
+            if b.is_null()
+                || cap < 65535
+                || remote.is_null()
+                || remote_cap < 128
+                || remote_len.is_null()
+                || wait.is_null()
+            {
+                return Err(());
+            }
+            unsafe {
+                *remote_len = 0;
+                *wait = 1_000_000_000
+            };
+            let output = e
+                .packet
+                .take()
+                .unwrap_or_else(|| e.server.process_output(Instant::now()));
+            match output {
+                Output::Datagram(d) => {
+                    let addr = d.destination().to_string();
+                    if d.source() != e.local || d.len() > cap || addr.len() > remote_cap {
+                        return Err(());
+                    }
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(d.as_ptr(), b, d.len());
+                        std::ptr::copy_nonoverlapping(addr.as_ptr(), remote, addr.len());
+                        *remote_len = addr.len();
+                    }
+                    Ok(d.len() as i32)
+                }
+                Output::Callback(delay) => {
+                    unsafe { *wait = delay.as_nanos().clamp(1, 1_000_000_000) as u64 };
+                    Ok(0)
+                }
+                Output::None => Ok(0),
+            }
+        })
+    }
+
+    // Server event kinds: 1=request headers, 2=request data, 3=writable,
+    // 4=reset/connection closed. arg bit 0 is receive FIN on kinds 1/2.
+    /// # Safety
+    /// The caller owns the live engine and all valid, nonaliasing buffers,
+    /// uses the engine only on its creating OS thread, and retains no borrows.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn ftn_server_event(
+        p: *mut ServerEngine,
+        kind: *mut u32,
+        stream: *mut u64,
+        arg: *mut u64,
+        b: *mut u8,
+        cap: usize,
+    ) -> i32 {
+        guarded(|| {
+            let e = unsafe { server_engine(p)? };
+            if kind.is_null() || stream.is_null() || arg.is_null() || b.is_null() {
+                return Err(());
+            }
+            if e.event.is_none() {
+                e.event = e.poll_event()?;
+            }
+            let Some(event) = e.event.as_ref() else {
+                unsafe { *kind = 0 };
+                return Ok(0);
+            };
+            if event.data.len() > cap {
+                return Ok(-2);
+            }
+            unsafe {
+                *kind = event.kind;
+                *stream = event.stream;
+                *arg = event.arg;
+                std::ptr::copy_nonoverlapping(event.data.as_ptr(), b, event.data.len());
+            }
+            let n = event.data.len();
+            e.event = None;
+            Ok(n as i32)
+        })
+    }
+
+    /// # Safety
+    /// The caller owns the live engine and all valid, nonaliasing buffers,
+    /// uses the engine only on its creating OS thread, and retains no borrows.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn ftn_server_headers(
+        p: *mut ServerEngine,
+        id: u64,
+        b: *const u8,
+        n: usize,
+    ) -> i32 {
+        guarded(|| {
+            let e = unsafe { server_engine(p)? };
+            let stream = e.streams.get_mut(&id).ok_or(())?;
+            if stream.headers_sent || stream.send_fin {
+                return Err(());
+            }
+            let mut fields = Fields(unsafe { bytes(b, n, MAX_HEADERS)? });
+            let status = fields.text()?;
+            if status.len() != 3
+                || !status.bytes().all(|c| c.is_ascii_digit())
+                || !(200..=599).contains(&status.parse::<u16>().map_err(|_| ())?)
+            {
+                return Err(());
+            }
+            let mut headers = vec![Header::new(":status", status)];
+            while !fields.0.is_empty() {
+                let name = fields.text()?;
+                let value = fields.text()?;
+                if headers.len() >= 128 || name.is_empty() || name.starts_with(':') {
+                    return Err(());
+                }
+                headers.push(Header::new(name, value));
+            }
+            stream.handle.send_headers(&headers).map_err(|_| ())?;
+            stream.headers_sent = true;
+            Ok(0)
+        })
+    }
+
+    /// # Safety
+    /// The caller owns the live engine and all valid, nonaliasing buffers,
+    /// uses the engine only on its creating OS thread, and retains no borrows.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn ftn_server_send(
+        p: *mut ServerEngine,
+        id: u64,
+        b: *const u8,
+        n: usize,
+    ) -> i32 {
+        guarded(|| {
+            let e = unsafe { server_engine(p)? };
+            let s = e.streams.get(&id).ok_or(())?;
+            if !s.headers_sent || s.send_fin {
+                return Err(());
+            }
+            let data = unsafe { bytes(b, n, 32 << 10)? };
+            if data.is_empty() {
+                return Ok(0);
+            }
+            Ok(s.handle
+                .send_data(data, Instant::now())
+                .map_err(|_| ())? as i32)
+        })
+    }
+
+    /// # Safety
+    /// The caller owns the live engine and all valid, nonaliasing buffers,
+    /// uses the engine only on its creating OS thread, and retains no borrows.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn ftn_server_fin(p: *mut ServerEngine, id: u64) -> i32 {
+        guarded(|| {
+            let e = unsafe { server_engine(p)? };
+            let s = e.streams.get_mut(&id).ok_or(())?;
+            if !s.headers_sent || s.send_fin {
+                return Err(());
+            }
+            s.handle.stream_close_send(Instant::now()).map_err(|_| ())?;
+            s.send_fin = true;
+            e.retire(id);
+            Ok(0)
+        })
+    }
+
+    /// # Safety
+    /// The caller owns the live engine and all valid, nonaliasing buffers,
+    /// uses the engine only on its creating OS thread, and retains no borrows.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn ftn_server_reset(p: *mut ServerEngine, id: u64) -> i32 {
+        guarded(|| {
+            unsafe { server_engine(p)? }.reset(id);
+            Ok(0)
+        })
+    }
+
+    /// # Safety
+    /// The caller owns the live engine and all valid, nonaliasing buffers,
+    /// uses the engine only on its creating OS thread, and retains no borrows.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn ftn_server_shutdown(p: *mut ServerEngine) -> i32 {
+        guarded(|| {
+            let e = unsafe { server_engine(p)? };
+            for conn in &e.connections {
+                conn.borrow_mut()
+                    .close(Instant::now(), 0x100, "server shutdown");
+            }
+            Ok(0)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
