@@ -42,6 +42,7 @@ func checkABI() error {
 	}
 	return nil
 }
+
 // ProbeServerIdentity verifies registration with the pinned nss-rs server
 // constructor. The caller retains the NSS token for the whole call.
 func ProbeServerIdentity(nickname string) error {
