@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -189,5 +190,51 @@ func TestNSSVerifierHonorsTLSConfigTime(t *testing.T) {
 			conn.Close()
 		}
 		t.Fatalf("NSS trust failure must return nil connection, got conn=%T err=%v", conn, err)
+	}
+}
+
+func TestNSSOuterDialerRejectsInvalidResultsAndClosesSocket(t *testing.T) {
+	for _, name := range []string{"nil", "socket-with-error", "invalid-addresses"} {
+		t.Run(name, func(t *testing.T) {
+			raw, peer := net.Pipe()
+			defer raw.Close()
+			defer peer.Close()
+			var calls atomic.Int32
+			transport, err := NewTransportWithDialer(&tls.Config{}, "", "", func(context.Context, string, string) (net.Conn, error) {
+				calls.Add(1)
+				switch name {
+				case "nil":
+					return nil, nil
+				case "socket-with-error":
+					return raw, errors.New("dial failed")
+				default:
+					return raw, nil
+				}
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer transport.CloseIdleConnections()
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.org/", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resp, err := transport.RoundTrip(req); err == nil {
+				resp.Body.Close()
+				t.Fatal("invalid outer socket accepted")
+			}
+			if calls.Load() == 0 {
+				t.Fatal("outer dialer not used")
+			}
+			if name != "nil" {
+				_ = peer.SetReadDeadline(time.Now().Add(time.Second))
+				var b [1]byte
+				if _, err := peer.Read(b[:]); !errors.Is(err, io.EOF) {
+					t.Fatalf("rejected socket not closed: %v", err)
+				}
+			}
+		})
 	}
 }

@@ -178,5 +178,22 @@ VetroffProxy socket back into its own TUN. SOCKS5 alone does not capture device 
 its default listener has no authentication. Independent local credentials can be
 set through `VETROFF_SOCKS_USER` and `VETROFF_SOCKS_PASSWORD`.
 
+### Caller-provided TCP socket
+
+`ClientConfig.OuterDialContext` delegates only carrier TCP socket creation.
+It supports `h2-connect` and `h2-post`; an empty transport selects H2 CONNECT.
+The default TLS backend for this callback is NSS; `Engine: "auto"` and
+`Engine: "mozilla"` both select the native NSS HTTP/2 path rather than Necko.
+If NSS is not compiled in, construction fails without selecting Go TLS.
+An explicit legacy builtin `TLSBackend: "go"` remains accepted during migration.
+
+The callback receives the original carrier network and dial address, must honor
+its context, and returns a connected raw TCP socket with local and remote IP
+addresses. The SDK owns the returned socket, also on failure. TLS 1.3, ALPN,
+certificate verification, SNI, SPKI pinning and HTTP authority remain under
+SDK control. No implicit alternative socket dial is performed. Bond, managed
+Necko, XHTTP, WSS, HTTP/3 and QUIC-specific options are not supported with
+this callback.
+
 Integrations with Hiddify/3x-ui are host-side work; no completed integration is
 implied. The API and wire extensions remain experimental.

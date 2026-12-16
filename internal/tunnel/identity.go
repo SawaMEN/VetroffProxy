@@ -44,14 +44,17 @@ type identityPool struct {
 	entries      map[string]identityEntry
 }
 
-func makeTLStransport(backend string, config *tls.Config, receiveProfile, clientProfile string) (tlsTransport, error) {
+func makeTLStransport(backend string, config *tls.Config, receiveProfile, clientProfile string, custom ...contextDial) (tlsTransport, error) {
 	if backend == "nss" {
+		if len(custom) != 0 && custom[0] != nil {
+			return nsstls.NewTransportWithDialer(config, receiveProfile, clientProfile, custom[0])
+		}
 		return nsstls.NewTransportWithProfiles(config, receiveProfile, clientProfile)
 	}
 	if backend != "go" {
 		return nil, errors.New("unknown TLS backend")
 	}
-	goTransport, err := newGoTransportWithProfile(config, receiveProfile)
+	goTransport, err := newGoTransportWithProfile(config, receiveProfile, custom...)
 	if err != nil {
 		// Preserve nil interface semantics on an invalid H2 profile:
 		// returning a typed nil *http.Transport as tlsTransport is non-nil.

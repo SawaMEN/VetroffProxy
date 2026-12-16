@@ -45,6 +45,12 @@ func NewTransportWithProfile(config *tls.Config, profile string) (Transport, err
 	return NewTransportWithProfiles(config, profile, "")
 }
 func NewTransportWithProfiles(config *tls.Config, profile, clientProfile string) (Transport, error) {
+	return NewTransportWithDialer(config, profile, clientProfile, nil)
+}
+
+// NewTransportWithDialer accepts a caller-owned TCP dial implementation.
+// Only socket creation is delegated; NSS still owns TLS, ALPN and trust.
+func NewTransportWithDialer(config *tls.Config, profile, clientProfile string, dial func(context.Context, string, string) (net.Conn, error)) (Transport, error) {
 	if config == nil {
 		return nil, errors.New("NSS TLS config is nil")
 	}
@@ -96,11 +102,24 @@ func NewTransportWithProfiles(config *tls.Config, profile, clientProfile string)
 	// ConfigureTransports installs a no-dial pool intended for h1's ALPN
 	// handoff. This adapter returns h2 directly and must own its dial pool.
 	transport.ConnPool = nil
+	if dial == nil {
+		dial = (&net.Dialer{KeepAlive: 30 * time.Second}).DialContext
+	}
 	transport.DialTLSContext = func(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
 		setup, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		raw, err := (&net.Dialer{KeepAlive: 30 * time.Second}).DialContext(setup, network, addr)
+		raw, err := dial(setup, network, addr)
 		if err != nil {
+			if raw != nil {
+				_ = raw.Close()
+			}
+			return nil, err
+		}
+		if raw == nil {
+			return nil, errors.New("NSS outer dialer returned a nil connection")
+		}
+		if err := setup.Err(); err != nil {
+			_ = raw.Close()
 			return nil, err
 		}
 		host, _, err := net.SplitHostPort(addr)
@@ -153,6 +172,9 @@ func wrapConfigWithProfile(ctx context.Context, raw net.Conn, name string, confi
 }
 
 func wrapSession(ctx context.Context, raw net.Conn, name string, config *tls.Config, profile string, sessions *sessionCache, addr string) (*conn, error) {
+	if raw == nil {
+		return nil, errors.New("NSS TLS connection is nil")
+	}
 	if err := checkClientProfile(profile); err != nil {
 		raw.Close()
 		return nil, err
@@ -169,6 +191,19 @@ func wrapSession(ctx context.Context, raw net.Conn, name string, config *tls.Con
 		}
 		protocol = config.NextProtos[0]
 	}
+	// The NSPR I/O layer needs real local and remote IP socket addresses.
+	// Reject an incompatible callback connection before allocating a cgo handle.
+	localAddr, remoteAddr := raw.LocalAddr(), raw.RemoteAddr()
+	if localAddr == nil || remoteAddr == nil {
+		raw.Close()
+		return nil, errors.New("NSS requires local and remote TCP socket addresses")
+	}
+	local, _, localErr := net.SplitHostPort(localAddr.String())
+	remote, _, remoteErr := net.SplitHostPort(remoteAddr.String())
+	if localErr != nil || remoteErr != nil || local == "" || remote == "" {
+		raw.Close()
+		return nil, errors.New("NSS requires local and remote IP socket addresses")
+	}
 	cprotocol := C.CString(protocol)
 	defer C.free(unsafe.Pointer(cprotocol))
 	c := &conn{raw: raw, serverName: name, protocol: protocol, roots: config.RootCAs, verifyConnection: config.VerifyConnection, currentTime: config.Time}
@@ -176,8 +211,6 @@ func wrapSession(ctx context.Context, raw net.Conn, name string, config *tls.Con
 	c.handle = cgo.NewHandle(c)
 	cname := C.CString(name)
 	defer C.free(unsafe.Pointer(cname))
-	local, _, _ := net.SplitHostPort(raw.LocalAddr().String())
-	remote, _, _ := net.SplitHostPort(raw.RemoteAddr().String())
 	clocal := C.CString(local)
 	defer C.free(unsafe.Pointer(clocal))
 	cremote := C.CString(remote)

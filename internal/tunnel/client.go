@@ -246,11 +246,11 @@ func (c *Client) SetTLSBackend(name string) error {
 	return nil
 }
 
-// SetOuterDialer configures a restricted Go HTTP/2 carrier before Prepare.
+// SetOuterDialer configures a restricted NSS or legacy Go HTTP/2 carrier before Prepare.
 // It is not safe to change during concurrent use.
 func (c *Client) SetOuterDialer(dial contextDial) error {
-	if dial == nil || c.managed != nil || c.backend != "go" || (c.nativeTransport != "" && c.nativeTransport != "h2-connect" && c.nativeTransport != "h2-post") || c.bondClient != nil || c.bondDiscovery != nil {
-		return errors.New("outer dialer requires builtin Go HTTP/2 without Bond")
+	if dial == nil || c.managed != nil || (c.backend != "nss" && c.backend != "go") || (c.nativeTransport != "" && c.nativeTransport != "h2-connect" && c.nativeTransport != "h2-post") || c.bondClient != nil || c.bondDiscovery != nil {
+		return errors.New("outer dialer requires NSS or legacy Go HTTP/2 without Bond")
 	}
 	old := c.outerDial
 	c.outerDial = dial

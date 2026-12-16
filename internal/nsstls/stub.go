@@ -29,6 +29,9 @@ func NewTransportWithProfile(config *tls.Config, profile string) (Transport, err
 	return NewTransportWithProfiles(config, profile, "")
 }
 func NewTransportWithProfiles(config *tls.Config, profile, clientProfile string) (Transport, error) {
+	return NewTransportWithDialer(config, profile, clientProfile, nil)
+}
+func NewTransportWithDialer(config *tls.Config, profile, clientProfile string, _ func(context.Context, string, string) (net.Conn, error)) (Transport, error) {
 	if err := h2profile.Validate(profile); err != nil {
 		return nil, err
 	}

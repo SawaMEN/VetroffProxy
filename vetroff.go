@@ -87,8 +87,10 @@ type ClientConfig struct {
 	BondPipeline           int    // 0 (auto), 4 or 8.
 
 	// OuterDialContext opens only the physical HTTPS carrier socket. Optional;
-	// requires builtin Go TLS with h2-connect or h2-post and no Bond.
-	// TLS verification and original HTTP authority remain owned by the SDK.
+	// requires h2-connect or h2-post without Bond. Defaults to NSS; explicit
+	// builtin Go TLS is retained for legacy callers. Return a connected raw TCP
+	// socket with IP endpoints and honor the context. The SDK owns TLS, trust,
+	// original HTTP authority and closing any returned socket.
 	OuterDialContext func(context.Context, string, string) (net.Conn, error)
 }
 
@@ -107,8 +109,33 @@ type Client struct {
 }
 
 func NewClient(config ClientConfig) (*Client, error) {
-	if config.OuterDialContext != nil && (config.TLSBackend != "go" || (config.Engine != "" && config.Engine != "builtin") || config.Bond || config.BondDiscover || config.BrowserProfile != "" || config.QUICBackend != "" || config.H3Fallback != "" || (config.Transport != "" && config.Transport != "h2-connect" && config.Transport != "h2-post")) {
-		return nil, errors.New("custom outer dialer requires builtin Go HTTP/2 without Bond")
+	if config.OuterDialContext != nil {
+		if config.Bond || config.BondDiscover || config.NeckoBundle != "" || config.BrowserProfile != "" || config.QUICBackend != "" || config.H3Fallback != "" || config.QUICHandshakeTimeout != 0 ||
+			(config.Transport != "" && config.Transport != "h2-connect" && config.Transport != "h2-post") {
+			return nil, errors.New("custom outer dialer requires HTTP/2 without Bond, Necko bundle or QUIC options")
+		}
+		if config.Transport == "" {
+			config.Transport = "h2-connect"
+		}
+		switch config.Engine {
+		case "", "builtin":
+			if config.TLSBackend == "" || config.TLSBackend == "auto" {
+				config.TLSBackend = "nss"
+			}
+			if config.TLSBackend != "nss" && config.TLSBackend != "go" {
+				return nil, errors.New("custom outer dialer requires NSS or explicit legacy Go TLS")
+			}
+		case "auto", "mozilla":
+			if config.TLSBackend != "" && config.TLSBackend != "auto" && config.TLSBackend != "nss" {
+				return nil, errors.New("custom Mozilla outer dialer requires NSS TLS")
+			}
+			// Necko owns its sockets. A supplied socket dialer must select
+			// the NSS HTTP/2 backend instead of the managed Necko runtime.
+			config.Engine = "mozilla"
+			config.TLSBackend = "nss"
+		default:
+			return nil, errors.New("custom outer dialer requires NSS or explicit legacy builtin Go TLS")
+		}
 	}
 	if err := stealth.ValidateTimingJitter(config.TimingJitter, config.AdaptivePadding); err != nil {
 		return nil, err

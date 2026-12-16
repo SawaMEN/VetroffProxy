@@ -229,7 +229,13 @@ func dialGoH2(ctx context.Context, network, addr string, config *tls.Config, cus
 	}
 	raw, err := dial(ctx, network, addr)
 	if err != nil {
+		if raw != nil {
+			_ = raw.Close()
+		}
 		return nil, err
+	}
+	if raw == nil {
+		return nil, errors.New("outer dialer returned a nil connection")
 	}
 	cfg := config.Clone()
 	cfg.NextProtos = []string{"h2"}
