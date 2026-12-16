@@ -16,18 +16,22 @@ import (
 	"context"
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/rand"
 	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"github.com/SawaMEN/VetroffProxy/internal/h2profile"
 	"github.com/SawaMEN/VetroffProxy/internal/i18n"
 	"golang.org/x/net/http2"
+	"golang.org/x/sys/unix"
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"runtime/cgo"
 	"slices"
 	"sync"
@@ -355,6 +359,114 @@ func ValidateServerCertificate(certificate *tls.Certificate) error {
 	if C.ft_validate_server_cert((*C.uchar)(unsafe.Pointer(&chain[0])), C.uint(len(chain)),
 		(*C.uchar)(unsafe.Pointer(&key[0])), C.uint(len(key)), &code) < 0 {
 		return fmt.Errorf("NSS server certificate configuration failed: %d", code)
+	}
+	return nil
+}
+
+// ServerIdentity retains a named, encrypted NSS token in a private tmpfs
+// directory for an eventual Neqo server. Close only after all native users
+// (including accepted QUIC connections) have been destroyed. Do not copy.
+type ServerIdentity struct {
+	mu       sync.Mutex
+	slot     unsafe.Pointer
+	dir      string
+	nickname string
+}
+
+// RegisterServerIdentity creates a separate NSS token. The NSS default
+// database and trust policy are not changed. The working directory must
+// reside on tmpfs: never fall back to a persistent disk for private keys.
+func RegisterServerIdentity(certificate *tls.Certificate) (*ServerIdentity, error) {
+	chain, key, err := serverMaterial(certificate)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(key)
+	initOnce.Do(func() {
+		if code := C.ft_init(); code != 0 {
+			initError = fmt.Errorf(i18n.Text("NSS initialization failed: %d"), code)
+		}
+	})
+	if initError != nil {
+		return nil, initError
+	}
+	dir, err := os.MkdirTemp("/dev/shm", "vetroff-nss-")
+	if err != nil {
+		return nil, fmt.Errorf("NSS server identity requires private tmpfs: %w", err)
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			_ = os.RemoveAll(dir)
+		}
+	}()
+	var fs unix.Statfs_t
+	if err := unix.Statfs(dir, &fs); err != nil || fs.Type != unix.TMPFS_MAGIC {
+		return nil, errors.New("NSS server identity directory must be on tmpfs")
+	}
+	var tokenRandom [12]byte
+	if _, err := rand.Read(tokenRandom[:]); err != nil {
+		return nil, err
+	}
+	token := "vetroff-" + hex.EncodeToString(tokenRandom[:])
+	nickname := token + ":server"
+	// Keep the PIN out of arguments, logs and immutable Go strings.
+	var randomPIN [32]byte
+	if _, err := rand.Read(randomPIN[:]); err != nil {
+		return nil, err
+	}
+	defer clear(randomPIN[:])
+	var pin [65]byte
+	hex.Encode(pin[:64], randomPIN[:])
+	defer clear(pin[:])
+	spec := C.CString("configDir='sql:" + dir + "' tokenDescription='" + token + "' flags=passwordRequired")
+	defer C.free(unsafe.Pointer(spec))
+	name := C.CString(nickname)
+	defer C.free(unsafe.Pointer(name))
+	var code C.int
+	slot := C.ft_register_server_identity(spec, (*C.char)(unsafe.Pointer(&pin[0])), name,
+		(*C.uchar)(unsafe.Pointer(&chain[0])), C.uint(len(chain)),
+		(*C.uchar)(unsafe.Pointer(&key[0])), C.uint(len(key)), &code)
+	if slot == nil {
+		return nil, fmt.Errorf("NSS server identity registration failed: %d", code)
+	}
+	ok = true
+	return &ServerIdentity{slot: slot, dir: dir, nickname: nickname}, nil
+}
+
+// Nickname is the opaque certificate selector expected by nss-rs. It is not
+// a TLS hostname, trust anchor, filename or credential.
+func (i *ServerIdentity) Nickname() string { return i.nickname }
+
+// Close removes the token and its encrypted temporary database. A failed
+// token close leaves the RAM-backed directory intact for a retry.
+func (i *ServerIdentity) Close() error {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.slot != nil {
+		var code C.int
+		if C.ft_close_server_identity(i.slot, &code) < 0 {
+			return fmt.Errorf("NSS server identity close failed: %d", code)
+		}
+		i.slot = nil
+	}
+	if i.dir != "" {
+		if err := os.RemoveAll(i.dir); err != nil {
+			return fmt.Errorf("NSS server identity cleanup failed: %w", err)
+		}
+		i.dir = ""
+	}
+	return nil
+}
+
+// probeServerIdentity uses the same lookup and NSS configuration that the
+// pinned nss-rs server uses. Callers must retain the token while probing.
+func probeServerIdentity(nickname string) error {
+	name := C.CString(nickname)
+	defer C.free(unsafe.Pointer(name))
+	var code C.int
+	if C.ft_probe_server_identity(name, &code) < 0 {
+		return fmt.Errorf("NSS server identity lookup failed: %d", code)
 	}
 	return nil
 }

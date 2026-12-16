@@ -19,6 +19,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -517,5 +518,56 @@ func TestNSSServerMaterialAndALPNValidation(t *testing.T) {
 	var b [1]byte
 	if _, err := peer.Read(b[:]); !errors.Is(err, io.EOF) {
 		t.Fatalf("rejected socket not closed: %v", err)
+	}
+}
+
+func TestNSSNamedServerIdentity(t *testing.T) {
+	for _, rsaLeaf := range []bool{false, true} {
+		t.Run(fmt.Sprintf("rsa=%v", rsaLeaf), func(t *testing.T) {
+			pair, _ := serverTestCertificate(t, rsaLeaf)
+			first, err := RegisterServerIdentity(pair)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer first.Close()
+			dir := first.dir
+			info, err := os.Stat(dir)
+			if err != nil || info.Mode().Perm() != 0700 {
+				t.Fatalf("private NSS token directory: %v", err)
+			}
+			if err := probeServerIdentity(first.Nickname()); err != nil {
+				t.Fatal(err)
+			}
+			var secondPair *tls.Certificate
+			t.Run("second-pair", func(t *testing.T) {
+				secondPair, _ = serverTestCertificate(t, rsaLeaf)
+			})
+			if secondPair == nil {
+				t.Fatal("second certificate generation failed")
+			}
+			second, err := RegisterServerIdentity(secondPair)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer second.Close()
+			if second.Nickname() == first.Nickname() {
+				t.Fatal("named tokens must not collide")
+			}
+			if err := first.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := first.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("temporary NSS token not removed: %v", err)
+			}
+			if err := probeServerIdentity(first.Nickname()); err == nil {
+				t.Fatal("closed NSS token was still accessible")
+			}
+			if err := probeServerIdentity(second.Nickname()); err != nil {
+				t.Fatalf("closing one identity affected another: %v", err)
+			}
+		})
 	}
 }

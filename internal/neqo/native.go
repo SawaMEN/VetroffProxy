@@ -11,6 +11,7 @@ import "C"
 
 import (
 	"errors"
+	"runtime"
 	"unsafe"
 )
 
@@ -41,6 +42,21 @@ func checkABI() error {
 	}
 	return nil
 }
+// ProbeServerIdentity verifies registration with the pinned nss-rs server
+// constructor. The caller retains the NSS token for the whole call.
+func ProbeServerIdentity(nickname string) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := checkABI(); err != nil {
+		return err
+	}
+	name := []byte(nickname)
+	if C.ftn_probe_server_identity(ptr(name), C.size_t(len(name))) < 0 {
+		return errors.New("Neqo server rejected NSS certificate identity")
+	}
+	return nil
+}
+
 func newEngine(settings []byte) (*engine, error) {
 	if err := checkABI(); err != nil {
 		return nil, err

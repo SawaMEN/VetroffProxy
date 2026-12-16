@@ -98,6 +98,22 @@ pub extern "C" fn ftn_init() -> i32 {
         Ok(0)
     })
 }
+/// Validate the named identity using exactly the pinned nss-rs server
+/// constructor used by Neqo. No QUIC socket is opened.
+///
+/// # Safety
+/// The nickname bytes must be valid during this synchronous call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ftn_probe_server_identity(p: *const u8, n: usize) -> i32 {
+    guarded(|| {
+        let name = str::from_utf8(unsafe { bytes(p, n, 128)? }).map_err(|_| ())?;
+        if name.is_empty() || name.contains('\0') {
+            return Err(());
+        }
+        let _server = nss::Server::new(&[name]).map_err(|_| ())?;
+        Ok(0)
+    })
+}
 /// # Safety
 /// The caller owns all valid buffers and uses a live engine exclusively on its
 /// creating OS thread. Buffers may not alias mutable engine state.

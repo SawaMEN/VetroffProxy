@@ -139,18 +139,24 @@ PRFileDesc *ft_new(uintptr_t handle,const char *name,const char *local,const cha
 /* Install the supplied leaf-first chain and an ephemeral PKCS#8 private key.
  * NSS copies the chain and retains its own key reference; the input buffers
  * are borrowed only during this call. No database or permanent key is used. */
-static SECStatus configure_server_cert(PRFileDesc *fd,const unsigned char *packed,unsigned int length,const unsigned char *private_key,unsigned int key_len){
- SECItem certs[16];
+static int unpack_server_chain(const unsigned char *packed,unsigned int length,SECItem certs[16]){
  int count=0;
  while(length){
-  if(length<4 || count==16){PR_SetError(PR_INVALID_ARGUMENT_ERROR,0);return SECFailure;}
+  if(length<4 || count==16){PR_SetError(PR_INVALID_ARGUMENT_ERROR,0);return -1;}
   unsigned int n=((unsigned int)packed[0]<<24)|((unsigned int)packed[1]<<16)|((unsigned int)packed[2]<<8)|packed[3];
   packed+=4;length-=4;
-  if(!n || n>length || n>(1U<<20)){PR_SetError(PR_INVALID_ARGUMENT_ERROR,0);return SECFailure;}
+  if(!n || n>length || n>(1U<<20)){PR_SetError(PR_INVALID_ARGUMENT_ERROR,0);return -1;}
   certs[count++]=(SECItem){siBuffer,(unsigned char *)packed,n};
   packed+=n;length-=n;
  }
- if(!count || !key_len || key_len>(1U<<20)){PR_SetError(PR_INVALID_ARGUMENT_ERROR,0);return SECFailure;}
+ if(!count){PR_SetError(PR_INVALID_ARGUMENT_ERROR,0);return -1;}
+ return count;
+}
+static SECStatus configure_server_cert(PRFileDesc *fd,const unsigned char *packed,unsigned int length,const unsigned char *private_key,unsigned int key_len){
+ SECItem certs[16];
+ int count=unpack_server_chain(packed,length,certs);
+ if(count<0)return SECFailure;
+ if(!key_len || key_len>(1U<<20)){PR_SetError(PR_INVALID_ARGUMENT_ERROR,0);return SECFailure;}
  CERTCertificate *cert=CERT_NewTempCertificate(CERT_GetDefaultCertDB(),&certs[0],NULL,PR_FALSE,PR_TRUE);
  if(!cert)return SECFailure;
  PK11SlotInfo *slot=PK11_GetInternalKeySlot();
@@ -184,6 +190,75 @@ int ft_validate_server_cert(const unsigned char *chain,unsigned int chain_len,co
  if(result!=SECSuccess)*error=PR_GetError();
  PR_Close(fd);
  return result==SECSuccess?0:-1;
+}
+/* Named NSS identities are needed by nss-rs Server::new (Neqo). Unlike
+ * transient TLS socket keys, that API requires a certificate on a named
+ * token and an associated PKCS#11 key. The caller supplies a private RAM
+ * directory and random PIN; never modify the default NSS database. */
+int ft_probe_server_identity(const char *nickname,int *error){
+ CERTCertificate *cert=PK11_FindCertFromNickname(nickname,NULL);
+ if(!cert){*error=PR_GetError();return -1;}
+ SECKEYPrivateKey *key=PK11_FindKeyByAnyCert(cert,NULL);
+ SECStatus result=SECFailure;
+ PRFileDesc *raw=NULL,*fd=NULL;
+ if(key){
+  raw=PR_NewTCPSocket();
+  if(raw){
+   fd=SSL_ImportFD(NULL,raw);
+   if(fd)result=SSL_ConfigServerCert(fd,cert,key,NULL,0);
+  }
+ }
+ if(result!=SECSuccess)*error=PR_GetError();
+ if(fd)PR_Close(fd);
+ else if(raw)PR_Close(raw);
+ if(key)SECKEY_DestroyPrivateKey(key);
+ CERT_DestroyCertificate(cert);
+ return result==SECSuccess?0:-1;
+}
+void *ft_register_server_identity(const char *spec,const char *pin,const char *nickname,
+ const unsigned char *packed,unsigned int length,const unsigned char *private_key,unsigned int key_len,int *error){
+ SECItem certs[16];
+ int count=unpack_server_chain(packed,length,certs);
+ if(count<0 || !key_len || key_len>(1U<<20)){*error=PR_INVALID_ARGUMENT_ERROR;return NULL;}
+ PK11SlotInfo *slot=SECMOD_OpenUserDB(spec);
+ if(!slot){*error=PR_GetError();return NULL;}
+ SECKEYPrivateKey *key=NULL;
+ CERTCertificate *cert=NULL;
+ int success=0;
+ if(!PK11_NeedUserInit(slot)){PR_SetError(PR_INVALID_ARGUMENT_ERROR,0);goto cleanup;}
+ if(PK11_InitPin(slot,NULL,pin)!=SECSuccess ||
+    PK11_CheckUserPassword(slot,pin)!=SECSuccess)goto cleanup;
+ SECItem der={siBuffer,(unsigned char *)private_key,key_len};
+ if(PK11_ImportDERPrivateKeyInfoAndReturnKey(slot,&der,NULL,NULL,PR_TRUE,PR_TRUE,KU_ALL,&key,NULL)!=SECSuccess)goto cleanup;
+ /* Intermediates are deliberately imported without trust attributes. */
+ for(int i=1;i<count;i++){
+  char label[32];
+  snprintf(label,sizeof(label),"chain-%d",i);
+  cert=CERT_NewTempCertificate(CERT_GetDefaultCertDB(),&certs[i],NULL,PR_FALSE,PR_TRUE);
+  if(!cert)goto cleanup;
+  if(PK11_ImportCert(slot,cert,CK_INVALID_HANDLE,label,PR_FALSE)!=SECSuccess)goto cleanup;
+  CERT_DestroyCertificate(cert);cert=NULL;
+ }
+ cert=CERT_NewTempCertificate(CERT_GetDefaultCertDB(),&certs[0],NULL,PR_FALSE,PR_TRUE);
+ if(!cert)goto cleanup;
+ char label[]="server";
+ if(PK11_ImportCertForKeyToSlot(slot,cert,label,PR_FALSE,NULL)!=SECSuccess)goto cleanup;
+ if(ft_probe_server_identity(nickname,error)<0){PR_SetError(*error,0);goto cleanup;}
+ success=1;
+cleanup:
+ if(!success)*error=PR_GetError();
+ if(cert)CERT_DestroyCertificate(cert);
+ if(key)SECKEY_DestroyPrivateKey(key);
+ if(success)return slot;
+ SECMOD_CloseUserDB(slot);
+ PK11_FreeSlot(slot);
+ return NULL;
+}
+int ft_close_server_identity(void *identity,int *error){
+ PK11SlotInfo *slot=(PK11SlotInfo *)identity;
+ if(SECMOD_CloseUserDB(slot)!=SECSuccess){*error=PR_GetError();return -1;}
+ PK11_FreeSlot(slot);
+ return 0;
 }
 /* Static certificate selection matches CertificateStore.Get. Capture SNI
  * only as request metadata; never trust it for authorization. */

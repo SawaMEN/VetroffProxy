@@ -7,6 +7,7 @@
  * Byte buffers are borrowed for a single synchronous call. */
 uint32_t ftn_abi(void);
 int32_t ftn_init(void);
+int32_t ftn_probe_server_identity(const uint8_t *nickname, size_t len);
 void *ftn_new(const uint8_t *settings, size_t len);
 void ftn_free(void *engine);
 int32_t ftn_shutdown(void *engine);

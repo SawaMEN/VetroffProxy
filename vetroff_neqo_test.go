@@ -20,6 +20,9 @@ import (
 	"time"
 
 	ft "github.com/SawaMEN/VetroffProxy"
+	"github.com/SawaMEN/VetroffProxy/internal/neqo"
+	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
+	"github.com/SawaMEN/VetroffProxy/internal/tlsidentity"
 )
 
 func TestPublicNeqoContextAndPin(t *testing.T) {
@@ -96,5 +99,31 @@ func testPublicNeqoContextAndPin(t *testing.T, fallback bool) {
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPublicNeqoServerIdentityPreflight(t *testing.T) {
+	material, err := tlsidentity.GenerateLocalIdentity("localhost")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair, err := tls.X509KeyPair(material.CertificatePEM, material.PrivateKeyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := nsstls.RegisterServerIdentity(&pair)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer identity.Close()
+	name := identity.Nickname()
+	if err := neqo.ProbeServerIdentity(name); err != nil {
+		t.Fatal(err)
+	}
+	if err := identity.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := neqo.ProbeServerIdentity(name); err == nil {
+		t.Fatal("Neqo accepted an identity after token cleanup")
 	}
 }

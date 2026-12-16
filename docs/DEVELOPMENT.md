@@ -76,3 +76,18 @@ carriers/scheduling, сбои и ACK, half-close, TLS policy, backpressure и cl
 [Измерения](measurements/) и [реестр evidence](evidence/registry.json) относятся к своим
 исходникам и стендам. Loopback не подтверждает WAN/DPI. Экспорт проверенного реестра:
 `python3 scripts/evidence_bundle.py --out /private/new-report.json`.
+
+### Neqo server identity preflight (experimental)
+
+The NSS TCP server continues to use transient per-socket certificate/key
+configuration. The pinned nss-rs server constructor used by Neqo instead
+requires a named PKCS#11 certificate and associated private key. The
+internal NSS identity registration preflight creates an isolated encrypted
+token on Linux `/dev/shm` (tmpfs required; no disk fallback), with a random
+PIN and untrusted intermediate certificates. The owner must close it only
+after native users are destroyed; close removes the token and its temporary
+database. No default NSS trust store is modified. Tests exercise ECDSA/RSA
+registration, independent token cleanup and the actual nss-rs constructor.
+This is a prerequisite for native QUIC server work, not an HTTP/3 server:
+the existing H3 listener continues using quic-go until the Neqo server
+datagram and HTTP stream lifecycle are implemented and verified.
