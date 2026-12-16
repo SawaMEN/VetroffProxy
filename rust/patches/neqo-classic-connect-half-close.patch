@@ -12,3 +12,159 @@
              Http3StreamType::ExtendedConnect
          } else {
              Http3StreamType::Http
+diff --git a/neqo-http3/src/server.rs b/neqo-http3/src/server.rs
+index b16c79b..87bf425 100644
+--- a/neqo-http3/src/server.rs
++++ b/neqo-http3/src/server.rs
+@@ -46,6 +46,7 @@ pub struct Http3Server {
+     events: Http3ServerEvents,
+     /// Reused across events, so only each event's exactly-sized copy is allocated.
+     read_buf: Vec<u8>,
++    pull_requests: bool,
+ }
+
+ impl Display for Http3Server {
+@@ -83,6 +84,7 @@ impl Http3Server {
+             http3_handlers: HashMap::default(),
+             events: Http3ServerEvents::default(),
+             read_buf: vec![0; MAX_EVENT_DATA_SIZE],
++            pull_requests: false,
+         })
+     }
+
+@@ -90,6 +92,26 @@ impl Http3Server {
+         self.server.set_qlog_dir(dir);
+     }
+
++    /// Deliver empty non-FIN DATA as readiness, leaving flow credit with QUIC
++    /// until the application reads through the stream handler.
++    pub fn enable_request_pulls(&mut self) {
++        self.pull_requests = true;
++    }
++
++    pub fn set_admission(&mut self, limit: usize, identity: Option<&str>) {
++        self.server.set_admission(limit, identity);
++    }
++
++    #[must_use]
++    pub fn uses_identity(&self, name: &str) -> bool {
++        self.server.uses_identity(name)
++    }
++
++    #[must_use]
++    pub fn connection_count(&self) -> usize {
++        self.server.connection_count()
++    }
++
+     pub fn set_validation(&self, v: ValidateAddress) {
+         self.server.set_validation(v);
+     }
+@@ -227,6 +249,10 @@ impl Http3Server {
+                         fin,
+                     ),
+                     Http3ServerConnEvent::DataReadable { stream_info } => {
++                        if self.pull_requests {
++                            self.events.data(conn.clone(), Rc::clone(handler), stream_info, Vec::new(), false);
++                            continue;
++                        }
+                         prepare_data(
+                             stream_info,
+                             &mut handler_borrowed,
+diff --git a/neqo-transport/src/connection/mod.rs b/neqo-transport/src/connection/mod.rs
+index cb0f782..c056f06 100644
+--- a/neqo-transport/src/connection/mod.rs
++++ b/neqo-transport/src/connection/mod.rs
+@@ -278,6 +278,7 @@ impl AddressValidationInfo {
+ /// After the connection is closed (either by calling `close()` or by the
+ /// remote) continue processing until `state()` returns `Closed`.
+ pub struct Connection {
++    pub(crate) server_identity: Option<String>,
+     role: Role,
+     version: Version,
+     state: State,
+@@ -446,6 +447,7 @@ impl Connection {
+         let quic_datagrams = QuicDatagrams::new(conn_params.get_datagram_size(), events.clone());
+
+         let c = Self {
++            server_identity: None,
+             role,
+             version: conn_params.get_versions().initial(),
+             state: State::Init,
+@@ -887,6 +889,12 @@ impl Connection {
+         }
+     }
+
++    /// Address on the selected QUIC path, independent of packet processing order.
++    #[must_use]
++    pub fn primary_peer(&self) -> Option<SocketAddr> {
++        self.paths.primary().map(|p| p.borrow().remote_address())
++    }
++
+     #[must_use]
+     pub fn tls_info(&self) -> Option<&SecretAgentInfo> {
+         self.crypto.tls().info()
+diff --git a/neqo-transport/src/server.rs b/neqo-transport/src/server.rs
+index 03da732..36c629c 100644
+--- a/neqo-transport/src/server.rs
++++ b/neqo-transport/src/server.rs
+@@ -115,6 +115,7 @@ pub struct Server {
+     cid_generator: Rc<RefCell<dyn ConnectionIdGenerator>>,
+     /// Connection parameters.
+     conn_params: ConnectionParameters,
++    max_connections: usize,
+     /// All connections.
+     connections: Vec<Rc<RefCell<Connection>>>,
+     /// Address validation logic, which determines whether we send a Retry.
+@@ -162,6 +163,7 @@ impl Server {
+             zero_rtt_checker: ServerZeroRttChecker::new(zero_rtt_checker),
+             cid_generator,
+             conn_params,
++            max_connections: usize::MAX,
+             connections: Vec::new(),
+             address_validation: Rc::new(RefCell::new(validation)),
+             qlog_dir: None,
+@@ -175,6 +177,24 @@ impl Server {
+         self.qlog_dir = dir;
+     }
+
++    /// Applies to subsequent accepts, including handshakes. Zero pauses admission.
++    pub fn set_admission(&mut self, limit: usize, identity: Option<&str>) {
++        self.max_connections = limit;
++        if let Some(name) = identity {
++            self.certs = vec![name.to_owned()];
++        }
++    }
++
++    #[must_use]
++    pub fn uses_identity(&self, name: &str) -> bool {
++        self.connections.iter().any(|c| c.borrow().server_identity.as_deref() == Some(name))
++    }
++
++    #[must_use]
++    pub fn connection_count(&self) -> usize {
++        self.connections.len()
++    }
++
+     /// Set the policy for address validation.
+     pub fn set_validation(&self, v: ValidateAddress) {
+         self.address_validation.borrow_mut().set_validation(v);
+@@ -357,6 +377,11 @@ impl Server {
+         orig_dcid: Option<ConnectionId>,
+         now: Instant,
+     ) -> Output {
++        // Existing CIDs have already been dispatched. Check before allocating TLS
++        // or QUIC state, including for a peer that completed address validation.
++        if self.connections.len() >= self.max_connections {
++            return Output::None;
++        }
+         qinfo!(
+             "[{self}] Accept connection {:?}",
+             orig_dcid.as_ref().unwrap_or(&initial.dst_cid)
+@@ -375,6 +400,7 @@ impl Server {
+
+         match sconn {
+             Ok(mut c) => {
++                c.server_identity = self.certs.first().cloned();
+                 self.setup_connection(&mut c, initial, orig_dcid, now);
+                 let out = c.process(Some(dgram), now);
+                 self.connections.push(Rc::new(RefCell::new(c)));

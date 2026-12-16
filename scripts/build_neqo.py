@@ -77,6 +77,10 @@ def validate_lock(lock):
     patch = lock['source_patch']
     if patch['path'] != 'rust/patches/neqo-classic-connect-half-close.patch' or patch['source_path'] != 'neqo-http3/src/connection.rs':
         raise ValueError('unexpected Neqo source patch path')
+    if [f['source_path'] for f in patch.get('additional_sources', [])] != [
+        'neqo-transport/src/connection/mod.rs', 'neqo-transport/src/server.rs', 'neqo-http3/src/server.rs',
+    ]:
+        raise ValueError('unexpected Neqo server patch targets')
     mozilla_runtime.check_hash(ROOT / patch['path'], patch['sha256'])
     cargo = tomllib.loads((CRATE / 'Cargo.lock').read_text())
     for name, key in [('neqo-http3', 'neqo'), ('nss-rs', 'nss_rs')]:
@@ -129,24 +133,28 @@ def apply_source_patch(source, patch, revision):
     """Patch only a pinned checkout in this build's private Cargo home.
 
     The unmodified Cargo.lock still identifies upstream. The separately pinned
-    patch and both file hashes describe the exact change in build provenance.
+    patch and per-file hashes describe the exact change in build provenance.
     """
     head = subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True).strip()
     if head != revision:
         raise ValueError('Neqo patch source revision differs')
     changes = subprocess.check_output(['git', '-C', str(source), 'diff', '--name-only', 'HEAD'], text=True).splitlines()
-    if changes and changes != [patch['source_path']]:
+    sources = [patch, *patch.get('additional_sources', [])]
+    paths = sorted(f['source_path'] for f in sources)
+    if changes and changes != paths:
         raise ValueError('unexpected changes in private Neqo checkout')
-    target = source / patch['source_path']
-    current = mozilla_runtime.digest(target)
-    if current == patch['after_sha256']:
-        return
-    mozilla_runtime.check_hash(target, patch['before_sha256'])
     patch_file = ROOT / patch['path']
     mozilla_runtime.check_hash(patch_file, patch['sha256'])
-    run(['git', '-C', source, 'apply', '--check', patch_file])
-    run(['git', '-C', source, 'apply', patch_file])
-    mozilla_runtime.check_hash(target, patch['after_sha256'])
+    if not changes:
+        for f in sources:
+            mozilla_runtime.check_hash(source / f['source_path'], f['before_sha256'])
+        run(['git', '-C', source, 'apply', '--check', patch_file])
+        run(['git', '-C', source, 'apply', patch_file])
+        changed = subprocess.check_output(['git', '-C', str(source), 'diff', '--name-only', 'HEAD'], text=True).splitlines()
+        if changed != paths:
+            raise ValueError('Neqo source patch target mismatch')
+    for f in sources:
+        mozilla_runtime.check_hash(source / f['source_path'], f['after_sha256'])
 
 
 def prepare_patched_neqo(out, env, lock):
@@ -159,8 +167,8 @@ def prepare_patched_neqo(out, env, lock):
         raise ValueError('expected one pinned Neqo checkout in private Cargo home')
     apply_source_patch(matches[0].parents[2], lock['source_patch'], lock['neqo_commit'])
     # Cargo fingerprints Git dependencies by revision, not local patch bytes.
-    # Rebuild this crate on every preparation, including a reused build output.
-    run(['cargo', 'clean', '-p', 'neqo-http3'], cwd=CRATE, env=env)
+    # Rebuild both crates on every preparation, including a reused build output.
+    run(['cargo', 'clean', '-p', 'neqo-transport', '-p', 'neqo-http3'], cwd=CRATE, env=env)
 
 
 def source_headers(destination, commit):

@@ -516,9 +516,7 @@ pub unsafe extern "C" fn ftn_shutdown(p: *mut Engine) -> i32 {
     })
 }
 
-// Experimental server-side ABI. It owns protocol state only, not sockets or
-// application authorization. Keep it separate from the client ABI and do not
-// select it for production until the HTTP handler/admission layer is tested.
+// HTTP/3 server ABI. The Go actor owns UDP and HTTP handler lifetimes.
 mod server_bridge {
     use super::*;
     use neqo_http3::{Http3OrWebTransportStream, Http3Server, Http3ServerEvent};
@@ -528,7 +526,7 @@ mod server_bridge {
 
     const CANCELLED: u64 = 0x10c;
     const REJECTED: u64 = 0x10b;
-    const MAX_CONNECTIONS: usize = 64;
+    const MAX_CONNECTIONS: usize = 512;
     const STREAMS_PER_CONNECTION: usize = 32;
 
     #[derive(Debug)]
@@ -660,10 +658,21 @@ mod server_bridge {
                             let _ = stream.cancel_fetch(REJECTED);
                             continue;
                         }
+                        // Bind the stream to the selected QUIC path and the actual
+                        // negotiated NSS session. UDP events can be interleaved.
+                        {
+                            let conn = stream.conn.borrow();
+                            let info = conn.tls_info().ok_or(())?;
+                            let peer = conn.primary_peer().ok_or(())?;
+                            put(&mut out.data, peer.to_string().as_bytes())?;
+                            out.arg = u64::from(fin)
+                                | (u64::from(info.cipher_suite()) << 1)
+                                | (u64::from(info.resumed()) << 17);
+                        }
                         if !headers.iter().all(|h| {
                             put(&mut out.data, h.name().as_bytes()).is_ok()
                                 && put(&mut out.data, h.value()).is_ok()
-                                && out.data.len() <= MAX_HEADERS
+                                && out.data.len() <= 32 << 10
                         }) {
                             let _ = stream.cancel_fetch(REJECTED);
                             continue;
@@ -681,23 +690,17 @@ mod server_bridge {
                         );
                         out.kind = 1;
                         out.stream = id;
-                        out.arg = u64::from(fin);
                     }
                     Http3ServerEvent::Data { stream, data, fin } => {
                         let Some(id) = self.stream_id(&stream) else {
                             continue;
                         };
-                        if data.len() > 32 << 10 {
-                            self.reset(id);
-                            self.resets.push_back(id);
-                            continue;
+                        // Pull mode never transfers a body into the event queue.
+                        if !data.is_empty() || fin {
+                            return Err(());
                         }
-                        self.streams.get_mut(&id).ok_or(())?.recv_fin = fin;
                         out.kind = 2;
                         out.stream = id;
-                        out.arg = u64::from(fin);
-                        out.data = data;
-                        self.retire(id);
                     }
                     Http3ServerEvent::DataWritable { stream } => {
                         let Some(id) = self.stream_id(&stream) else {
@@ -728,7 +731,7 @@ mod server_bridge {
         unsafe { p.as_mut() }.ok_or(())
     }
 
-    // Settings are bounded length-prefixed nickname and concrete local UDP
+    // Settings are bounded length-prefixed nickname and bound local UDP
     // address. The caller has registered the NSS token and retains it until
     // ftn_server_free returns. All calls are on one locked OS thread.
     /// # Safety
@@ -751,7 +754,6 @@ mod server_bridge {
                 || nickname.is_empty()
                 || nickname.len() > 128
                 || nickname.contains('\0')
-                || local.ip().is_unspecified()
                 || local.port() == 0
             {
                 return Err(());
@@ -769,7 +771,7 @@ mod server_bridge {
                 .max_stream_data(StreamDataLimit::BiDiRemote, 128 << 10);
             let anti_replay =
                 AntiReplay::new(now, Duration::from_secs(10), 1, 3).map_err(|_| ())?;
-            let server = Http3Server::new(
+            let mut server = Http3Server::new(
                 now,
                 &[nickname],
                 &["h3"],
@@ -787,6 +789,8 @@ mod server_bridge {
             .map_err(|_| ())?;
             // Require address validation, independently of HTTP authorization.
             server.set_validation(ValidateAddress::Always);
+            server.set_admission(max_connections, None);
+            server.enable_request_pulls();
             Ok(Box::into_raw(Box::new(ServerEngine {
                 server,
                 local,
@@ -832,21 +836,22 @@ mod server_bridge {
             if e.packet.is_some() {
                 return Err(());
             }
-            let addr: SocketAddr = str::from_utf8(unsafe { bytes(remote, remote_len, 128)? })
-                .map_err(|_| ())?
-                .parse()
-                .map_err(|_| ())?;
+            let mut route = Fields(unsafe { bytes(remote, remote_len, 256)? });
+            let addr: SocketAddr = route.text()?.parse().map_err(|_| ())?;
+            let local: SocketAddr = route.text()?.parse().map_err(|_| ())?;
+            if !route.0.is_empty()
+                || local.ip().is_unspecified()
+                || local.port() != e.local.port()
+                || (!e.local.ip().is_unspecified() && local != e.local)
+            {
+                return Err(());
+            }
             let data = unsafe { bytes(b, n, 65535)? };
             if data.is_empty() {
                 return Err(());
             }
             e.packet = Some(e.server.process(
-                Some(Datagram::new(
-                    addr,
-                    e.local,
-                    Default::default(),
-                    data.to_vec(),
-                )),
+                Some(Datagram::new(addr, local, Default::default(), data.to_vec())),
                 Instant::now(),
             ));
             Ok(0)
@@ -871,7 +876,7 @@ mod server_bridge {
             if b.is_null()
                 || cap < 65535
                 || remote.is_null()
-                || remote_cap < 128
+                || remote_cap < 256
                 || remote_len.is_null()
                 || wait.is_null()
             {
@@ -887,8 +892,14 @@ mod server_bridge {
                 .unwrap_or_else(|| e.server.process_output(Instant::now()));
             match output {
                 Output::Datagram(d) => {
-                    let addr = d.destination().to_string();
-                    if d.source() != e.local || d.len() > cap || addr.len() > remote_cap {
+                    let mut addr = Vec::new();
+                    put(&mut addr, d.destination().to_string().as_bytes())?;
+                    put(&mut addr, d.source().to_string().as_bytes())?;
+                    if d.source().port() != e.local.port()
+                        || (!e.local.ip().is_unspecified() && d.source() != e.local)
+                        || d.len() > cap
+                        || addr.len() > remote_cap
+                    {
                         return Err(());
                     }
                     unsafe {
@@ -907,8 +918,76 @@ mod server_bridge {
         })
     }
 
-    // Server event kinds: 1=request headers, 2=request data, 3=writable,
-    // 4=reset/connection closed. arg bit 0 is receive FIN on kinds 1/2.
+    // Server event kinds: 1=request headers, 2=readable, 3=writable,
+    // 4=reset/connection closed. arg = FIN | cipher << 1 | resumed << 17.
+    /// # Safety
+    /// The caller owns a live, thread-confined server and nonaliasing buffers.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn ftn_server_read(
+        p: *mut ServerEngine,
+        id: u64,
+        b: *mut u8,
+        cap: usize,
+        fin: *mut u32,
+    ) -> i32 {
+        guarded(|| {
+            let e = unsafe { server_engine(p)? };
+            if b.is_null() || fin.is_null() || cap == 0 || cap > 32 << 10 {
+                return Err(());
+            }
+            let s = e.streams.get_mut(&id).ok_or(())?;
+            if s.recv_fin {
+                return Err(());
+            }
+            let out = unsafe { slice::from_raw_parts_mut(b, cap) };
+            let h = &s.handle;
+            let (n, end) = h
+                .handler
+                .borrow_mut()
+                .read_data(&mut h.conn.borrow_mut(), Instant::now(), h.stream_id(), out)
+                .map_err(|_| ())?;
+            s.recv_fin = end;
+            unsafe { *fin = u32::from(end) };
+            e.retire(id);
+            Ok(n as i32)
+        })
+    }
+
+    /// # Safety
+    /// The caller owns a live, thread-confined server and a borrowed nickname.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn ftn_server_identity(
+        p: *mut ServerEngine,
+        b: *const u8,
+        n: usize,
+        query: u32,
+    ) -> i32 {
+        guarded(|| {
+            let e = unsafe { server_engine(p)? };
+            let name = str::from_utf8(unsafe { bytes(b, n, 128)? }).map_err(|_| ())?;
+            if query != 0 {
+                return Ok(i32::from(e.server.uses_identity(name)));
+            }
+            if name.is_empty() {
+                e.server.set_admission(0, None);
+            } else {
+                nss::Server::new(&[name]).map_err(|_| ())?;
+                e.server.set_admission(e.max_connections, Some(name));
+            }
+            Ok(0)
+        })
+    }
+
+    /// # Safety
+    /// The caller owns a live, thread-confined server.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn ftn_server_count(p: *mut ServerEngine) -> i32 {
+        guarded(|| {
+            let e = unsafe { server_engine(p)? };
+            i32::try_from(e.server.connection_count()).map_err(|_| ())
+        })
+    }
+
     /// # Safety
     /// The caller owns the live engine and all valid, nonaliasing buffers,
     /// uses the engine only on its creating OS thread, and retains no borrows.
@@ -1024,6 +1103,11 @@ mod server_bridge {
             }
             s.handle.stream_close_send(Instant::now()).map_err(|_| ())?;
             s.send_fin = true;
+            if !s.recv_fin {
+                // A final response with an unread upload is not a response reset.
+                let _ = s.handle.stream_stop_sending(0x100);
+                s.recv_fin = true;
+            }
             e.retire(id);
             Ok(0)
         })

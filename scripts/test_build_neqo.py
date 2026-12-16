@@ -39,6 +39,19 @@ class NeqoBuildIntegrity(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     build_neqo.apply_source_patch(source, patch, revision)
 
+    def test_server_patch_covers_both_implementations(self):
+        for lock, name in (('neqo', 'neqo-classic-connect-half-close'),
+                           ('standalone-native', 'neqo-0.37.0-classic-connect-half-close')):
+            with self.subTest(lock=lock):
+                pins = json.loads((build_neqo.ROOT / 'scripts' / (lock + '.lock.json')).read_text())['source_patch']
+                patch = build_neqo.ROOT / 'rust/patches' / (name + '.patch')
+                self.assertEqual(hashlib.sha256(patch.read_bytes()).hexdigest(), pins['sha256'])
+                paths = [line[6:] for line in patch.read_text().splitlines() if line.startswith('+++ b/')]
+                self.assertCountEqual(paths, [item['source_path'] for item in [pins, *pins['additional_sources']]])
+                self.assertEqual(len(set(paths)), 4)
+                for item in pins['additional_sources']:
+                    self.assertNotEqual(item['before_sha256'], item['after_sha256'])
+
     def test_transitive_protocol_and_compiler_pin_drift(self):
         lock = json.loads(build_neqo.LOCK.read_text())
         cargo = tomllib.loads((build_neqo.CRATE / 'Cargo.lock').read_text())

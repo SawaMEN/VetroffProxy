@@ -425,7 +425,7 @@ func nativeServerEcho(ctx context.Context, socket *net.UDPConn, nickname string,
 		progress := false
 		var wait uint64
 		for range 64 {
-			n, remote, delay, err := e.output(packet)
+			n, remote, _, delay, err := e.output(packet)
 			if err != nil {
 				return fmt.Errorf("server output: %w", err)
 			}
@@ -453,7 +453,11 @@ func nativeServerEcho(ctx context.Context, socket *net.UDPConn, nickname string,
 					return errors.New("server repeated or exceeded stream IDs")
 				}
 				seen[id] = true
-				fields, err := takeFields(meta[:n])
+				peer, state, headers, err := e.request(meta[:n])
+				if err != nil || !peer.Addr().IsLoopback() || state.CipherSuite == 0 || e.count() > 4 {
+					return errors.New("invalid request transport metadata")
+				}
+				fields, err := takeFields(headers)
 				if err != nil || len(fields)%2 != 0 {
 					return errors.New("invalid request headers event")
 				}
@@ -476,12 +480,21 @@ func nativeServerEcho(ctx context.Context, socket *net.UDPConn, nickname string,
 				}
 				streams[id] = &echo{fin: fin}
 			case 2:
-				s := streams[id]
-				if s == nil || s.fin || len(s.pending)+n > 256<<10 {
-					return errors.New("invalid or oversized request data event")
+				if n != 0 || fin {
+					return errors.New("readiness event unexpectedly buffered request data")
 				}
-				s.pending = append(s.pending, meta[:n]...)
-				s.fin = fin
+				s := streams[id]
+				for s != nil && !s.fin {
+					n, end, err := e.read(id, meta[:chunkSize])
+					if err != nil || len(s.pending)+n > 256<<10 {
+						return errors.New("invalid or oversized request data")
+					}
+					s.pending = append(s.pending, meta[:n]...)
+					s.fin = end
+					if n == 0 {
+						break
+					}
+				}
 			case 3:
 				// send below; a writable event never owns application bytes.
 			case 4:
@@ -530,7 +543,7 @@ func nativeServerEcho(ctx context.Context, socket *net.UDPConn, nickname string,
 			return err
 		}
 		if n > 0 {
-			if err := e.input(remote, packet[:n]); err != nil {
+			if err := e.input(remote, socket.LocalAddr().(*net.UDPAddr).AddrPort(), packet[:n]); err != nil {
 				return fmt.Errorf("server input: %w", err)
 			}
 		}

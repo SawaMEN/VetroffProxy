@@ -42,15 +42,19 @@ path = "neqo-http3/src/connection.rs"
 patch = root / "rust/patches/neqo-0.37.0-classic-connect-half-close.patch"
 target = src / path
 digest = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
+lock = json.loads((root / "scripts/standalone-native.lock.json").read_text())
+for item in lock["source_patch"]["additional_sources"]:
+    assert digest(src / item["source_path"]) == item["before_sha256"]
 before = digest(target)
 assert before == 'cd54ee71fd630bd217171a0135aeb0a7bb4fd794cf924a215065c4de7e6dc0a1'
-assert digest(patch) == '97ae232b30b65f6cec7aa31eb4f78a1be419df0bfaa74c53364ade744c6626a3'
+assert digest(patch) == 'd7f350274c872fb7cbd51ad84e1dd9110a22a971e3f4a3f79d0b2f172c9b503e'
 subprocess.run(["git", "-C", str(src), "apply", "--check", str(patch)], check=True)
 subprocess.run(["git", "-C", str(src), "apply", str(patch)], check=True)
 subprocess.run(["git", "-C", str(src), "diff", "--check"], check=True)
 assert digest(target) == "041d9350adbdd8f14b4d43d9e7ff6db0126c307ad811bc7b0aa44cbd49abe7da"
 lockpath = root / "scripts/neqo.lock.json"
-lock = json.loads((root / "scripts/standalone-native.lock.json").read_text())
+for item in lock["source_patch"]["additional_sources"]:
+    assert digest(src / item["source_path"]) == item["after_sha256"]
 assert lock["runtime_kind"] == "standalone-source"
 assert lock["neqo_commit"] == subprocess.check_output(
     ["git", "-C", str(src), "rev-parse", "HEAD"], text=True).strip()

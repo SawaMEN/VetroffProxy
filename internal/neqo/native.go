@@ -10,6 +10,8 @@ package neqo
 import "C"
 
 import (
+	"crypto/tls"
+	"encoding/binary"
 	"errors"
 	"net/netip"
 	"runtime"
@@ -141,21 +143,21 @@ func (e *engine) read(id uint64, p []byte) (int, bool, error) {
 }
 func (e *engine) reset(id uint64) { C.ftn_reset(e.p, C.uint64_t(id)) }
 
-// serverEngine is the experimental native QUIC/H3 server protocol core. Its
+// serverEngine is the native QUIC/H3 server protocol core. Its
 // caller owns the UDP socket, certificate token, HTTP authorization, admission,
 // request lifetimes and all operations on one locked OS thread.
 type serverEngine struct {
 	p                     unsafe.Pointer
 	wait                  C.uint64_t
 	remoteLen             C.size_t
-	remote                [128]byte
+	remote                [256]byte
 	eventStream, eventArg C.uint64_t
 	eventKind             C.uint32_t
 }
 
 func newServerEngine(nickname, local string, limit int) (*serverEngine, error) {
-	if limit < 1 || limit > 64 {
-		return nil, errors.New("invalid experimental Neqo server limit")
+	if limit < 1 || limit > 512 {
+		return nil, errors.New("invalid Neqo server limit")
 	}
 	if err := checkABI(); err != nil {
 		return nil, err
@@ -173,31 +175,82 @@ func (e *serverEngine) close() {
 	e.p = nil
 }
 
-func (e *serverEngine) input(remote netip.AddrPort, packet []byte) error {
-	addr := []byte(remote.String())
+func (e *serverEngine) input(remote, local netip.AddrPort, packet []byte) error {
+	addr := putFields(remote.String(), local.String())
 	if C.ftn_server_input(e.p, ptr(addr), C.size_t(len(addr)), ptr(packet), C.size_t(len(packet))) < 0 {
 		return errProtocol
 	}
 	return nil
 }
 
-func (e *serverEngine) output(packet []byte) (int, netip.AddrPort, uint64, error) {
+func (e *serverEngine) output(packet []byte) (int, netip.AddrPort, netip.AddrPort, uint64, error) {
 	e.remoteLen, e.wait = 0, 0
 	n := int(C.ftn_server_output(e.p, ptr(packet), C.size_t(len(packet)),
 		ptr(e.remote[:]), C.size_t(len(e.remote)), &e.remoteLen, &e.wait))
+	var remote, local netip.AddrPort
 	if n < 0 || n > len(packet) || e.remoteLen > C.size_t(len(e.remote)) {
-		return 0, netip.AddrPort{}, 0, errProtocol
+		return 0, remote, local, 0, errProtocol
 	}
-	var remote netip.AddrPort
 	if n != 0 {
-		var err error
-		remote, err = netip.ParseAddrPort(string(e.remote[:int(e.remoteLen)]))
+		fields, err := takeFields(e.remote[:int(e.remoteLen)])
+		if err != nil || len(fields) != 2 {
+			return 0, remote, local, 0, errProtocol
+		}
+		remote, err = netip.ParseAddrPort(string(fields[0]))
 		if err != nil {
-			return 0, netip.AddrPort{}, 0, errProtocol
+			return 0, remote, local, 0, errProtocol
+		}
+		local, err = netip.ParseAddrPort(string(fields[1]))
+		if err != nil {
+			return 0, remote, local, 0, errProtocol
 		}
 	}
-	return n, remote, uint64(e.wait), nil
+	return n, remote, local, uint64(e.wait), nil
 }
+
+// request is called synchronously on the headers event, before the next poll.
+func (e *serverEngine) request(buf []byte) (netip.AddrPort, tls.ConnectionState, []byte, error) {
+	var state tls.ConnectionState
+	if len(buf) < 4 || uint64(binary.BigEndian.Uint32(buf)) > uint64(len(buf)-4) {
+		return netip.AddrPort{}, state, nil, errProtocol
+	}
+	end := 4 + int(binary.BigEndian.Uint32(buf))
+	peer, err := netip.ParseAddrPort(string(buf[4:end]))
+	if err != nil {
+		return netip.AddrPort{}, state, nil, errProtocol
+	}
+	// The bridge validates the TLS version and ALPN before admitting streams.
+	state.HandshakeComplete = true
+	state.Version = tls.VersionTLS13
+	state.NegotiatedProtocol = "h3"
+	state.CipherSuite = uint16(e.eventArg >> 1)
+	state.DidResume = e.eventArg&(1<<17) != 0
+	return peer, state, buf[end:], nil
+}
+
+func (e *serverEngine) read(id uint64, data []byte) (int, bool, error) {
+	e.eventKind = 0
+	n := int(C.ftn_server_read(e.p, C.uint64_t(id), ptr(data), C.size_t(len(data)), &e.eventKind))
+	if n < 0 || n > len(data) {
+		return 0, false, errProtocol
+	}
+	return n, e.eventKind != 0, nil
+}
+
+func (e *serverEngine) setIdentity(nickname string) error {
+	name := []byte(nickname)
+	if C.ftn_server_identity(e.p, ptr(name), C.size_t(len(name)), 0) < 0 {
+		return errBridge
+	}
+	return nil
+}
+
+func (e *serverEngine) usesIdentity(nickname string) bool {
+	name := []byte(nickname)
+	return C.ftn_server_identity(e.p, ptr(name), C.size_t(len(name)), 1) != 0
+}
+
+func (e *serverEngine) count() int { return int(C.ftn_server_count(e.p)) }
 
 func (e *serverEngine) event(buf []byte) (uint32, uint64, bool, int, error) {
 	e.eventKind, e.eventStream, e.eventArg = 0, 0, 0

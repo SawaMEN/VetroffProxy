@@ -22,14 +22,18 @@ int32_t ftn_send(void *engine, uint64_t stream, const uint8_t *data, size_t len)
 int32_t ftn_fin(void *engine, uint64_t stream);
 int32_t ftn_read(void *engine, uint64_t stream, uint8_t *data, size_t capacity, uint32_t *fin);
 int32_t ftn_reset(void *engine, uint64_t stream);
-/* Experimental server ABI: concrete UDP local address, one actor/OS thread.
+/* Server ABI: length-prefixed peer/local UDP pairs, one actor/OS thread.
  * Drain output after every input. Server stream IDs are connection-independent.
- * Event kinds: 1=headers, 2=data, 3=writable, 4=reset; arg bit 0=recv FIN. */
+ * Event kinds: 1=headers, 2=readable, 3=writable, 4=reset.
+ * Headers start with the actual peer. arg = FIN | cipher << 1 | resumed << 17. */
 void *ftn_server_new(const uint8_t *settings, size_t len, size_t max_connections);
 void ftn_server_free(void *server);
 int32_t ftn_server_input(void *server, const uint8_t *remote, size_t remote_len, const uint8_t *packet, size_t len);
 int32_t ftn_server_output(void *server, uint8_t *packet, size_t capacity, uint8_t *remote, size_t remote_cap, size_t *remote_len, uint64_t *wait_ns);
 int32_t ftn_server_event(void *server, uint32_t *kind, uint64_t *stream, uint64_t *arg, uint8_t *data, size_t capacity);
+int32_t ftn_server_identity(void *server, const uint8_t *name, size_t len, uint32_t query);
+int32_t ftn_server_count(void *server);
+int32_t ftn_server_read(void *server, uint64_t stream, uint8_t *data, size_t capacity, uint32_t *fin);
 int32_t ftn_server_headers(void *server, uint64_t stream, const uint8_t *headers, size_t len);
 int32_t ftn_server_send(void *server, uint64_t stream, const uint8_t *data, size_t len);
 int32_t ftn_server_fin(void *server, uint64_t stream);
