@@ -13,7 +13,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
 	"github.com/SawaMEN/VetroffProxy/internal/enginestatus"
+	"github.com/SawaMEN/VetroffProxy/internal/h2profile"
 	"github.com/SawaMEN/VetroffProxy/internal/i18n"
 	"github.com/SawaMEN/VetroffProxy/internal/neqo"
 	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
@@ -108,7 +110,8 @@ func makeNativeTransport(mode, backend string, config *tls.Config, auth string, 
 				selected = observedTransport{tlsTransport: transport, status: quic.status, route: "h3"}
 			}
 			if quic.fallback {
-				h2, err := makeTLStransport("nss", config, "firefox-158", nsstls.Firefox158)
+				receive, client := nativeH2FallbackProfiles(buildinfo.Current().NSSVersion)
+				h2, err := makeTLStransport("nss", config, receive, client)
 				if err != nil {
 					transport.CloseIdleConnections()
 					return nil, err
@@ -151,6 +154,15 @@ func makeNativeTransport(mode, backend string, config *tls.Config, auth string, 
 		return postTransport{tlsTransport: t, host: config.ServerName}, nil
 	}
 	return t, nil
+}
+
+// nativeH2FallbackProfiles keeps the measured preset tied to its exact NSS
+// version. A newer native NSS must use its own defaults, not Go TLS.
+func nativeH2FallbackProfiles(nssVersion string) (receive, client string) {
+	if nssVersion == nsstls.Firefox158NSSVersion {
+		return h2profile.Firefox158, nsstls.Firefox158
+	}
+	return "", ""
 }
 
 // observedTransport reports direct H2 and H3 selections. It only

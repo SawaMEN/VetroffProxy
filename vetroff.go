@@ -56,7 +56,7 @@ type ClientConfig struct {
 	ServerURL              string
 	Credentials            Credentials
 	CACertFile             string
-	Engine                 string // Empty/builtin preserves old selection; auto uses Necko when compatible, otherwise NSS/Neqo or Go; mozilla and necko force a backend.
+	Engine                 string // Empty/builtin preserves old selection; auto uses compatible Necko or NSS/Neqo without implicit Go H3 fallback on NSS builds; mozilla and necko force a backend.
 	BrowserProfile         string // Experimental local TLS/H2 preset: firefox-158; requires NSS, fails closed.
 	TLSBackend             string // Empty selects auto (NSS for TCP if available, Go for default H3); Neqo uses NSS.
 	Transport              string // Empty selects h2-connect.

@@ -420,7 +420,7 @@ func main() {
 			if transportengine.DefaultNeckoBundle() != "" {
 				defaultEngine = "auto"
 			}
-			fs.StringVar(engine, "engine", defaultEngine, i18n.Text("local transport engine: auto (Necko for compatible CONNECT, NSS/Neqo or Go otherwise), builtin, mozilla, necko"))
+			fs.StringVar(engine, "engine", defaultEngine, i18n.Text("local transport engine: auto (compatible Necko or NSS/Neqo; legacy Go on non-native builds), builtin, mozilla, necko"))
 		}
 		nativeTransport := fs.String("transport", "h2-connect", i18n.Text("native transport: h2-connect, h2-post, h3-post, h3-connect, wss, xhttp-stream-one, xhttp-stream-up, xhttp-packet-up, or auto with --engine mozilla"))
 		tlsBackend := fs.String("tls-backend", "auto", i18n.Text("TLS backend: auto (NSS for TCP on tagged Linux, Go for H3), go, or nss"))

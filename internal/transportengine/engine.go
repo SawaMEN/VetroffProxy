@@ -116,11 +116,12 @@ func Resolve(cfg Config) (Plan, error) {
 			return Resolve(cfg)
 		}
 		cfg.NeckoBundle = ""
-		// If Mozilla's H3 bridge is unavailable, use the existing Go H3
-		// implementation. Never silently downgrade the requested transport.
+		// Do not silently substitute Go QUIC when the native Mozilla H3
+		// bridge is unavailable. Explicit legacy selection and non-native
+		// builds remain supported during migration.
 		h3 := cfg.Transport == "h3-post" || cfg.Transport == "h3-connect"
 		if buildinfo.NSSAvailable && cfg.TLSBackend != "go" &&
-			(!h3 || neqo.Available && (cfg.QUICBackend == "" || cfg.QUICBackend == "auto" || cfg.QUICBackend == "neqo")) {
+			(!h3 || cfg.QUICBackend == "" || cfg.QUICBackend == "auto" || cfg.QUICBackend == "neqo") {
 			cfg.Engine = "mozilla"
 			return resolveMozilla(cfg)
 		}
@@ -136,12 +137,13 @@ func Resolve(cfg Config) (Plan, error) {
 		if cfg.Transport != "h2-connect" && cfg.Transport != "h3-connect" && cfg.Transport != "h2-post" && cfg.Transport != "h3-post" && !xhttp.IsMode(cfg.Transport) {
 			return Plan{}, errors.New("Necko requires H2/H3 CONNECT, H2/H3 POST or an XHTTP transport")
 		}
-		if (cfg.TLSBackend != "" && cfg.TLSBackend != "auto") || cfg.QUICBackend != "" || (cfg.H3Fallback != "" && cfg.H3Fallback != "none") || cfg.QUICHandshakeTimeout != 0 {
+		if (cfg.TLSBackend != "" && cfg.TLSBackend != "auto") || (cfg.QUICBackend != "" && cfg.QUICBackend != "auto") || (cfg.H3Fallback != "" && cfg.H3Fallback != "none") || cfg.QUICHandshakeTimeout != 0 {
 			return Plan{}, errors.New("Necko owns TLS and QUIC backends; backend overrides and fallback are unsupported")
 		}
 		if err := firefox.ValidateProfiles(cfg.Transport, cfg.TLSClientProfile, cfg.HTTP2ReceiveProfile); err != nil {
 			return Plan{}, err
 		}
+		cfg.QUICBackend = "" // Automatic QUIC is owned by the Necko runtime.
 		return Plan{Config: cfg}, nil
 	case "mozilla":
 		return resolveMozilla(cfg)

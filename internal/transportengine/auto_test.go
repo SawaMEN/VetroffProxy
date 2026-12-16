@@ -20,19 +20,40 @@ func TestAutoEngineSelection(t *testing.T) {
 		}
 	}
 	p, err := Resolve(Config{Engine: "auto", Transport: "h3-connect", AutoNeckoExcluded: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	expected := "builtin"
-	if buildinfo.NSSAvailable && neqo.Available {
-		expected = "mozilla"
-	}
-	if p.Engine != expected || p.Transport != "h3-connect" {
-		t.Fatalf("H3 fallback must preserve transport: %+v, expected %s", p, expected)
+	if buildinfo.NSSAvailable && !neqo.Available {
+		if err == nil {
+			t.Fatalf("missing Neqo silently selected non-native H3: %+v", p)
+		}
+	} else {
+		if err != nil {
+			t.Fatal(err)
+		}
+		expected := "builtin"
+		if buildinfo.NSSAvailable {
+			expected = "mozilla"
+		}
+		if p.Engine != expected || p.Transport != "h3-connect" {
+			t.Fatalf("H3 selection must preserve transport: %+v, expected %s", p, expected)
+		}
+		if buildinfo.NSSAvailable && (p.TLSBackend != "nss" || p.QUICBackend != "neqo") {
+			t.Fatalf("native H3 selected a non-Mozilla backend: %+v", p)
+		}
 	}
 	p, err = Resolve(Config{Engine: "auto", Transport: "h2-post", TLSBackend: "go", AutoNeckoExcluded: true})
 	if err != nil || p.Engine != "builtin" {
 		t.Fatalf("explicit Go TLS must not select NSS: %+v %v", p, err)
+	}
+}
+
+func TestNeckoAutomaticQUICSelection(t *testing.T) {
+	if runtime.GOOS != "linux" || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") {
+		t.Skip("native platform")
+	}
+	for _, engine := range []string{"auto", "necko"} {
+		p, err := Resolve(Config{Engine: engine, NeckoBundle: "/verified-at-apply", Transport: "h3-connect", QUICBackend: "auto"})
+		if err != nil || p.Engine != "necko" || p.QUICBackend != "" {
+			t.Fatalf("automatic QUIC must be owned by Necko: %+v %v", p, err)
+		}
 	}
 }
 

@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SawaMEN/VetroffProxy/internal/h2profile"
 	"github.com/SawaMEN/VetroffProxy/internal/neqo"
+	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
 )
 
 type fakeNeqo struct {
@@ -98,6 +100,19 @@ func TestQUICSettingsValidationRollback(t *testing.T) {
 		old = c.transport
 		if err := c.SetQUICBackend("neqo", false, time.Second); !errors.Is(err, neqo.ErrUnavailable) || c.transport != old || c.quic != (quicSettings{}) {
 			t.Fatal("missing backend did not fail closed", err)
+		}
+	}
+}
+
+func TestNativeH2FallbackProfilesMatchNSSRuntime(t *testing.T) {
+	receive, client := nativeH2FallbackProfiles(nsstls.Firefox158NSSVersion)
+	if receive != h2profile.Firefox158 || client != nsstls.Firefox158 {
+		t.Fatal("measured NSS runtime lost its H2 fallback profile")
+	}
+	for _, version := range []string{"3.135", "3.129", ""} {
+		receive, client = nativeH2FallbackProfiles(version)
+		if receive != "" || client != "" {
+			t.Fatalf("NSS %q received a profile from a different runtime", version)
 		}
 	}
 }
