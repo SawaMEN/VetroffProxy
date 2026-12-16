@@ -48,6 +48,9 @@ func makeTLStransport(backend string, config *tls.Config, receiveProfile, client
 	if backend == "nss" {
 		return nsstls.NewTransportWithProfiles(config, receiveProfile, clientProfile)
 	}
+	if backend != "go" {
+		return nil, errors.New("unknown TLS backend")
+	}
 	goTransport, err := newGoTransportWithProfile(config, receiveProfile)
 	if err != nil {
 		// Preserve nil interface semantics on an invalid H2 profile:

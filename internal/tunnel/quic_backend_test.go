@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
 	"github.com/SawaMEN/VetroffProxy/internal/h2profile"
 	"github.com/SawaMEN/VetroffProxy/internal/neqo"
 	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
@@ -114,5 +115,64 @@ func TestNativeH2FallbackProfilesMatchNSSRuntime(t *testing.T) {
 		if receive != "" || client != "" {
 			t.Fatalf("NSS %q received a profile from a different runtime", version)
 		}
+	}
+}
+
+func TestConfigureMozillaTransportAtomic(t *testing.T) {
+	c, err := NewClient("https://example.org", "alice", "secret", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	original := c.transport
+	err = c.ConfigureMozillaTransport("h2-post", "example.org", "", "default", "default", false, 0)
+	if !buildinfo.NSSAvailable {
+		if err == nil || c.transport != original {
+			t.Fatalf("unavailable NSS did not preserve the old carrier: %v", err)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := c.transport.(*identityPool)
+	if c.backend != "nss" || pool.backend != "nss" || pool.mode != "h2-post" || pool.policy.SNI != "example.org" {
+		t.Fatal("Mozilla H2 did not install the requested native carrier and trust policy")
+	}
+	if c.quic.backend != "" || c.tlsClientProfile != "" || c.h2ReceiveProfile != "" {
+		t.Fatal("unused QUIC or default profile settings were retained")
+	}
+	// The requested WSS profile is valid by name but incompatible with
+	// that carrier, so transport construction itself must fail atomically.
+	err = c.ConfigureMozillaTransport("wss", "other.example.org", "", "", h2profile.Firefox158, false, 0)
+	if err == nil || c.transport != pool || c.nativeTransport != "h2-post" || c.identity != pool.policy ||
+		c.backend != "nss" || c.quic != pool.quic || c.h2ReceiveProfile != "" || c.tlsClientProfile != "" {
+		t.Fatalf("failed carrier setup mutated working configuration: %v", err)
+	}
+	// Neqo must be installed directly, without passing through Go H3.
+	err = c.ConfigureMozillaTransport("h3-connect", "example.org", "", "", "", true, time.Second)
+	if !neqo.Available {
+		if !errors.Is(err, neqo.ErrUnavailable) || c.transport != pool || c.nativeTransport != "h2-post" {
+			t.Fatalf("unavailable Neqo did not preserve NSS H2: %v", err)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := c.transport.(*identityPool)
+	if next == pool || next.mode != "h3-connect" || next.backend != "nss" ||
+		next.quic.backend != "neqo" || !next.quic.fallback || next.policy.SNI != "example.org" {
+		t.Fatal("Mozilla H3 did not install Neqo and NSS fallback")
+	}
+	if _, ok := next.base.(*neqoFallbackTransport); !ok {
+		t.Fatal("native H3 fallback carrier has the wrong type")
+	}
+}
+
+func TestUnknownTLSBackendDoesNotSelectGo(t *testing.T) {
+	transport, err := makeTLStransport("unknown", &tls.Config{}, "", "")
+	if err == nil || transport != nil {
+		t.Fatal("unknown backend selected a TLS transport")
 	}
 }

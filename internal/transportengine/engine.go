@@ -272,12 +272,24 @@ func (p Plan) Apply(c *tunnel.Client, serverName, pin string) error {
 		c.SetEngineStatus("necko", p.Transport, "nss", "necko", "none")
 		return nil
 	}
+	if p.H3Fallback != "" && p.H3Fallback != "none" && p.H3Fallback != "h2" {
+		return errors.New("H3 fallback must be none or h2")
+	}
+	if p.Engine == "mozilla" || p.QUICBackend == "neqo" {
+		if p.TLSBackend != "" && p.TLSBackend != "auto" && p.TLSBackend != "nss" {
+			return errors.New("Mozilla transport requires NSS TLS")
+		}
+		if p.QUICBackend == "neqo" && p.Transport != "h3-connect" && p.Transport != "h3-post" {
+			return errors.New("Neqo requires h3-post or h3-connect")
+		}
+		if err := c.ConfigureMozillaTransport(p.Transport, serverName, pin, p.TLSClientProfile, p.HTTP2ReceiveProfile, p.H3Fallback == "h2", p.QUICHandshakeTimeout); err != nil {
+			return err
+		}
+		c.SetEngineStatus(p.Engine, p.Transport, "nss", p.QUICBackend, p.H3Fallback)
+		return nil
+	}
 	initialBackend := p.TLSBackend
 	if initialBackend == "" {
-		initialBackend = "auto"
-	}
-	// A client cannot select NSS for plain Go H3 before Neqo is enabled.
-	if p.QUICBackend == "neqo" && initialBackend == "nss" {
 		initialBackend = "auto"
 	}
 	if err := c.SetTLSBackend(initialBackend); err != nil {
@@ -289,16 +301,8 @@ func (p Plan) Apply(c *tunnel.Client, serverName, pin string) error {
 	if err := c.SetTransport(p.Transport); err != nil {
 		return err
 	}
-	if p.H3Fallback != "" && p.H3Fallback != "none" && p.H3Fallback != "h2" {
-		return errors.New("H3 fallback must be none or h2")
-	}
 	if err := c.SetQUICBackend(p.QUICBackend, p.H3Fallback == "h2", p.QUICHandshakeTimeout); err != nil {
 		return err
-	}
-	if p.QUICBackend == "neqo" && p.TLSBackend == "nss" {
-		if err := c.SetTLSBackend("nss"); err != nil {
-			return err
-		}
 	}
 	if err := c.SetTLSClientProfile(p.TLSClientProfile); err != nil {
 		return err

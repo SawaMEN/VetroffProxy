@@ -69,6 +69,10 @@ func testPublicNeqoContextAndPin(t *testing.T, fallback bool) {
 		t.Fatal(err)
 	}
 	defer client.Close()
+	status := client.Status()
+	if status.TLSBackend != "nss" || status.QUICBackend != "neqo" {
+		t.Fatalf("SDK reported a non-Mozilla carrier: %+v", status)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	conn, err := client.DialContext(ctx, "tcp", target.Addr().String())
 	cancel()

@@ -31,8 +31,8 @@ func (c *Client) SetQUICBackend(backend string, h2Fallback bool, timeout time.Du
 	if c.bondClient != nil || c.bondDiscovery != nil {
 		return errors.New("configure QUIC before enabling bond")
 	}
-	if timeout < 0 || timeout > 10*time.Second || (timeout > 0 && timeout < 100*time.Millisecond) {
-		return errors.New("QUIC handshake timeout must be 100ms through 10s")
+	if err := validateQUICHandshakeTimeout(timeout); err != nil {
+		return err
 	}
 	if (h2Fallback || timeout != 0) && !isH3Transport(c.nativeTransport) {
 		return errors.New("QUIC fallback/timeout options require h3-post or h3-connect")
@@ -48,6 +48,13 @@ func (c *Client) SetQUICBackend(backend string, h2Fallback bool, timeout time.Du
 	if err := c.SetTLSBackend(c.backend); err != nil {
 		c.quic = old
 		return err
+	}
+	return nil
+}
+
+func validateQUICHandshakeTimeout(timeout time.Duration) error {
+	if timeout < 0 || timeout > 10*time.Second || (timeout > 0 && timeout < 100*time.Millisecond) {
+		return errors.New("QUIC handshake timeout must be 100ms through 10s")
 	}
 	return nil
 }

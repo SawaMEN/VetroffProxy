@@ -144,13 +144,10 @@ func NewClient(rawURL, user, password, caFile string) (*Client, error) {
 	}
 	c := &Client{ServerURL: u, Username: user, Password: password, CACertFile: caFile, status: enginestatus.New(), nodeMetrics: nodeperf.New()}
 	c.tlsConfig = &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13, RootCAs: roots, ClientSessionCache: tls.NewLRUClientSessionCache(32)}
-	c.transport = &identityPool{base: newGoTransport(c.tlsConfig), config: c.tlsConfig.Clone(), backend: "go", primary: u.Scheme + "://" + u.Host, entries: make(map[string]identityEntry), monitor: c.nodeMetrics}
-	c.backend = "auto"
-	// Initialize the selected backend eagerly: never conceal an unusable NSS build.
-	if buildinfo.NSSAvailable {
-		if err := c.SetTLSBackend("auto"); err != nil {
-			return nil, err
-		}
+	// Construct only the selected backend. Native builds must not create
+	// an unused Go TLS transport before installing NSS.
+	if err := c.SetTLSBackend("auto"); err != nil {
+		return nil, err
 	}
 	return c, nil
 }
@@ -241,7 +238,9 @@ func (c *Client) SetTLSBackend(name string) error {
 	if err != nil {
 		return err
 	}
-	c.transport.CloseIdleConnections()
+	if c.transport != nil {
+		c.transport.CloseIdleConnections()
+	}
 	c.transport = &identityPool{base: transport, config: c.tlsConfig.Clone(), backend: resolved, mode: c.nativeTransport, quic: c.quic, outerDial: c.outerDial, h2ReceiveProfile: c.h2ReceiveProfile, tlsClientProfile: c.tlsClientProfile, xhttpSettings: c.xhttpSettings, auth: basicAuth(c.Username, c.Password), primary: c.ServerURL.Scheme + "://" + c.ServerURL.Host, policy: c.identity, nodePolicies: nodePolicies, entries: make(map[string]identityEntry), monitor: c.nodeMetrics}
 	c.backend = name
 	return nil

@@ -19,6 +19,7 @@ import (
 	"github.com/SawaMEN/VetroffProxy/internal/i18n"
 	"github.com/SawaMEN/VetroffProxy/internal/neqo"
 	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
+	"github.com/SawaMEN/VetroffProxy/internal/tlsidentity"
 	"github.com/SawaMEN/VetroffProxy/internal/xhttp"
 	"github.com/coder/websocket"
 	"golang.org/x/net/http2"
@@ -30,15 +31,23 @@ const targetHeader = "X-Vetroff-Target"
 
 var errWSHandshake = i18n.Error("native WebSocket handshake rejected")
 
+func normalizeNativeTransport(mode string) (string, error) {
+	if mode == "" {
+		mode = "h2-connect"
+	}
+	if mode != "h2-connect" && mode != "h2-post" && mode != "wss" && !isH3Transport(mode) && !xhttp.IsMode(mode) {
+		return "", i18n.Error("unknown native transport (choose h2-connect, h2-post, h3-post, h3-connect, wss, xhttp-stream-one, xhttp-stream-up or xhttp-packet-up)")
+	}
+	return mode, nil
+}
+
 // SetTransport selects an explicit, native transport before serving or bond.
 // Authentication, discovery and bonded RPCs use the same selected transport.
 // No external proxy executable or automatic downgrade is involved.
 func (c *Client) SetTransport(mode string) error {
-	if mode == "" {
-		mode = "h2-connect"
-	}
-	if mode != "h2-connect" && mode != "h2-post" && mode != "wss" && !isH3Transport(mode) && mode != "xhttp-stream-one" && mode != "xhttp-stream-up" && mode != "xhttp-packet-up" {
-		return i18n.Error("unknown native transport (choose h2-connect, h2-post, h3-post, h3-connect, wss, xhttp-stream-one, xhttp-stream-up or xhttp-packet-up)")
+	mode, err := normalizeNativeTransport(mode)
+	if err != nil {
+		return err
 	}
 	if c.bondClient != nil || c.bondDiscovery != nil {
 		return i18n.Error("configure transport before enabling bond")
@@ -47,6 +56,71 @@ func (c *Client) SetTransport(mode string) error {
 	c.nativeTransport = mode
 	if err := c.SetTLSBackend(c.backend); err != nil {
 		c.nativeTransport = old
+		return err
+	}
+	return nil
+}
+
+// ConfigureMozillaTransport installs NSS or Neqo in one configuration step.
+// Like the individual setters it must run before serving or enabling Bond.
+// No intermediate Go HTTP/3 transport is constructed, and a failed native
+// setup preserves the previously configured transport and trust policy.
+func (c *Client) ConfigureMozillaTransport(mode, serverName, pin, clientProfile, receiveProfile string, h2Fallback bool, timeout time.Duration) error {
+	if c.managed != nil || c.bondClient != nil || c.bondDiscovery != nil {
+		return errors.New("configure Mozilla before managed transport or Bond")
+	}
+	mode, err := normalizeNativeTransport(mode)
+	if err != nil {
+		return err
+	}
+	if err := validateQUICHandshakeTimeout(timeout); err != nil {
+		return err
+	}
+	if err := nsstls.ValidateClientProfile(clientProfile); err != nil {
+		return err
+	}
+	if err := h2profile.Validate(receiveProfile); err != nil {
+		return err
+	}
+	if clientProfile == "default" {
+		clientProfile = ""
+	}
+	if receiveProfile == "default" {
+		receiveProfile = ""
+	}
+	identity, err := tlsidentity.Normalize(serverName, pin)
+	if err != nil {
+		return err
+	}
+	if pool, ok := c.transport.(*identityPool); ok && len(pool.nodePolicies) != 0 {
+		return errors.New("cannot override TLS identity after per-node SPKI pins have been configured")
+	}
+
+	quic := quicSettings{status: c.status}
+	if isH3Transport(mode) {
+		if clientProfile != "" || receiveProfile != "" {
+			return errors.New("Neqo HTTP/3 cannot use TCP TLS or HTTP/2 profiles")
+		}
+		if !neqo.Available {
+			return neqo.ErrUnavailable
+		}
+		quic.backend = "neqo"
+		quic.fallback = h2Fallback
+		quic.timeout = timeout
+	} else if h2Fallback || timeout != 0 {
+		return errors.New("QUIC fallback/timeout options require h3-post or h3-connect")
+	}
+	if !buildinfo.NSSAvailable {
+		return errors.New("Mozilla transport requires NSS; Go TLS fallback is not allowed")
+	}
+
+	oldMode, oldQUIC, oldIdentity := c.nativeTransport, c.quic, c.identity
+	oldClientProfile, oldReceiveProfile := c.tlsClientProfile, c.h2ReceiveProfile
+	c.nativeTransport, c.quic, c.identity = mode, quic, identity
+	c.tlsClientProfile, c.h2ReceiveProfile = clientProfile, receiveProfile
+	if err := c.SetTLSBackend("nss"); err != nil {
+		c.nativeTransport, c.quic, c.identity = oldMode, oldQUIC, oldIdentity
+		c.tlsClientProfile, c.h2ReceiveProfile = oldClientProfile, oldReceiveProfile
 		return err
 	}
 	return nil
