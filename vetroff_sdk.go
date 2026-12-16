@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
+	"github.com/SawaMEN/VetroffProxy/internal/neqo"
 	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
 	"github.com/SawaMEN/VetroffProxy/internal/tlsidentity"
 	"github.com/SawaMEN/VetroffProxy/internal/tunnel"
@@ -176,6 +177,42 @@ func (s *Server) ServeHTTPSContext(ctx context.Context, listener net.Listener, c
 	}
 	if err == nil || errors.Is(err, net.ErrClosed) || errors.Is(err, http.ErrServerClosed) {
 		return errors.New("SDK HTTPS listener stopped unexpectedly")
+	}
+	return err
+}
+
+// ServeHTTP3Context owns and closes socket even on failure. It uses Mozilla
+// Neqo with the same handler as ServeHTTPSContext, never a Go QUIC fallback.
+// MaxConnections counts pending handshakes, defaults to 256 and is capped
+// at 512. The socket may bind a concrete address or a wildcard UDP address.
+func (s *Server) ServeHTTP3Context(ctx context.Context, socket net.PacketConn, config ServerHTTPSConfig) error {
+	if socket == nil {
+		return errors.New("SDK HTTP/3 socket is nil")
+	}
+	defer socket.Close()
+	if s == nil || s.core == nil || ctx == nil || config.MaxConnections < 0 {
+		return errors.New("invalid SDK HTTP/3 server configuration")
+	}
+	if !neqo.Available || !buildinfo.NSSAvailable {
+		return neqo.ErrUnavailable
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if config.MaxConnections == 0 {
+		config.MaxConnections = 256
+	}
+	store, err := tlsidentity.NewCertificateStoreWithValidator(config.CertificateFile, config.PrivateKeyFile, nsstls.ValidateServerCertificate)
+	if err != nil {
+		return err
+	}
+	cfg := &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13, GetCertificate: store.Get}
+	err = neqo.ServeHTTP3(ctx, socket, cfg, config.MaxConnections, s)
+	if errors.Is(err, neqo.ErrServerShutdown) {
+		return err
+	}
+	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+		return nil
 	}
 	return err
 }

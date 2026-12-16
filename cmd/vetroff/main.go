@@ -20,6 +20,7 @@ import (
 	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
 	"github.com/SawaMEN/VetroffProxy/internal/contract"
 	"github.com/SawaMEN/VetroffProxy/internal/egress"
+	"github.com/SawaMEN/VetroffProxy/internal/neqo"
 	"github.com/SawaMEN/VetroffProxy/internal/profile"
 	"github.com/SawaMEN/VetroffProxy/internal/stealth"
 	"github.com/SawaMEN/VetroffProxy/internal/transportengine"
@@ -347,6 +348,9 @@ func main() {
 		ready := processEvent{Sequence: 1, Type: "ready", Role: "server", TCPListen: listener.Addr().String()}
 		if udp != nil {
 			ready.UDPListen = udp.LocalAddr().String()
+			if neqo.Available {
+				log.Printf("HTTP/3 backend: Mozilla Neqo (connection limit %d)", min(*maxConnections, 512))
+			}
 		}
 		if err := emitProcessEvent(*eventsJSON, ready); err != nil {
 			log.Fatal("process event output failed")

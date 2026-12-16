@@ -22,8 +22,6 @@ func quicConfig() *quic.Config {
 	}
 }
 
-func isH3Transport(mode string) bool { return mode == "h3-post" || mode == "h3-connect" }
-
 func newH3ConnectTransport(config *tls.Config, timeout time.Duration) tlsTransport {
 	cfg := config.Clone()
 	cfg.NextProtos = []string{http3.NextProtoH3}
@@ -43,10 +41,7 @@ func newH3ConnectTransport(config *tls.Config, timeout time.Duration) tlsTranspo
 	return recovery
 }
 
-// ServeHTTP3 serves the same authorization, destination policy, discovery and
-// hub as the TCP listener. The caller owns and must close packetConn.
-// Cancellation releases QUIC connections and stops accepting new ones.
-func (s *Server) ServeHTTP3(ctx context.Context, packetConn net.PacketConn, config *tls.Config, maxConnections int) error {
+func (s *Server) serveLegacyHTTP3(ctx context.Context, packetConn net.PacketConn, config *tls.Config, maxConnections int) error {
 	if maxConnections < 1 {
 		return errors.New("invalid HTTP/3 connection limit")
 	}

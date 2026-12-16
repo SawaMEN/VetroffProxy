@@ -538,3 +538,182 @@ func (s *stream) response(data []byte, fin, interim bool) error {
 	s.headers <- headerResult{response: &http.Response{StatusCode: status, Status: fmt.Sprintf("%d %s", status, http.StatusText(status)), Proto: "HTTP/3.0", ProtoMajor: 3, Header: headers, Body: s, ContentLength: length, Request: s.req, TLS: &state}}
 	return nil
 }
+
+// A server exchange allows one in-flight read and one write. Handler buffers
+// never cross a cancellation boundary: the actor only borrows owned chunks.
+type serverOp struct {
+	kind  byte
+	id    uint64
+	data  []byte
+	reply chan result
+}
+
+type serverExchange struct {
+	id       uint64
+	ctx      context.Context
+	cancel   context.CancelFunc
+	ops      chan<- serverOp
+	closed   chan struct{}
+	once     sync.Once
+	readMu   sync.Mutex
+	readBuf  []byte
+	eof      bool
+	deadline sync.Mutex
+	timer    *time.Timer
+}
+
+func (s *serverExchange) call(kind byte, data []byte) result {
+	var closed <-chan struct{}
+	if kind == 'r' {
+		closed = s.closed
+	}
+	op := serverOp{kind: kind, id: s.id, data: data, reply: make(chan result, 1)}
+	select {
+	case <-s.ctx.Done():
+		return result{err: s.ctx.Err()}
+	case <-closed:
+		return result{err: errClosed}
+	case s.ops <- op:
+	}
+	select {
+	case res := <-op.reply:
+		return res
+	case <-s.ctx.Done():
+		return result{err: s.ctx.Err()}
+	case <-closed:
+		return result{err: errClosed}
+	}
+}
+
+func (s *serverExchange) Read(p []byte) (int, error) {
+	s.readMu.Lock()
+	defer s.readMu.Unlock()
+	select {
+	case <-s.closed:
+		return 0, errClosed
+	case <-s.ctx.Done():
+		return 0, s.ctx.Err()
+	default:
+	}
+	if s.eof {
+		return 0, io.EOF
+	}
+	if len(p) == 0 {
+		return 0, nil
+	}
+	n := min(len(p), chunkSize)
+	if cap(s.readBuf) < n {
+		s.readBuf = make([]byte, n)
+	}
+	res := s.call('r', s.readBuf[:n])
+	if res.err != nil {
+		return 0, res.err
+	}
+	s.eof = res.fin
+	if res.n == 0 && s.eof {
+		return 0, io.EOF
+	}
+	return copy(p, s.readBuf[:res.n]), nil
+}
+
+func (s *serverExchange) Close() error {
+	// Body.Close must unblock a concurrent Read without resetting a response
+	// that is already in flight. The final handler command stops the upload.
+	s.once.Do(func() { close(s.closed) })
+	return nil
+}
+
+type serverWriter struct {
+	exchange *serverExchange
+	header   http.Header
+	head     bool
+	status   int
+	err      error
+}
+
+func (w *serverWriter) Header() http.Header { return w.header }
+
+func (w *serverWriter) WriteHeader(status int) {
+	if w.status != 0 || (status >= 100 && status < 200) {
+		return
+	}
+	w.status = status
+	metadata, err := serverResponseMetadata(status, w.header)
+	if err == nil {
+		err = w.exchange.call('h', metadata).err
+	}
+	w.err = err
+}
+
+func (w *serverWriter) FlushError() error {
+	if w.status == 0 {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.err
+}
+
+func (w *serverWriter) Flush() { _ = w.FlushError() }
+
+func (w *serverWriter) SetWriteDeadline(deadline time.Time) error {
+	s := w.exchange
+	s.deadline.Lock()
+	defer s.deadline.Unlock()
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+	if !deadline.IsZero() {
+		s.timer = time.AfterFunc(time.Until(deadline), s.cancel)
+	}
+	return nil
+}
+
+func (w *serverWriter) Write(p []byte) (int, error) {
+	if err := w.FlushError(); err != nil {
+		return 0, err
+	}
+	if w.status == http.StatusNoContent || w.status == http.StatusNotModified {
+		return 0, http.ErrBodyNotAllowed
+	}
+	if w.head {
+		return len(p), nil
+	}
+	total := 0
+	for len(p) != 0 {
+		buf := append([]byte(nil), p[:min(len(p), chunkSize)]...)
+		for len(buf) != 0 {
+			res := w.exchange.call('w', buf)
+			if res.err != nil {
+				w.err = res.err
+				return total, w.err
+			}
+			total += res.n
+			p = p[res.n:]
+			buf = buf[res.n:]
+		}
+	}
+	return total, nil
+}
+
+func (s *serverExchange) serve(parent context.Context, handler http.Handler, req *http.Request) {
+	w := &serverWriter{exchange: s, header: make(http.Header), head: req.Method == http.MethodHead}
+	complete := false
+	defer func() {
+		// Treat http.ErrAbortHandler and any other panic as a stream reset.
+		// Never turn a truncated tunnel response into a successful FIN.
+		_ = recover()
+		_ = w.SetWriteDeadline(time.Time{})
+		_ = s.Close()
+		kind := byte('x')
+		if complete && s.ctx.Err() == nil {
+			kind = 'f'
+		}
+		select {
+		case s.ops <- serverOp{kind: kind, id: s.id}:
+		case <-parent.Done():
+		}
+		s.cancel()
+	}()
+	handler.ServeHTTP(w, req.WithContext(s.ctx))
+	complete = w.FlushError() == nil
+}

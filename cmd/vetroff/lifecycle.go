@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
+	"github.com/SawaMEN/VetroffProxy/internal/neqo"
 	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
 	"github.com/SawaMEN/VetroffProxy/internal/tlsidentity"
 	"github.com/SawaMEN/VetroffProxy/internal/tunnel"
@@ -64,14 +65,14 @@ func serveListeners(parent context.Context, server *http.Server, handler *tunnel
 		}
 	}
 	var shutdownErr error
-	if errors.Is(first, tunnel.ErrMozillaTCPShutdown) {
+	if errors.Is(first, tunnel.ErrMozillaTCPShutdown) || errors.Is(first, neqo.ErrServerShutdown) {
 		shutdownErr = first
 	}
 	for count > 0 {
 		select {
 		case err := <-results:
 			count--
-			if errors.Is(err, tunnel.ErrMozillaTCPShutdown) {
+			if errors.Is(err, tunnel.ErrMozillaTCPShutdown) || errors.Is(err, neqo.ErrServerShutdown) {
 				shutdownErr = err
 			}
 		case <-deadline.Done():

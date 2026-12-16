@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"runtime"
 	"strings"
@@ -523,8 +524,7 @@ func nativeServerEcho(ctx context.Context, socket *net.UDPConn, nickname string,
 		if progress {
 			continue
 		}
-		// This test uses a concrete loopback socket. The production actor will
-		// need packet destination metadata for wildcard/listening addresses.
+		// The separate HTTP handler test exercises wildcard packet routing.
 		delay := min(10*time.Millisecond, time.Duration(wait))
 		if delay <= 0 {
 			delay = time.Millisecond
@@ -636,4 +636,176 @@ func TestNeqoNativeServerLoopback(t *testing.T) {
 		})
 	}
 	workers.Wait()
+}
+
+// Drive real address validation, then withhold the remaining handshake
+// packets. A second valid Retry token cannot allocate a second TLS session.
+func TestNeqoServerIncompleteAdmission(t *testing.T) {
+	material, err := tlsidentity.GenerateLocalIdentity("localhost")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair, err := tls.X509KeyPair(material.CertificatePEM, material.PrivateKeyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := nsstls.RegisterServerIdentity(&pair)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer identity.Close()
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	local := netip.MustParseAddrPort("127.0.0.1:8000")
+	server, err := newServerEngine(identity.Nickname(), local.String(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.close()
+	packet := make([]byte, 65535)
+	for _, addr := range []string{"127.0.0.1:9001", "127.0.0.1:9002"} {
+		peer := netip.MustParseAddrPort(addr)
+		client, err := newEngine(putFields("localhost", addr, local.String()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.close()
+		retried := false
+		for range 16 {
+			n, wait, err := client.output(packet)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n == 0 {
+				time.Sleep(min(time.Millisecond, time.Duration(wait)))
+				continue
+			}
+			if err := server.input(peer, local, packet[:n]); err != nil {
+				t.Fatal(err)
+			}
+			n, dest, _, _, err := server.output(packet)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if retried {
+				break
+			}
+			if n > 0 && dest == peer {
+				if err := client.input(packet[:n]); err != nil {
+					t.Fatal(err)
+				}
+				retried = true
+			}
+		}
+		if !retried || server.count() != 1 || !server.usesIdentity(identity.Nickname()) {
+			t.Fatalf("admission after %s: retry=%v connections=%d", addr, retried, server.count())
+		}
+	}
+}
+
+// A stalled request must not keep consuming flow credit or block a separate
+// stream. Bind all IPv4 interfaces but send only to loopback.
+func TestNeqoServerPullIsolation(t *testing.T) {
+	material, err := tlsidentity.GenerateLocalIdentity("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair, err := tls.X509KeyPair(material.CertificatePEM, material.PrivateKeyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	socket, err := net.ListenPacket("udp4", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer socket.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	done := make(chan error, 1)
+	entered, release := make(chan struct{}), make(chan struct{})
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		peer, err := netip.ParseAddrPort(r.RemoteAddr)
+		if err != nil || !peer.Addr().IsLoopback() || r.TLS == nil || r.TLS.CipherSuite == 0 || r.ProtoMajor != 3 {
+			t.Error("missing verified HTTP/3 peer")
+		}
+		w.WriteHeader(200)
+		w.(http.Flusher).Flush()
+		if r.URL.Path == "/hold" {
+			close(entered)
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		_, _ = io.Copy(w, r.Body)
+	})
+	go func() {
+		done <- ServeHTTP3(ctx, socket, &tls.Config{Certificates: []tls.Certificate{pair}}, 1, handler)
+	}()
+	defer func() {
+		cancel()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Error(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("HTTP/3 server did not stop")
+		}
+	}()
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(material.CertificatePEM)
+	client, err := NewTransport(Config{TLS: &tls.Config{RootCAs: roots}, HandshakeTimeout: 3 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.CloseIdleConnections()
+	base := fmt.Sprintf("https://127.0.0.1:%d", socket.LocalAddr().(*net.UDPAddr).Port)
+	post := func(path string, body io.Reader) *http.Response {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+path, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := client.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	reader, writer := io.Pipe()
+	defer writer.Close()
+	held := post("/hold", reader)
+	defer held.Body.Close()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	payload := bytes.Repeat([]byte("abcd"), 1<<20)
+	uploaded := make(chan error, 1)
+	go func() {
+		_, err := writer.Write(payload)
+		_ = writer.Close()
+		uploaded <- err
+	}()
+	other := post("/echo", strings.NewReader("alive"))
+	got, err := io.ReadAll(other.Body)
+	_ = other.Body.Close()
+	if err != nil || string(got) != "alive" {
+		t.Fatalf("parallel stream: %q, %v", got, err)
+	}
+	select {
+	case err := <-uploaded:
+		t.Fatalf("unread upload drained into memory: %v", err)
+	default:
+	}
+	close(release)
+	got, err = io.ReadAll(held.Body)
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("resumed upload: bytes=%d error=%v", len(got), err)
+	}
+	if err := <-uploaded; err != nil {
+		t.Fatal(err)
+	}
 }

@@ -1,4 +1,4 @@
-// Package neqo adapts the pinned Mozilla HTTP/3 client. It is never quic-go.
+// Package neqo adapts the pinned Mozilla HTTP/3 client and server. It is never quic-go.
 package neqo
 
 import (
@@ -35,3 +35,5 @@ type ReachabilityError struct{ Err error }
 
 func (e *ReachabilityError) Error() string { return "Neqo handshake unreachable" }
 func (e *ReachabilityError) Unwrap() error { return e.Err }
+
+var ErrServerShutdown = errors.New("Neqo HTTP/3 handler shutdown timed out")

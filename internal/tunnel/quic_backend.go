@@ -2,7 +2,9 @@ package tunnel
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
+	"net"
 	"net/http"
 	"net/url"
 	"sync"
@@ -11,6 +13,18 @@ import (
 	"github.com/SawaMEN/VetroffProxy/internal/enginestatus"
 	"github.com/SawaMEN/VetroffProxy/internal/neqo"
 )
+
+func isH3Transport(mode string) bool { return mode == "h3-post" || mode == "h3-connect" }
+
+// ServeHTTP3 uses the same authorization, destination policy and tunnel limits
+// as TCP. A native failure never selects a different TLS implementation.
+// The caller owns packetConn and must keep it open until cancellation.
+func (s *Server) ServeHTTP3(ctx context.Context, packetConn net.PacketConn, config *tls.Config, maxConnections int) error {
+	if neqo.Available {
+		return neqo.ServeHTTP3(ctx, packetConn, config, maxConnections, s)
+	}
+	return s.serveLegacyHTTP3(ctx, packetConn, config, maxConnections)
+}
 
 type quicSettings struct {
 	backend  string

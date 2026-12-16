@@ -4,11 +4,16 @@ package neqo
 
 import (
 	"context"
+	"crypto/tls"
+	"errors"
 	"io"
 	"net"
+	"net/http"
 	"runtime"
 	"sync"
 	"time"
+
+	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
 )
 
 func (c *connection) run() {
@@ -429,3 +434,359 @@ func (c *connection) run() {
 
 // Assert that all request bodies follow the net/http close-to-unblock contract.
 var _ io.ReadCloser = (*stream)(nil)
+
+// serverActor alone enters the Rust server. Network reads and application
+// handlers run independently and cannot block unrelated QUIC streams.
+type serverActor struct {
+	ctx      context.Context
+	engine   *serverEngine
+	handler  http.Handler
+	ops      chan serverOp
+	streams  map[uint64]*serverSlot
+	capacity chan struct{}
+	workers  sync.WaitGroup
+}
+
+type serverSlot struct {
+	exchange    *serverExchange
+	read, write *serverOp
+	readable    bool
+	remaining   int64
+}
+
+func (a *serverActor) drop(id uint64, reset bool) {
+	if reset {
+		a.engine.reset(id)
+	}
+	if slot := a.streams[id]; slot != nil {
+		delete(a.streams, id)
+		slot.exchange.cancel()
+	}
+}
+
+func (a *serverActor) accept(id uint64, fin bool, buf []byte) {
+	peer, state, meta, err := a.engine.request(buf)
+	if err != nil {
+		a.engine.reset(id)
+		return
+	}
+	ctx, cancel := context.WithCancel(a.ctx)
+	s := &serverExchange{id: id, ctx: ctx, cancel: cancel, ops: a.ops, closed: make(chan struct{})}
+	req, err := serverRequest(meta, s, fin, peer, state)
+	if err != nil {
+		cancel()
+		a.engine.reset(id)
+		return
+	}
+	select {
+	case a.capacity <- struct{}{}:
+	default:
+		cancel()
+		a.engine.reset(id)
+		return
+	}
+	a.streams[id] = &serverSlot{exchange: s, remaining: req.ContentLength}
+	a.workers.Go(func() {
+		defer func() { <-a.capacity }()
+		s.serve(a.ctx, a.handler, req)
+	})
+}
+
+func (a *serverActor) pumpRead(slot *serverSlot) {
+	op := slot.read
+	if op == nil || !slot.readable {
+		return
+	}
+	n, fin, err := a.engine.read(op.id, op.data)
+	if err == nil && n == 0 && !fin {
+		slot.readable = false
+		return
+	}
+	if slot.remaining >= 0 {
+		slot.remaining -= int64(n)
+		if slot.remaining < 0 || (fin && slot.remaining != 0) {
+			err = errProtocol
+		}
+	}
+	slot.read = nil
+	if err != nil {
+		a.drop(op.id, true)
+		return
+	}
+	op.reply <- result{n: n, fin: fin}
+}
+
+func (a *serverActor) pumpWrite(slot *serverSlot) {
+	op := slot.write
+	if op == nil {
+		return
+	}
+	n, err := a.engine.send(op.id, op.data)
+	if err != nil {
+		a.drop(op.id, true)
+		return
+	}
+	if n > 0 {
+		slot.write = nil
+		op.reply <- result{n: n}
+	}
+}
+
+func (a *serverActor) command(op serverOp) {
+	slot := a.streams[op.id]
+	if slot == nil {
+		return // Its canceled context has already released the caller.
+	}
+	switch op.kind {
+	case 'h':
+		if err := a.engine.headers(op.id, op.data); err != nil {
+			a.drop(op.id, true)
+		} else {
+			op.reply <- result{}
+		}
+	case 'r':
+		if slot.read != nil {
+			a.drop(op.id, true)
+			return
+		}
+		slot.read = &op
+		a.pumpRead(slot)
+	case 'w':
+		if slot.write != nil {
+			a.drop(op.id, true)
+			return
+		}
+		slot.write = &op
+		a.pumpWrite(slot)
+	case 'f':
+		a.drop(op.id, a.engine.fin(op.id) != nil)
+	default:
+		a.drop(op.id, true)
+	}
+}
+
+func (a *serverActor) events(buf []byte) (bool, error) {
+	for range 128 {
+		kind, id, fin, n, err := a.engine.event(buf)
+		if err != nil || kind == 0 {
+			return false, err
+		}
+		slot := a.streams[id]
+		switch kind {
+		case 1:
+			a.accept(id, fin, buf[:n])
+		case 2:
+			if slot != nil {
+				slot.readable = true
+				a.pumpRead(slot)
+			}
+		case 3:
+			if slot != nil {
+				a.pumpWrite(slot)
+			}
+		case 4:
+			a.drop(id, false)
+		default:
+			return false, errProtocol
+		}
+	}
+	return true, nil
+}
+
+// Keep each previous token until the last native connection using it has
+// retired, including handshakes which had not reached HTTP when reloaded.
+type serverKeys struct {
+	config  *tls.Config
+	pair    *tls.Certificate
+	current *nsstls.ServerIdentity
+	old     []*nsstls.ServerIdentity
+	paused  bool
+}
+
+func (k *serverKeys) certificate() (*tls.Certificate, error) {
+	if k.config.GetCertificate != nil {
+		return k.config.GetCertificate(&tls.ClientHelloInfo{})
+	}
+	if len(k.config.Certificates) == 1 {
+		return &k.config.Certificates[0], nil
+	}
+	return nil, errors.New("Neqo requires a single server certificate")
+}
+
+func (k *serverKeys) refresh(e *serverEngine) error {
+	cert, err := k.certificate()
+	if err != nil || cert == nil {
+		// Expired or unavailable: leave established streams intact.
+		if !k.paused {
+			k.paused = true
+			return e.setIdentity("")
+		}
+		return nil
+	}
+	if cert == k.pair {
+		if k.paused {
+			k.paused = false
+			return e.setIdentity(k.current.Nickname())
+		}
+		return nil
+	}
+	next, err := nsstls.RegisterServerIdentity(cert)
+	if err != nil {
+		return err
+	}
+	if err := e.setIdentity(next.Nickname()); err != nil {
+		return errors.Join(err, next.Close())
+	}
+	k.old = append(k.old, k.current)
+	k.current, k.pair, k.paused = next, cert, false
+	return k.collect(e)
+}
+
+func (k *serverKeys) collect(e *serverEngine) error {
+	live := k.old[:0]
+	var err error
+	for _, identity := range k.old {
+		if e != nil && e.usesIdentity(identity.Nickname()) {
+			live = append(live, identity)
+		} else if closeErr := identity.Close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+			live = append(live, identity)
+		}
+	}
+	clear(k.old[len(live):])
+	k.old = live
+	return err
+}
+
+// ServeHTTP3 borrows the packet socket. Context cancellation interrupts all
+// pending I/O and waits for handlers before releasing the certificate tokens.
+func ServeHTTP3(parent context.Context, conn net.PacketConn, config *tls.Config, limit int, handler http.Handler) (retErr error) {
+	if parent == nil || conn == nil || config == nil || limit < 1 || handler == nil {
+		return errors.New("invalid Neqo HTTP/3 server arguments")
+	}
+	if config.GetConfigForClient != nil || config.ClientAuth != tls.NoClientCert ||
+		config.VerifyConnection != nil || config.VerifyPeerCertificate != nil ||
+		config.MinVersion > tls.VersionTLS13 || (config.MaxVersion != 0 && config.MaxVersion < tls.VersionTLS13) {
+		return errors.New("unsupported Neqo server TLS policy")
+	}
+	if err := parent.Err(); err != nil {
+		return err
+	}
+	socket, err := makeServerSocket(conn)
+	if err != nil {
+		return err
+	}
+	keys := &serverKeys{config: config.Clone()}
+	keys.pair, err = keys.certificate()
+	if err != nil {
+		return err
+	}
+	if keys.pair == nil {
+		return errors.New("missing Neqo server certificate")
+	}
+	keys.current, err = nsstls.RegisterServerIdentity(keys.pair)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		retErr = errors.Join(retErr, keys.collect(nil), keys.current.Close())
+	}()
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	limit = min(limit, 512)
+	engine, err := newServerEngine(keys.current.Nickname(), socket.bound.String(), limit)
+	if err != nil {
+		return err
+	}
+	defer engine.close()
+	ctx, cancel := context.WithCancel(parent)
+	a := &serverActor{
+		ctx: ctx, engine: engine, handler: handler, ops: make(chan serverOp, 64),
+		streams: make(map[uint64]*serverSlot), capacity: make(chan struct{}, min(1024, limit*maxStreams)),
+	}
+	free, input := datagramPool(), make(chan serverPacket, 8)
+	var reader sync.WaitGroup
+	reader.Go(func() { socket.receive(ctx, free, input) })
+	out, meta := make([]byte, 65535), make([]byte, maxHeaders)
+	defer func() {
+		cancel()
+		_ = conn.SetDeadline(time.Now())
+		reader.Wait()
+		engine.shutdown()
+		_ = conn.SetWriteDeadline(time.Now().Add(50 * time.Millisecond))
+		for range 64 {
+			n, remote, local, _, err := engine.output(out)
+			if err != nil || n == 0 || socket.send(out[:n], remote, local) != nil {
+				break
+			}
+		}
+		_ = conn.SetDeadline(time.Time{})
+		done := make(chan struct{})
+		go func() { a.workers.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(4 * time.Second):
+			retErr = errors.Join(retErr, ErrServerShutdown)
+		}
+	}()
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
+	reap := time.NewTicker(time.Second)
+	defer reap.Stop()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// Bound work per tick. The first call always consumes the immediate
+		// reply from process(input); never feed a second packet before it.
+		delay := time.Nanosecond
+		for range 64 {
+			n, remote, local, wait, err := engine.output(out)
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				delay = time.Duration(wait)
+				break
+			}
+			if err := socket.send(out[:n], remote, local); err != nil {
+				return err
+			}
+		}
+		more, err := a.events(meta)
+		if err != nil {
+			return err
+		}
+		if more {
+			delay = time.Nanosecond
+		}
+		timer.Reset(max(time.Nanosecond, delay))
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+		case <-reap.C:
+			if err := keys.collect(engine); err != nil {
+				return err
+			}
+		case op := <-a.ops:
+			a.command(op)
+		case p := <-input:
+			if p.err != nil {
+				return p.err
+			}
+			// A new QUIC connection requires a long-header Initial. The
+			// certificate store publishes immutable pairs atomically.
+			if p.packet.data[0]&0x80 != 0 && keys.config.GetCertificate != nil {
+				if err := keys.refresh(engine); err != nil {
+					return err
+				}
+			}
+			err := engine.input(p.remote, p.local, p.packet.data[:p.packet.n])
+			free <- p.packet
+			if err != nil {
+				return err
+			}
+		}
+	}
+}

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
+	"github.com/SawaMEN/VetroffProxy/internal/neqo"
 	"github.com/SawaMEN/VetroffProxy/internal/testnet"
 	"github.com/SawaMEN/VetroffProxy/internal/tunnel"
 	"github.com/quic-go/quic-go/http3"
@@ -81,6 +82,10 @@ func TestServerCertificateReloadAndShutdownH2H3(t *testing.T) {
 	handler := &tunnel.Server{Cover: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.ProtoMajor != 3 && (r.TLS == nil || !r.TLS.HandshakeComplete || r.TLS.Version != tls.VersionTLS13 || r.TLS.ServerName != "localhost") {
 			t.Errorf("missing TCP TLS request state for %s: %+v", r.Proto, r.TLS)
+		}
+		if r.ProtoMajor == 3 && (r.TLS == nil || r.TLS.NegotiatedProtocol != "h3" || !r.TLS.HandshakeComplete ||
+			r.TLS.CipherSuite == 0 || r.TLS.Version != tls.VersionTLS13 || r.RemoteAddr == "") {
+			t.Errorf("missing H3 transport state: %+v", r.TLS)
 		}
 		w.Write([]byte("operational"))
 		if r.URL.Path == "/hold" {
@@ -229,7 +234,17 @@ func TestMozillaServerNativeCarriers(t *testing.T) {
 	server := &http.Server{Handler: handler, TLSConfig: serverTLS(store.Get), ReadHeaderTimeout: time.Second, IdleTimeout: time.Second}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- serveListeners(ctx, server, handler, listener, nil, 32) }()
+	modes := []string{"h2-connect", "h2-post", "wss", "xhttp-stream-one", "xhttp-stream-up", "xhttp-packet-up"}
+	var udp net.PacketConn
+	if neqo.Available {
+		udp, err = net.ListenPacket("udp4", listener.Addr().String())
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		modes = append(modes, "h3-post", "h3-connect")
+	}
+	go func() { done <- serveListeners(ctx, server, handler, listener, udp, 32) }()
 	defer func() {
 		cancel()
 		select {
@@ -241,7 +256,7 @@ func TestMozillaServerNativeCarriers(t *testing.T) {
 			t.Error("native server failed to stop")
 		}
 	}()
-	for _, mode := range []string{"h2-connect", "h2-post", "wss", "xhttp-stream-one", "xhttp-stream-up", "xhttp-packet-up"} {
+	for _, mode := range modes {
 		t.Run(mode, func(t *testing.T) {
 			client, err := tunnel.NewClient("https://"+listener.Addr().String(), "alice", "secret", cert)
 			if err != nil {
