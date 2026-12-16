@@ -127,6 +127,10 @@ func testBondedSOCKSNativeLanes(t *testing.T, backend string, depth int, discove
 	}
 	if backend == "managed" {
 		installManagedHTTPFixture(t, client, mode)
+	} else if backend == "neqo" {
+		if err := client.ConfigureMozillaTransport(mode, "", "", "", "", false, time.Second); err != nil {
+			t.Fatal(err)
+		}
 	} else {
 		if err := client.SetTLSBackend(backend); err != nil {
 			t.Fatal(err)

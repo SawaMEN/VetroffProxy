@@ -243,7 +243,7 @@ func (c *Client) discoveredBond(ctx context.Context) (*bond.Client, error) {
 						return nil, trustErr
 					}
 				}
-				d.current = &bond.Client{RetryableH3: compatibility.retry, Endpoints: endpoints, Weights: weights, ExpectedHub: m.HubID,
+				d.current = &bond.Client{RetryableH3: retryableBondH3, Endpoints: endpoints, Weights: weights, ExpectedHub: m.HubID,
 					RouteMode: bondRouteMode(c.BondRoute), DirectOrigin: bondOriginKey(c.ServerURL),
 					Transport: transport, Username: c.Username, Password: c.Password,
 					AttemptTimeout: c.FallbackAttemptTimeout, SetupTimeout: c.ConnectTimeout,

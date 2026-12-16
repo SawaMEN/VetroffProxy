@@ -13,6 +13,7 @@ void ftn_free(void *engine);
 int32_t ftn_shutdown(void *engine);
 int32_t ftn_input(void *engine, const uint8_t *packet, size_t len);
 int32_t ftn_output(void *engine, uint8_t *packet, size_t capacity, uint64_t *wait_ns);
+/* RESET (kind 6) carries the peer application code in arg, zero for local errors. */
 int32_t ftn_event(void *engine, uint32_t *kind, uint64_t *stream, uint64_t *arg, uint8_t *data, size_t capacity);
 int32_t ftn_auth(void *engine);
 int32_t ftn_resume(void *engine, const uint8_t *token, size_t len);

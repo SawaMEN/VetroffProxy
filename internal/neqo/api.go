@@ -19,6 +19,27 @@ var errProtocol = errors.New("Neqo TLS/HTTP3 protocol failure")
 var errClosed = errors.New("Neqo stream closed")
 var errDraining = errors.New("Neqo HTTP/3 connection draining before request creation")
 
+// StreamResetError carries a peer HTTP/3 application error. Zero also
+// represents a local failure or a bridge without reset details.
+type StreamResetError uint64
+
+func (e StreamResetError) Error() string { return "Neqo HTTP/3 stream reset" }
+func (e StreamResetError) Unwrap() error { return errClosed }
+
+// RetryableReset only applies to Bond operations with duplicate suppression.
+// Ordinary HTTP requests must never be replayed after dispatch.
+func RetryableReset(err error) bool {
+	var code StreamResetError
+	if !errors.As(err, &code) {
+		return false
+	}
+	switch code {
+	case 0x102, 0x10b, 0x10c, 0x10d: // RFC 9114: internal, rejected, cancelled, incomplete
+		return true
+	}
+	return false
+}
+
 type Config struct {
 	TLS              *tls.Config
 	HandshakeTimeout time.Duration

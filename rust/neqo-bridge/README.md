@@ -2,13 +2,15 @@
 
 [Build and tests](../../docs/DEVELOPMENT.md) · [Integration](../../docs/INTEGRATION.md)
 
-This opt-in Linux amd64 bridge implements the runtime Neqo HTTP/3 client.
+This opt-in Linux amd64 bridge implements the Neqo HTTP/3 client and server.
 It is separate from the standalone experiment in `experiments/neqo-ffi/`.
 
 Run `python3 scripts/build_neqo.py` from the repository root and source the
-reported `env.sh` before Go builds/tests with `-tags nss,neqo`.
+reported `env.sh` before building with `-tags nss,neqo,mozilla`.
+Use `-tags nss,neqo` to run the cross-backend interoperability tests.
+The server requires writable tmpfs at `/dev/shm` for named NSS identities.
 Cargo.lock, rust-toolchain.toml and scripts/neqo.lock.json pin the inputs.
-The standard Linux NSS archives use quic-go for H3; Mozilla/Neqo bundles are separate.
+The Mozilla target excludes quic-go. Linux NSS builds without Neqo still use quic-go for H3.
 
 [bridge.h](../../internal/neqo/bridge.h) defines ABI 2 and ownership.
 One Go actor owns the engine on its creating OS thread. Rust retains no Go pointers;

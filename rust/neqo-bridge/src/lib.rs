@@ -303,9 +303,15 @@ pub unsafe extern "C" fn ftn_event(
                     out.kind = 5;
                     out.stream = stream_id.as_u64()
                 }
-                Http3ClientEvent::Reset { stream_id, .. } => {
+                Http3ClientEvent::Reset {
+                    stream_id,
+                    error,
+                    local,
+                } => {
                     out.kind = 6;
-                    out.stream = stream_id.as_u64()
+                    out.stream = stream_id.as_u64();
+                    // Local parse errors are never remote retry signals.
+                    out.arg = if local { 0 } else { error };
                 }
                 Http3ClientEvent::StopSending { stream_id, .. } => {
                     out.kind = 10;

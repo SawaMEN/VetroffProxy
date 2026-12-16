@@ -23,6 +23,10 @@ var compatibility struct {
 	retry func(error) bool
 }
 
+func retryableBondH3(err error) bool {
+	return neqo.RetryableReset(err) || (compatibility.retry != nil && compatibility.retry(err))
+}
+
 func isH3Transport(mode string) bool { return mode == "h3-post" || mode == "h3-connect" }
 
 // ServeHTTP3 uses the same authorization, destination policy and tunnel limits

@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
+	"github.com/SawaMEN/VetroffProxy/internal/neqo"
 	"github.com/SawaMEN/VetroffProxy/internal/tlsidentity"
 	"github.com/quic-go/quic-go/http3"
 )
@@ -250,5 +252,28 @@ func TestGoH3FallbackTimeoutAndTransportValidation(t *testing.T) {
 	}
 	if err := c.SetTransport("h2-post"); err == nil || c.transport != before || c.nativeTransport != "h3-post" {
 		t.Fatal("incompatible transport change discarded fallback policy")
+	}
+}
+
+func TestBondHTTP3ResetPolicy(t *testing.T) {
+	for _, test := range []struct {
+		code http3.ErrCode
+		want bool
+	}{
+		{http3.ErrCodeInternalError, true},
+		{http3.ErrCodeRequestRejected, true},
+		{http3.ErrCodeRequestCanceled, true},
+		{http3.ErrCodeRequestIncomplete, true},
+		{http3.ErrCodeGeneralProtocolError, false},
+		{http3.ErrCodeMessageError, false},
+	} {
+		native := neqo.StreamResetError(test.code)
+		if retryableBondH3(errors.Join(native)) != test.want {
+			t.Fatalf("Neqo retry policy for %#x", test.code)
+		}
+		legacy := &http3.Error{Remote: true, ErrorCode: test.code}
+		if retryableBondH3(errors.Join(legacy)) != (test.want && !buildinfo.MozillaOnly) {
+			t.Fatalf("compatibility retry policy for %#x", test.code)
+		}
 	}
 }

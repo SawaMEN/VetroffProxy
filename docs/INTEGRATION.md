@@ -48,17 +48,39 @@ return server.ServeHTTPSContext(ctx, listener, vetroff.ServerHTTPSConfig{
 включая незавершённые рукопожатия и останавливается по отмене `ctx`.
 Поддерживает H2, WSS, XHTTP и включённый UDP поверх HTTPS. Для смены
 сертификата перезапустите обслуживание; CLI сохраняет свой SIGHUP reload.
-Серверный HTTP/3 здесь не предоставляется.
+### Серверный HTTP/3 на Mozilla Neqo
+
+В сборке `nss,neqo,mozilla` запустите HTTP/3 на UDP-сокете. Можно одновременно
+вызвать оба метода одного `Server` из разных горутин с общим контекстом.
+Для резервного H2 используйте одинаковый номер порта TCP и UDP.
+
+```go
+socket, err := net.ListenPacket("udp", ":443")
+if err != nil { return err }
+return server.ServeHTTP3Context(ctx, socket, vetroff.ServerHTTPSConfig{
+    CertificateFile: "/private/cert.pem",
+    PrivateKeyFile: "/private/key.pem",
+    MaxConnections: 256,
+})
+```
+
+Метод закрывает переданный сокет при выходе, в том числе при ошибке запуска.
+Нулевой `MaxConnections` означает 256. Верхний предел равен 512 с учётом
+незавершённых рукопожатий. Успешная остановка по отмене контекста возвращает
+`nil`. Для ключа нужен доступный процессу tmpfs в `/dev/shm`. SDK загружает
+сертификат при запуске. Для смены ключа перезапустите обработчик.
 
 ### Резервный HTTP/2 в Go SDK
 
-Для сервера с TCP и UDP на одном порту включите [переход с HTTP/3](FEATURES.md#резервный-http2-для-quic-go)
+Для сервера с TCP и UDP на одном порту включите [переход с HTTP/3](FEATURES.md#резервный-http2-для-http3)
 локально при создании клиента. Пример использует готовый профиль `h3-connect` или
-`h3-post` с Go TLS и сохраняет все параметры проверки сервера.
+`h3-post` с TLS `auto` или `nss` и сохраняет все параметры проверки сервера.
 
 ```go
 cfg, err := vetroff.ClientConfigFromLink(link)
 if err != nil { return err }
+cfg.Engine = "mozilla"
+cfg.QUICBackend = "neqo"
 cfg.H3Fallback = "h2"
 cfg.QUICHandshakeTimeout = 2 * time.Second
 client, err := vetroff.NewClient(cfg)

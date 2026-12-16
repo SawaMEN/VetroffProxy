@@ -15,18 +15,22 @@ the namespace cleanup are incompatible with main; check the source commit in the
 For application embedding, use the Go SDK directly; no CLI or TUN helper is needed.
 New [Releases](https://github.com/SawaMEN/VetroffProxy/releases) publish only the full Linux `vetroff_VERSION_linux_ARCH.tar.gz` archive with NSS/Necko. Separate `_go.tar.gz` packages are no longer published.
 
+For Linux/amd64, use the Mozilla build from `main` with Go 1.27.5+, CGO and the [NSS and Neqo build dependencies](docs/DEVELOPMENT.md).
+
 ```sh
-go build -o vetroff ./cmd/vetroff
-./vetroff version
+python3 scripts/build_neqo.py
+. rust/neqo-bridge/target/vetroff-build/env.sh
+go build -tags nss,neqo,mozilla -o vetroff ./cmd/vetroff
+./vetroff version --json
 ```
 
-Continue with [server and client setup](docs/START.md) (Russian).
+Check for `build_flavor` set to `mozilla`, with only `nss` in `tls_backends` and only `neqo` in `quic_backends`. Untagged builds retain Go TLS and quic-go for compatibility. Continue with [server and client setup](docs/START.md) (Russian).
 
 ## Features
 
 - HTTP/2, HTTP/3, WebSocket and XHTTP. The Go client supports optional pre-request H2 fallback for H3.
 - UDP, multiple nodes, Bonding and SOCKS5 cascades.
-- Go TLS/quic-go; NSS and Necko in the corresponding Linux builds.
+- The Mozilla client and server use NSS for TCP and Neqo for HTTP/3.
 
 [Documentation](docs/README.md) · [Options](docs/FEATURES.md) · [Go SDK](docs/INTEGRATION.md)
 

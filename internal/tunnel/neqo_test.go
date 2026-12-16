@@ -181,3 +181,11 @@ func (t *countRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) {
 	t.calls.Add(1)
 	return t.tlsTransport.RoundTrip(r)
 }
+
+func TestNeqoDiscoveredBond(t *testing.T) {
+	for _, mode := range []string{"h3-post", "h3-connect"} {
+		t.Run(mode, func(t *testing.T) {
+			testBondedSOCKSNativeLanes(t, "neqo", 8, true, mode, true)
+		})
+	}
+}

@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
-	"github.com/quic-go/quic-go/http3"
+	"github.com/SawaMEN/VetroffProxy/internal/neqo"
 	"golang.org/x/net/http2"
 	"io"
 	"net"
@@ -125,15 +125,16 @@ func TestRequestRecoveryBoundsAndTerminalErrors(t *testing.T) {
 		{"tls-alert", 0, tls.AlertError(42), 1},
 		{"h2-reset", 0, http2.StreamError{StreamID: 1, Code: http2.ErrCodeInternal}, 6},
 		{"h2-protocol", 0, http2.StreamError{StreamID: 1, Code: http2.ErrCodeProtocol}, 1},
-		{"h3-reset", 0, &http3.Error{Remote: true, ErrorCode: http3.ErrCodeInternalError}, 6},
-		{"h3-protocol", 0, &http3.Error{Remote: true, ErrorCode: http3.ErrCodeGeneralProtocolError}, 1},
+		{"h3-reset", 0, neqo.StreamResetError(0x102), 6},
+		{"h3-protocol", 0, neqo.StreamResetError(0x101), 1},
+		{"h3-local", 0, neqo.StreamResetError(0), 1},
 		{"unauthorized", 403, nil, 1},
 		{"different-hub", 409, nil, 1},
 		{"closed-session", 410, nil, 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var calls int
-			client := &Client{Endpoints: []*url.URL{a, b}, Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			client := &Client{RetryableH3: neqo.RetryableReset, Endpoints: []*url.URL{a, b}, Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				calls++
 				r.Body.Close()
 				if test.err != nil {

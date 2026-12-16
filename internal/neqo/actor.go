@@ -284,7 +284,7 @@ func (c *connection) run() {
 				}
 			case 6:
 				if s != nil {
-					fail(s, errClosed)
+					fail(s, StreamResetError(arg))
 					delete(streams, id)
 				}
 			case 7:

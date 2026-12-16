@@ -322,6 +322,10 @@ func TestPeerResetClosesIdleUpload(t *testing.T) {
 	if err == nil || errors.Is(err, io.EOF) {
 		t.Fatal("peer reset was hidden as successful EOF", err)
 	}
+	var resetCode StreamResetError
+	if !errors.As(err, &resetCode) || !RetryableReset(err) {
+		t.Fatalf("peer reset lost its retryable HTTP/3 error code: %v", err)
+	}
 }
 func TestMalformedResponseDoesNotWaitForContext(t *testing.T) {
 	raw, cfg := testServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
