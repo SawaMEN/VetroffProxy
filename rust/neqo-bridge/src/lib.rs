@@ -851,7 +851,12 @@ mod server_bridge {
                 return Err(());
             }
             e.packet = Some(e.server.process(
-                Some(Datagram::new(addr, local, Default::default(), data.to_vec())),
+                Some(Datagram::new(
+                    addr,
+                    local,
+                    Default::default(),
+                    data.to_vec(),
+                )),
                 Instant::now(),
             ));
             Ok(0)
