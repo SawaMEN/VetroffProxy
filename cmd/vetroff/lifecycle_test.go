@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -8,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"io"
 	"math/big"
 	"net"
@@ -17,8 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
 	"github.com/SawaMEN/VetroffProxy/internal/testnet"
-	"github.com/SawaMEN/VetroffProxy/internal/tlsidentity"
 	"github.com/SawaMEN/VetroffProxy/internal/tunnel"
 	"github.com/quic-go/quic-go/http3"
 )
@@ -55,7 +57,7 @@ func TestServerCertificateReloadAndShutdownH2H3(t *testing.T) {
 	cert, key := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
 	roots := x509.NewCertPool()
 	roots.AppendCertsFromPEM(operationPair(t, cert, key, 1))
-	store, err := tlsidentity.NewCertificateStore(cert, key)
+	store, err := newServerCertificateStore(cert, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,8 +69,11 @@ func TestServerCertificateReloadAndShutdownH2H3(t *testing.T) {
 		_ = tcp.Close()
 		_ = udp.Close()
 	})
-	heldClosed := make(chan struct{}, 2)
+	heldClosed := make(chan struct{}, 3)
 	handler := &tunnel.Server{Cover: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor != 3 && (r.TLS == nil || !r.TLS.HandshakeComplete || r.TLS.Version != tls.VersionTLS13 || r.TLS.ServerName != "localhost") {
+			t.Errorf("missing TCP TLS request state for %s: %+v", r.Proto, r.TLS)
+		}
 		w.Write([]byte("operational"))
 		if r.URL.Path == "/hold" {
 			w.(http.Flusher).Flush()
@@ -81,18 +86,23 @@ func TestServerCertificateReloadAndShutdownH2H3(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- serveListeners(ctx, server, handler, tcp, udp, 16) }()
+	h1Protocols := new(http.Protocols)
+	h1Protocols.SetHTTP1(true)
 	// Each request uses a fresh transport, disabling resumption and connection
 	// reuse so the check proves the certificate used by a new TLS handshake.
 	probe := func(mode string, want int64) {
 		t.Helper()
-		config := &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13}
+		config := &tls.Config{RootCAs: roots, ServerName: "localhost", MinVersion: tls.VersionTLS13}
 		var transport http.RoundTripper
 		if mode == "h3" {
 			tr := &http3.Transport{TLSClientConfig: config}
 			defer tr.Close()
 			transport = tr
 		} else {
-			tr := &http.Transport{TLSClientConfig: config, ForceAttemptHTTP2: true}
+			tr := &http.Transport{TLSClientConfig: config, ForceAttemptHTTP2: mode == "h2"}
+			if mode == "h1" {
+				tr.Protocols = h1Protocols
+			}
 			defer tr.CloseIdleConnections()
 			transport = tr
 		}
@@ -106,33 +116,35 @@ func TestServerCertificateReloadAndShutdownH2H3(t *testing.T) {
 		if err != nil || string(body) != "operational" || response.TLS.PeerCertificates[0].SerialNumber.Int64() != want {
 			t.Fatalf("%s certificate/body mismatch: %v", mode, err)
 		}
-		if mode == "h2" && response.ProtoMajor != 2 || mode == "h3" && response.ProtoMajor != 3 {
+		if mode == "h1" && response.ProtoMajor != 1 || mode == "h2" && response.ProtoMajor != 2 || mode == "h3" && response.ProtoMajor != 3 {
 			t.Fatalf("unexpected protocol %s", response.Proto)
 		}
 	}
-	for _, mode := range []string{"h2", "h3"} {
+	for _, mode := range []string{"h1", "h2", "h3"} {
 		probe(mode, 1)
 	}
 	roots.AppendCertsFromPEM(operationPair(t, cert, key, 2))
 	if err := store.Reload(); err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"h2", "h3"} {
+	for _, mode := range []string{"h1", "h2", "h3"} {
 		probe(mode, 2)
 	}
 	os.WriteFile(key, []byte("broken"), 0600)
 	if err := store.Reload(); err == nil {
 		t.Fatal("broken renewal accepted")
 	}
-	for _, mode := range []string{"h2", "h3"} {
+	for _, mode := range []string{"h1", "h2", "h3"} {
 		probe(mode, 2)
 	}
 	// Leave one real request open on each carrier while stopping the server.
-	h2 := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}, ForceAttemptHTTP2: true}
+	h1 := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "localhost"}, Protocols: h1Protocols}
+	defer h1.CloseIdleConnections()
+	h2 := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "localhost"}, ForceAttemptHTTP2: true}
 	defer h2.CloseIdleConnections()
-	h3 := &http3.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}}
+	h3 := &http3.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "localhost"}}
 	defer h3.Close()
-	for _, transport := range []http.RoundTripper{h2, h3} {
+	for _, transport := range []http.RoundTripper{h1, h2, h3} {
 		client := &http.Client{Transport: transport, Timeout: 6 * time.Second}
 		response, err := client.Get("https://" + tcp.Addr().String() + "/hold")
 		if err != nil {
@@ -141,7 +153,7 @@ func TestServerCertificateReloadAndShutdownH2H3(t *testing.T) {
 		defer response.Body.Close()
 	}
 	cancel()
-	for range 2 {
+	for range 3 {
 		select {
 		case <-heldClosed:
 		case <-time.After(2 * time.Second):
@@ -167,4 +179,197 @@ func TestServerCertificateReloadAndShutdownH2H3(t *testing.T) {
 		t.Fatal(err)
 	}
 	freshUDP.Close()
+}
+
+// Exercise the actual CLI listener with native TLS on both ends, rather than
+// using a Go httptest TLS server for an NSS client.
+func TestMozillaServerNativeCarriers(t *testing.T) {
+	if !buildinfo.NSSAvailable {
+		t.Skip("requires native NSS")
+	}
+	dir := t.TempDir()
+	cert, key := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
+	operationPair(t, cert, key, 1)
+	store, err := newServerCertificateStore(cert, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	target, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.Close()
+	go func() {
+		for {
+			c, err := target.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+				_, _ = io.Copy(c, c)
+			}()
+		}
+	}()
+	handler := &tunnel.Server{Username: "alice", Password: "secret", AllowPrivate: true, EnableUDP: true}
+	server := &http.Server{Handler: handler, TLSConfig: serverTLS(store.Get), ReadHeaderTimeout: time.Second, IdleTimeout: time.Second}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- serveListeners(ctx, server, handler, listener, nil, 32) }()
+	defer func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(6 * time.Second):
+			t.Error("native server failed to stop")
+		}
+	}()
+	for _, mode := range []string{"h2-connect", "h2-post", "wss", "xhttp-stream-one", "xhttp-stream-up", "xhttp-packet-up"} {
+		t.Run(mode, func(t *testing.T) {
+			client, err := tunnel.NewClient("https://"+listener.Addr().String(), "alice", "secret", cert)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			if err := client.ConfigureMozillaTransport(mode, "localhost", "", "", "", false, 0); err != nil {
+				t.Fatal(err)
+			}
+			client.ConnectTimeout = 5 * time.Second
+			attempt, stop := context.WithTimeout(ctx, 10*time.Second)
+			defer stop()
+			conn, err := client.DialContext(attempt, "tcp", target.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+			payload := bytes.Repeat([]byte("native TLS carrier echo "), 1024)
+			if _, err := conn.Write(payload); err != nil {
+				t.Fatal(err)
+			}
+			got := make([]byte, len(payload))
+			if _, err := io.ReadFull(conn, got); err != nil || !bytes.Equal(got, payload) {
+				t.Fatalf("native echo: %d bytes, %v", len(got), err)
+			}
+		})
+	}
+	t.Run("udp-over-h2", func(t *testing.T) {
+		udp, err := net.ListenPacket("udp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer udp.Close()
+		go func() {
+			_ = udp.SetDeadline(time.Now().Add(5 * time.Second))
+			var b [1024]byte
+			n, addr, err := udp.ReadFrom(b[:])
+			if err == nil {
+				_, _ = udp.WriteTo(b[:n], addr)
+			}
+		}()
+		client, err := tunnel.NewClient("https://"+listener.Addr().String(), "alice", "secret", cert)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.Close()
+		if err := client.ConfigureMozillaTransport("h2-connect", "localhost", "", "", "", false, 0); err != nil {
+			t.Fatal(err)
+		}
+		client.EnableUDP = true
+		attempt, stop := context.WithTimeout(ctx, 5*time.Second)
+		defer stop()
+		payload := []byte("NSS UDP echo")
+		reply, err := client.ExchangeUDP(attempt, tunnel.Datagram{Address: udp.LocalAddr().String(), Payload: payload})
+		if err != nil || !bytes.Equal(reply.Payload, payload) {
+			t.Fatalf("UDP echo: %v", err)
+		}
+	})
+}
+
+type observedTCPListener struct {
+	net.Listener
+	accepted chan struct{}
+}
+
+func (l *observedTCPListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err == nil {
+		l.accepted <- struct{}{}
+	}
+	return c, err
+}
+
+func TestMozillaServerLimitsIncompleteHandshakes(t *testing.T) {
+	if !buildinfo.NSSAvailable {
+		t.Skip("requires native NSS")
+	}
+	dir := t.TempDir()
+	cert, key := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
+	operationPair(t, cert, key, 1)
+	store, err := newServerCertificateStore(cert, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	observed := &observedTCPListener{Listener: listener, accepted: make(chan struct{}, 2)}
+	handler := &tunnel.Server{}
+	server := &http.Server{Handler: handler, TLSConfig: serverTLS(store.Get)}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- serveListeners(ctx, server, handler, observed, nil, 1) }()
+	open := func() net.Conn {
+		t.Helper()
+		c, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		return c
+	}
+	first := open()
+	select {
+	case <-observed.accepted:
+	case <-time.After(time.Second):
+		t.Fatal("first socket was not accepted")
+	}
+	second := open()
+	select {
+	case <-observed.accepted:
+		t.Fatal("incomplete handshake exceeded the acceptance limit")
+	case <-time.After(100 * time.Millisecond):
+	}
+	_ = first.Close()
+	select {
+	case <-observed.accepted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("failed handshake did not release its socket slot")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(6 * time.Second):
+		t.Fatal("incomplete handshake blocked shutdown")
+	}
+	_ = second.SetReadDeadline(time.Now().Add(time.Second))
+	var b [1]byte
+	if _, err := second.Read(b[:]); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("incomplete socket remained open: %v", err)
+	}
 }

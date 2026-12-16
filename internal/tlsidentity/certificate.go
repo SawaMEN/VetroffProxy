@@ -13,11 +13,19 @@ import (
 // Session resumption can retain the previous authenticated TLS session.
 type CertificateStore struct {
 	certFile, keyFile string
+	validate          func(*tls.Certificate) error
 	current           atomic.Pointer[tls.Certificate]
 }
 
 func NewCertificateStore(certFile, keyFile string) (*CertificateStore, error) {
-	store := &CertificateStore{certFile: certFile, keyFile: keyFile}
+	return NewCertificateStoreWithValidator(certFile, keyFile, nil)
+}
+
+// NewCertificateStoreWithValidator also checks backend-specific key and
+// certificate requirements before publishing either the initial pair or a reload.
+// The validator may inspect the candidate but must not modify or retain it.
+func NewCertificateStoreWithValidator(certFile, keyFile string, validate func(*tls.Certificate) error) (*CertificateStore, error) {
+	store := &CertificateStore{certFile: certFile, keyFile: keyFile, validate: validate}
 	if err := store.Reload(); err != nil {
 		return nil, err
 	}
@@ -37,6 +45,11 @@ func (s *CertificateStore) Reload() error {
 		return errors.New("TLS certificate is outside its validity period")
 	}
 	pair.Leaf = leaf
+	if s.validate != nil {
+		if err := s.validate(&pair); err != nil {
+			return err
+		}
+	}
 	s.current.Store(&pair)
 	return nil
 }

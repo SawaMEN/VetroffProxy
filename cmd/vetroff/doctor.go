@@ -67,7 +67,7 @@ func doctorCommand(parent context.Context, args []string, out io.Writer) error {
 	o := doctorOptions{}
 	fs.StringVar(&o.linkFile, "link-file", "", "private client profile file")
 	fs.StringVar(&o.ca, "ca-cert", "", "additional trusted certificate PEM")
-	fs.StringVar(&o.engine, "engine", "builtin", "client engine: builtin or mozilla")
+	fs.StringVar(&o.engine, "engine", defaultClientEngine(), "client engine: auto, builtin, mozilla or necko")
 	fs.StringVar(&o.target, "target", "", "operator-controlled echo service host:port; receives 32 random bytes")
 	fs.StringVar(&o.network, "network", "tcp", "echo service protocol: tcp or udp")
 	fs.IntVar(&o.serverIndex, "server-index", 0, "zero-based profile server index; probes this node without balancing or bonding")
@@ -185,7 +185,8 @@ func runDoctor(ctx context.Context, o doctorOptions, lookup func(context.Context
 	step = time.Now()
 	// Intentionally disable H3 fallback: a successful H2 fallback cannot prove
 	// this node's UDP/QUIC path works. Other nodes and discovery are not probed.
-	plan, err := transportengine.Resolve(transportengine.Config{Engine: o.engine, Transport: c.Transport, TLSBackend: c.TLSBackend, H3Fallback: "none"})
+	plan, err := transportengine.Resolve(transportengine.Config{Engine: o.engine, Transport: c.Transport, TLSBackend: c.TLSBackend, H3Fallback: "none",
+		AutoNeckoExcluded: (c.ProtocolPolicy == contract.ProtocolStrict || c.Padding || c.AdaptivePadding) && !transportengine.NativeHTTPHeaders(c.Transport)})
 	var client *tunnel.Client
 	if err == nil {
 		client, err = tunnel.NewClient(c.Servers[o.serverIndex], c.Username, c.Password, o.ca)

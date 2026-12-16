@@ -56,3 +56,7 @@ func AcceptTLSContext(_ context.Context, raw net.Conn, _ *tls.Certificate, _ []s
 	}
 	return nil, i18n.Error("NSS backend unavailable: build on Linux with CGO_ENABLED=1 and -tags nss (NSS/NSPR development packages required)")
 }
+
+func ValidateServerCertificate(*tls.Certificate) error {
+	return i18n.Error("NSS backend unavailable: build on Linux with CGO_ENABLED=1 and -tags nss (NSS/NSPR development packages required)")
+}

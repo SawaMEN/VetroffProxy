@@ -4,9 +4,11 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -92,5 +94,41 @@ func TestCertificateReloadRetainsLastValidPair(t *testing.T) {
 	got, _ = store.Get(nil)
 	if got.Leaf.SerialNumber.Int64() != 2 {
 		t.Fatal("expired certificate replaced last valid pair")
+	}
+}
+
+func TestCertificateBackendValidatorIsAtomic(t *testing.T) {
+	dir := t.TempDir()
+	cert, key := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
+	writePair(t, cert, key, 1, time.Now().Add(time.Hour))
+	rejected := errors.New("backend cannot import certificate")
+	validator := func(pair *tls.Certificate) error {
+		if pair.Leaf.SerialNumber.Int64() == 2 {
+			return rejected
+		}
+		return nil
+	}
+	store, err := NewCertificateStoreWithValidator(cert, key, validator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writePair(t, cert, key, 2, time.Now().Add(time.Hour))
+	if err := store.Reload(); !errors.Is(err, rejected) {
+		t.Fatalf("backend validator: %v", err)
+	}
+	got, err := store.Get(nil)
+	if err != nil || got.Leaf.SerialNumber.Int64() != 1 {
+		t.Fatal("backend rejected candidate replaced active certificate")
+	}
+	if _, err := NewCertificateStoreWithValidator(cert, key, validator); !errors.Is(err, rejected) {
+		t.Fatalf("backend validator accepted initial invalid certificate: %v", err)
+	}
+	writePair(t, cert, key, 3, time.Now().Add(time.Hour))
+	if err := store.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	got, err = store.Get(nil)
+	if err != nil || got.Leaf.SerialNumber.Int64() != 3 {
+		t.Fatal("backend accepted candidate not published")
 	}
 }

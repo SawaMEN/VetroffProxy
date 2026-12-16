@@ -4,6 +4,7 @@
 #include <prio.h>
 int ft_init(void);
 PRFileDesc *ft_new(uintptr_t handle, const char *name, const char *local, const char *remote, const char *protocol, int profile, int *error);
+int ft_validate_server_cert(const unsigned char *chain, unsigned int chain_len, const unsigned char *key, unsigned int key_len, int *error);
 PRFileDesc *ft_server_new(uintptr_t handle, const char *local, const char *remote, const unsigned char *alpn, unsigned int alpn_len, const unsigned char *chain, unsigned int chain_len, const unsigned char *key, unsigned int key_len, int *error);
 int ft_server_handshake(PRFileDesc *fd, uint16_t *cipher, int *error);
 int ft_handshake(PRFileDesc *fd, const char *protocol, int *error);

@@ -29,6 +29,7 @@ import (
 	"net"
 	"net/http"
 	"runtime/cgo"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -334,6 +335,30 @@ func serverMaterial(certificate *tls.Certificate) (chain, key []byte, err error)
 	return chain, key, nil
 }
 
+// ValidateServerCertificate checks a snapshot using the real NSS certificate
+// and private-key import path before a server starts or publishes a reload.
+func ValidateServerCertificate(certificate *tls.Certificate) error {
+	chain, key, err := serverMaterial(certificate)
+	if err != nil {
+		return err
+	}
+	defer clear(key)
+	initOnce.Do(func() {
+		if code := C.ft_init(); code != 0 {
+			initError = fmt.Errorf(i18n.Text("NSS initialization failed: %d"), code)
+		}
+	})
+	if initError != nil {
+		return initError
+	}
+	var code C.int
+	if C.ft_validate_server_cert((*C.uchar)(unsafe.Pointer(&chain[0])), C.uint(len(chain)),
+		(*C.uchar)(unsafe.Pointer(&key[0])), C.uint(len(key)), &code) < 0 {
+		return fmt.Errorf("NSS server certificate configuration failed: %d", code)
+	}
+	return nil
+}
+
 // serverALPN converts preference order into NSS's fallback-first format.
 // Reject empty, duplicated and unsupported protocol sets before network I/O.
 func serverALPN(protocols []string) ([]byte, error) {
@@ -363,9 +388,9 @@ func serverALPN(protocols []string) ([]byte, error) {
 // AcceptTLSContext performs a native server-side TLS 1.3 handshake over an
 // accepted raw TCP connection. It takes ownership of raw, including on failure.
 // The caller supplies one immutable certificate snapshot and desired ALPN order.
-// Client certificates, SNI-based selection, session resumption and 0-RTT are
-// intentionally unsupported; callers must not use this as a production listener
-// until HTTP routing, reload, shutdown and resource limits are integrated.
+// Client certificates, dynamic SNI certificate selection, session resumption and
+// 0-RTT are intentionally unsupported. A missing ALPN is allowed only if HTTP/1.1
+// is enabled; ConnectionState preserves the empty negotiated protocol in that case.
 func AcceptTLSContext(ctx context.Context, raw net.Conn, certificate *tls.Certificate, protocols []string) (net.Conn, error) {
 	if raw == nil {
 		return nil, errors.New("NSS TLS connection is nil")
@@ -435,6 +460,11 @@ func AcceptTLSContext(ctx context.Context, raw net.Conn, certificate *tls.Certif
 		return nil, fmt.Errorf("NSS server handshake/ALPN failed: %d", code)
 	}
 	switch result {
+	case 0:
+		if !slices.Contains(protocols, "http/1.1") {
+			c.Close()
+			return nil, errors.New("NSS server requires negotiated h2 ALPN")
+		}
 	case 1:
 		c.protocol = "h2"
 	case 2:
@@ -562,6 +592,14 @@ func ft_go_write(handle C.uintptr_t, buffer unsafe.Pointer, length C.int) C.int 
 		}
 	}
 	return C.int(total)
+}
+
+//export ft_go_server_name
+func ft_go_server_name(handle C.uintptr_t, buffer unsafe.Pointer, length C.int) {
+	c := cgo.Handle(handle).Value().(*conn)
+	if length > 0 && length <= 255 {
+		c.serverName = string(C.GoBytes(buffer, length))
+	}
 }
 
 //export ft_go_cert

@@ -54,7 +54,7 @@ func checkConfigCommand(args []string, out io.Writer) error {
 	server := fs.String("config", "", "private server JSON file")
 	link := fs.String("link-file", "", "private client profile file (stdin is not supported)")
 	ca := fs.String("ca-cert", "", "additional client trusted certificate PEM")
-	engine := fs.String("engine", "builtin", "client engine: builtin or mozilla")
+	engine := fs.String("engine", defaultClientEngine(), "client engine: auto, builtin, mozilla or necko")
 	jsonOutput := fs.Bool("json", false, "print a schema-1 JSON report")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -155,7 +155,7 @@ func checkServerConfig(path string, r *configReport) {
 	var certExpiry time.Time
 	if err == nil {
 		var store *tlsidentity.CertificateStore
-		store, err = tlsidentity.NewCertificateStore(c.Certificate, c.PrivateKey)
+		store, err = newServerCertificateStore(c.Certificate, c.PrivateKey)
 		if err == nil {
 			certExpiry, _ = store.Expiry()
 		}
@@ -222,7 +222,8 @@ func checkClientConfig(path, ca, engine string, r *configReport) {
 	if err != nil {
 		return
 	}
-	plan, err := transportengine.Resolve(transportengine.Config{Engine: engine, Transport: c.Transport, TLSBackend: c.TLSBackend})
+	plan, err := transportengine.Resolve(transportengine.Config{Engine: engine, Transport: c.Transport, TLSBackend: c.TLSBackend,
+		AutoNeckoExcluded: (c.ProtocolPolicy == contract.ProtocolStrict || c.Padding || c.AdaptivePadding) && !transportengine.NativeHTTPHeaders(c.Transport)})
 	r.add("engine", "requested engine is compatible with this build and profile", err)
 	if err != nil {
 		return

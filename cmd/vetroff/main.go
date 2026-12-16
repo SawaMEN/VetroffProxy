@@ -22,11 +22,18 @@ import (
 	"github.com/SawaMEN/VetroffProxy/internal/egress"
 	"github.com/SawaMEN/VetroffProxy/internal/profile"
 	"github.com/SawaMEN/VetroffProxy/internal/stealth"
-	"github.com/SawaMEN/VetroffProxy/internal/tlsidentity"
 	"github.com/SawaMEN/VetroffProxy/internal/transportengine"
 	"github.com/SawaMEN/VetroffProxy/internal/tunnel"
 	"github.com/SawaMEN/VetroffProxy/internal/xhttp"
 )
+
+// Use Mozilla by default when NSS or the bundled Necko runtime is present.
+func defaultClientEngine() string {
+	if buildinfo.NSSAvailable || transportengine.DefaultNeckoBundle() != "" {
+		return "auto"
+	}
+	return "builtin"
+}
 
 func main() {
 	log.SetFlags(log.LstdFlags | log.LUTC)
@@ -88,7 +95,7 @@ func main() {
 		autoCert := fs.Bool("auto-cert", false, "generate a local TLS certificate for the server address")
 		out := fs.String("out", "vetroff-config", i18n.Text("new private configuration directory (must not exist)"))
 		transport := fs.String("transport", "h2-connect", i18n.Text("native transport: h2-connect, h2-post, h3-post, h3-connect, wss, xhttp-stream-one, xhttp-stream-up or xhttp-packet-up (no external proxy)"))
-		backend := fs.String("tls-backend", "auto", i18n.Text("TLS backend: auto (NSS for TCP on tagged Linux, Go for H3), go, or nss"))
+		backend := fs.String("tls-backend", "auto", i18n.Text("TLS backend: auto, go (legacy), or nss (native H3 requires Neqo or Necko)"))
 		sni := fs.String("sni", "", i18n.Text("verified TLS server name (default: URL hostname)"))
 		ca := fs.String("ca-cert", "", i18n.Text("additional trusted certificate PEM"))
 		join := fs.String("join-link-file", "", i18n.Text("join a main node using its connection file"))
@@ -302,7 +309,7 @@ func main() {
 			stop := watchAccess(controller, *usersFile, *bondRelay != "")
 			defer stop()
 		}
-		certificates, err := tlsidentity.NewCertificateStore(*cert, *key)
+		certificates, err := newServerCertificateStore(*cert, *key)
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -320,6 +327,11 @@ func main() {
 			MaxHeaderBytes:    32 << 10,
 		}
 		log.Printf(i18n.Text("HTTPS CONNECT listener: %s"), *listen)
+		if buildinfo.NSSAvailable {
+			log.Print("TCP TLS backend: Mozilla NSS")
+		} else {
+			log.Print("TCP TLS backend: legacy Go (non-native build)")
+		}
 		listener, err := net.Listen("tcp", *listen)
 		if err != nil {
 			log.Fatal(err)
@@ -416,14 +428,10 @@ func main() {
 		}
 		engine := new(string)
 		if os.Args[1] == "client" {
-			defaultEngine := "builtin"
-			if transportengine.DefaultNeckoBundle() != "" {
-				defaultEngine = "auto"
-			}
-			fs.StringVar(engine, "engine", defaultEngine, i18n.Text("local transport engine: auto (compatible Necko or NSS/Neqo; legacy Go on non-native builds), builtin, mozilla, necko"))
+			fs.StringVar(engine, "engine", defaultClientEngine(), i18n.Text("local transport engine: auto (compatible Necko or NSS/Neqo; legacy Go on non-native builds), builtin, mozilla, necko"))
 		}
 		nativeTransport := fs.String("transport", "h2-connect", i18n.Text("native transport: h2-connect, h2-post, h3-post, h3-connect, wss, xhttp-stream-one, xhttp-stream-up, xhttp-packet-up, or auto with --engine mozilla"))
-		tlsBackend := fs.String("tls-backend", "auto", i18n.Text("TLS backend: auto (NSS for TCP on tagged Linux, Go for H3), go, or nss"))
+		tlsBackend := fs.String("tls-backend", "auto", i18n.Text("TLS backend: auto, go (legacy), or nss (native H3 requires Neqo or Necko)"))
 		quicBackend, h3Fallback := new(string), new(string)
 		quicTimeout := new(time.Duration)
 		engineStatusInterval := new(time.Duration)

@@ -22,6 +22,7 @@ extern int ft_go_read(uintptr_t handle, void *buffer, int length);
 extern int ft_go_write(uintptr_t handle, void *buffer, int length);
 extern int ft_go_cert(uintptr_t handle, void *buffer, int length);
 extern int ft_go_verify(uintptr_t handle);
+extern void ft_go_server_name(uintptr_t handle, void *buffer, int length);
 extern void ft_go_ticket(uintptr_t handle, void *buffer, int length, int64_t expires);
 
 typedef struct { uintptr_t handle; PRNetAddr local,remote; } Layer;
@@ -172,6 +173,30 @@ static SECStatus configure_server_cert(PRFileDesc *fd,const unsigned char *packe
  if(result!=SECSuccess)PR_SetError(error,0);
  return result;
 }
+/* Check the same native key/certificate configuration without binding or
+ * connecting a network socket. Used before publishing a reload snapshot. */
+int ft_validate_server_cert(const unsigned char *chain,unsigned int chain_len,const unsigned char *key,unsigned int key_len,int *error){
+ PRFileDesc *raw=PR_NewTCPSocket();
+ if(!raw){*error=PR_GetError();return -1;}
+ PRFileDesc *fd=SSL_ImportFD(NULL,raw);
+ if(!fd){*error=PR_GetError();PR_Close(raw);return -1;}
+ SECStatus result=configure_server_cert(fd,chain,chain_len,key,key_len);
+ if(result!=SECSuccess)*error=PR_GetError();
+ PR_Close(fd);
+ return result==SECSuccess?0:-1;
+}
+/* Static certificate selection matches CertificateStore.Get. Capture SNI
+ * only as request metadata; never trust it for authorization. */
+static PRInt32 server_name(PRFileDesc *fd,const SECItem *names,PRUint32 count,void *arg){
+ (void)fd;
+ for(PRUint32 i=0;i<count;i++){
+  if(names[i].type!=0)continue; /* host_name (RFC 6066) */
+  if(!names[i].len || names[i].len>255 || memchr(names[i].data,0,names[i].len))return SSL_SNI_SEND_ALERT;
+  ft_go_server_name((uintptr_t)arg,names[i].data,(int)names[i].len);
+  break;
+ }
+ return SSL_SNI_CURRENT_CONFIG_IS_USED;
+}
 PRFileDesc *ft_server_new(uintptr_t handle,const char *local,const char *remote,const unsigned char *alpn,unsigned int alpn_len,const unsigned char *chain,unsigned int chain_len,const unsigned char *key,unsigned int key_len,int *error){
  PRFileDesc *fd=new_socket(handle,local,remote,error);
  if(!fd)return NULL;
@@ -185,6 +210,7 @@ PRFileDesc *ft_server_new(uintptr_t handle,const char *local,const char *remote,
     SSL_VersionRangeSet(fd,&range)!=SECSuccess ||
     SSL_SetNextProtoNego(fd,alpn,alpn_len)!=SECSuccess ||
     configure_server_cert(fd,chain,chain_len,key,key_len)!=SECSuccess ||
+    SSL_SNISocketConfigHook(fd,server_name,(void *)handle)!=SECSuccess ||
     SSL_ResetHandshake(fd,PR_TRUE)!=SECSuccess){*error=PR_GetError();PR_Close(fd);return NULL;}
  return fd;
 }
@@ -197,8 +223,11 @@ int ft_server_handshake(PRFileDesc *fd,uint16_t *cipher,int *error){
   *error=PR_PROTOCOL_NOT_SUPPORTED_ERROR;return -1;
  }
  *cipher=info.cipherSuite;
- if(SSL_GetNextProto(fd,&state,proto,&length,sizeof(proto))!=SECSuccess ||
-    state!=SSL_NEXT_PROTO_NEGOTIATED){*error=PR_PROTOCOL_NOT_SUPPORTED_ERROR;return -1;}
+ if(SSL_GetNextProto(fd,&state,proto,&length,sizeof(proto))!=SECSuccess){*error=PR_GetError();return -1;}
+ /* An HTTP/1.1-only peer may omit ALPN. Go checks whether the listener
+  * allows that protocol; no-overlap and other reported states still fail. */
+ if(state==SSL_NEXT_PROTO_NO_SUPPORT && length==0)return 0;
+ if(state!=SSL_NEXT_PROTO_NEGOTIATED){*error=PR_PROTOCOL_NOT_SUPPORTED_ERROR;return -1;}
  if(length==2 && memcmp(proto,"h2",2)==0)return 1;
  if(length==8 && memcmp(proto,"http/1.1",8)==0)return 2;
  *error=PR_PROTOCOL_NOT_SUPPORTED_ERROR;return -1;

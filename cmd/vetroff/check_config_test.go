@@ -19,7 +19,9 @@ import (
 
 	"github.com/SawaMEN/VetroffProxy/internal/bootstrap"
 	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
+	"github.com/SawaMEN/VetroffProxy/internal/neqo"
 	"github.com/SawaMEN/VetroffProxy/internal/profile"
+	"github.com/SawaMEN/VetroffProxy/internal/transportengine"
 )
 
 func checkServerFixture(t *testing.T) (bootstrap.ServerConfig, string) {
@@ -299,5 +301,40 @@ func TestCheckConfigArgumentsAndExitStatus(t *testing.T) {
 	cmd.Env = helperEnv(false)
 	if output, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(output), "--link-file") {
 		t.Fatal("CLI help failed")
+	}
+}
+
+func TestCheckConfigNativeDefaultEngine(t *testing.T) {
+	if !buildinfo.NSSAvailable || transportengine.DefaultNeckoBundle() != "" {
+		t.Skip("requires standalone NSS build")
+	}
+	c := profile.Config{Version: 1, Servers: []string{"https://unresolvable.invalid"}, Username: "test", Password: "secret", Transport: "h2-connect", TLSBackend: "auto"}
+	path := filepath.Join(t.TempDir(), "connection.txt")
+	save := func() {
+		t.Helper()
+		link, err := profile.Encode(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(link+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save()
+	r, err, _ := runConfigReport(t, "--link-file", path)
+	if err != nil || !r.OK || r.Settings["engine"] != "mozilla" || r.Settings["tls_backend"] != "nss" {
+		t.Fatalf("default engine is not native NSS: %+v, %v", r, err)
+	}
+	if !neqo.Available {
+		c.Transport = "h3-post"
+		save()
+		r, err, _ := runConfigReport(t, "--link-file", path)
+		if err == nil || r.OK {
+			t.Fatal("automatic H3 silently selected Go QUIC without Neqo")
+		}
+		r, err, _ = runConfigReport(t, "--link-file", path, "--engine", "builtin")
+		if err != nil || !r.OK {
+			t.Fatalf("explicit legacy H3 selection: %+v, %v", r, err)
+		}
 	}
 }

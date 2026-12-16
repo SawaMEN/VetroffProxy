@@ -321,9 +321,13 @@ func TestNSSServerTLS13(t *testing.T) {
 		{"http11", []string{"http/1.1"}, []string{"http/1.1"}, "http/1.1"},
 		{"h2-preferred", []string{"h2", "http/1.1"}, []string{"http/1.1", "h2"}, "h2"},
 		{"http11-preferred", []string{"http/1.1", "h2"}, []string{"h2", "http/1.1"}, "http/1.1"},
+		{"http11-no-alpn", []string{"h2", "http/1.1"}, nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			certificate, roots := serverTestCertificate(t, tc.name == "h2")
+			if err := ValidateServerCertificate(certificate); err != nil {
+				t.Fatal(err)
+			}
 			listener, err := net.Listen("tcp", "127.0.0.1:0")
 			if err != nil {
 				t.Fatal(err)
@@ -345,7 +349,7 @@ func TestNSSServerTLS13(t *testing.T) {
 				}
 				defer secure.Close()
 				state := secure.(interface{ ConnectionState() tls.ConnectionState }).ConnectionState()
-				if !state.HandshakeComplete || state.Version != tls.VersionTLS13 || state.NegotiatedProtocol != tc.want || state.DidResume || state.CipherSuite == 0 {
+				if !state.HandshakeComplete || state.Version != tls.VersionTLS13 || state.NegotiatedProtocol != tc.want || state.DidResume || state.CipherSuite == 0 || state.ServerName != "localhost" {
 					done <- fmt.Errorf("unexpected NSS server TLS state: %+v", state)
 					return
 				}
@@ -495,6 +499,9 @@ func TestNSSServerMaterialAndALPNValidation(t *testing.T) {
 	bad.PrivateKey, _ = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if _, _, err := serverMaterial(&bad); err == nil {
 		t.Fatal("accepted mismatched private key")
+	}
+	if err := ValidateServerCertificate(&bad); err == nil {
+		t.Fatal("native preflight accepted mismatched private key")
 	}
 	for _, protocols := range [][]string{nil, {"h3"}, {"h2", "h2"}} {
 		if _, err := serverALPN(protocols); err == nil {
