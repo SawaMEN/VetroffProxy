@@ -61,6 +61,8 @@ def check(tags=""):
         command + [".", "./cmd/vetroff", "./processhost"], cwd=ROOT, text=True
     ).splitlines()
     for package in packages:
+        if "mozilla" in tags.split(",") and under(package, "github.com/quic-go"):
+            errors.append("legacy QUIC linked into Mozilla runtime: " + package)
         if any(under(package.lower(), p.lower()) for p in HOST_MODULES):
             errors.append("host VPN dependency in runtime: " + package)
         if package not in PROMOTED_RUNTIME_PACKAGES and any(under(package, p) for p in RESEARCH_PACKAGES):

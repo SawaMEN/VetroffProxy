@@ -127,6 +127,9 @@ func (c *Client) ConfigureMozillaTransport(mode, serverName, pin, clientProfile,
 }
 
 func makeNativeTransport(mode, backend string, config *tls.Config, auth string, settings xhttp.Settings, receiveProfile, clientProfile string, quic quicSettings, custom ...contextDial) (tlsTransport, error) {
+	if buildinfo.MozillaOnly && backend != "nss" {
+		return nil, errors.New("Mozilla build requires NSS")
+	}
 	if err := nsstls.ValidateClientProfile(clientProfile); err != nil {
 		return nil, err
 	}
@@ -185,22 +188,10 @@ func makeNativeTransport(mode, backend string, config *tls.Config, auth string, 
 			}
 			return postTransport{tlsTransport: selected, host: config.ServerName}, nil
 		}
-		if backend != "go" {
-			return nil, i18n.Error("HTTP/3 requires Go QUIC TLS; NSS cannot be selected")
+		if backend != "go" || compatibility.h3 == nil {
+			return nil, i18n.Error("HTTP/3 requires a compiled QUIC backend matching the TLS policy")
 		}
-		var selected tlsTransport
-		if quic.fallback {
-			selected = newGoH3Fallback(config, quic)
-		} else {
-			selected = newH3ConnectTransport(config, quic.timeout)
-			if quic.status != nil {
-				selected = observedTransport{tlsTransport: selected, status: quic.status, route: "h3"}
-			}
-		}
-		if mode == "h3-post" {
-			selected = postTransport{tlsTransport: selected, host: config.ServerName}
-		}
-		return selected, nil
+		return compatibility.h3(mode, config, quic), nil
 	}
 	if mode == "wss" {
 		return newWSSTransport(backend, config, auth, clientProfile)
@@ -289,6 +280,9 @@ func (t *wssTransport) CloseIdleConnections() {
 }
 
 func newWSSTransport(backend string, config *tls.Config, auth, clientProfile string) (tlsTransport, error) {
+	if backend != "nss" && (backend != "go" || compatibility.h2 == nil) {
+		return nil, errors.New("unsupported WebSocket TLS backend")
+	}
 	// Validate the build now, rather than silently switching away from NSS later.
 	if backend == "nss" {
 		probe, err := nsstls.NewTransportWithProfiles(config, "", clientProfile)

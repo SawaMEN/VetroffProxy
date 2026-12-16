@@ -10,9 +10,18 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
 	"github.com/SawaMEN/VetroffProxy/internal/enginestatus"
 	"github.com/SawaMEN/VetroffProxy/internal/neqo"
 )
+
+// These optional entry points remain nil in Mozilla-only binaries.
+var compatibility struct {
+	h2    func(*tls.Config, string, ...contextDial) (*http.Transport, error)
+	h3    func(string, *tls.Config, quicSettings) tlsTransport
+	serve func(*Server, context.Context, net.PacketConn, *tls.Config, int) error
+	retry func(error) bool
+}
 
 func isH3Transport(mode string) bool { return mode == "h3-post" || mode == "h3-connect" }
 
@@ -23,7 +32,10 @@ func (s *Server) ServeHTTP3(ctx context.Context, packetConn net.PacketConn, conf
 	if neqo.Available {
 		return neqo.ServeHTTP3(ctx, packetConn, config, maxConnections, s)
 	}
-	return s.serveLegacyHTTP3(ctx, packetConn, config, maxConnections)
+	if compatibility.serve == nil {
+		return neqo.ErrUnavailable
+	}
+	return compatibility.serve(s, ctx, packetConn, config, maxConnections)
 }
 
 type quicSettings struct {
@@ -34,12 +46,21 @@ type quicSettings struct {
 }
 
 // SetQUICBackend configures HTTP/3 CONNECT and POST. Configure after SetTransport and
-// before bond/Serve. Default remains quic-go; explicit Neqo never selects it.
+// before bond/Serve. Mozilla builds only accept Neqo for HTTP/3.
 func (c *Client) SetQUICBackend(backend string, h2Fallback bool, timeout time.Duration) error {
-	if backend == "" {
+	if buildinfo.MozillaOnly {
+		if backend == "" || backend == "auto" {
+			backend = ""
+			if isH3Transport(c.nativeTransport) {
+				backend = "neqo"
+			}
+		} else if backend != "neqo" {
+			return errors.New("Mozilla build requires Neqo for HTTP/3")
+		}
+	} else if backend == "" {
 		backend = "quic-go"
 	}
-	if backend != "quic-go" && backend != "neqo" {
+	if backend != "" && backend != "quic-go" && backend != "neqo" {
 		return errors.New("QUIC backend must be quic-go or neqo")
 	}
 	if c.bondClient != nil || c.bondDiscovery != nil {

@@ -151,6 +151,9 @@ def verify(archive, checksum, expected_commit, *, smoke=False, transport_report=
         if (versions.get("nss_version") != "3.135" or versions.get("neqo_version") != "0.37.0"
                 or versions.get("commit") != expected_commit
                 or versions.get("neqo_revision") != NEQO_REV
+                or versions.get("tls_backends") != ["nss"]
+                or versions.get("quic_backends") != ["neqo"]
+                or versions.get("default_tls_backend") != "nss"
                 or versions.get("build_flavor") != "mozilla"
                 or versions.get("dirty") is not True):
             raise ValueError("unexpected packaged executable version: " + str(versions))

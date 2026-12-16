@@ -220,46 +220,6 @@ func retryableSetupError(err error) bool {
 	return errors.As(err, &networkError) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed)
 }
 
-// The default net/http transport can otherwise fall back to HTTP/1.1. Require
-// h2 before sending any proxy authorization, matching the NSS backend policy.
-func dialGoH2(ctx context.Context, network, addr string, config *tls.Config, custom ...contextDial) (net.Conn, error) {
-	dial := (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
-	if len(custom) != 0 && custom[0] != nil {
-		dial = custom[0]
-	}
-	raw, err := dial(ctx, network, addr)
-	if err != nil {
-		if raw != nil {
-			_ = raw.Close()
-		}
-		return nil, err
-	}
-	if raw == nil {
-		return nil, errors.New("outer dialer returned a nil connection")
-	}
-	cfg := config.Clone()
-	cfg.NextProtos = []string{"h2"}
-	if cfg.ServerName == "" {
-		cfg.ServerName, _, err = net.SplitHostPort(addr)
-		if err != nil {
-			raw.Close()
-			return nil, err
-		}
-	}
-	secure := tls.Client(raw, cfg)
-	handshake, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if err := secure.HandshakeContext(handshake); err != nil {
-		raw.Close()
-		return nil, err
-	}
-	if secure.ConnectionState().NegotiatedProtocol != "h2" {
-		raw.Close()
-		return nil, errH2Required
-	}
-	return secure, nil
-}
-
 // SetBalance configures new-stream scheduling before Serve. A stream is never
 // striped or replayed; counts include both setup and established streams.
 func (c *Client) SetBalance(mode string) error {

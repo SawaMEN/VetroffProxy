@@ -566,10 +566,11 @@ func (a *serverActor) command(op serverOp) {
 }
 
 func (a *serverActor) events(buf []byte) (bool, error) {
-	for range 128 {
+	for i := range 128 {
 		kind, id, fin, n, err := a.engine.event(buf)
 		if err != nil || kind == 0 {
-			return false, err
+			// A read, write or reset can queue output after the last poll.
+			return i != 0, err
 		}
 		slot := a.streams[id]
 		switch kind {

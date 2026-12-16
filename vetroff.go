@@ -56,11 +56,11 @@ type ClientConfig struct {
 	ServerURL              string
 	Credentials            Credentials
 	CACertFile             string
-	Engine                 string // Empty uses auto on NSS builds, builtin otherwise; builtin explicitly retains legacy selection.
+	Engine                 string // Empty uses auto on NSS builds, builtin otherwise; Mozilla builds require native TLS for all engines.
 	BrowserProfile         string // Experimental local TLS/H2 preset: firefox-158; requires NSS, fails closed.
-	TLSBackend             string // Empty selects auto; native H3 requires Neqo or Necko, explicit legacy Go remains available.
+	TLSBackend             string // Empty selects auto; Mozilla builds reject Go TLS.
 	Transport              string // Empty selects h2-connect.
-	QUICBackend            string // Empty selects the engine default; quic-go explicitly selects the legacy H3 backend.
+	QUICBackend            string // Empty selects the engine default; Mozilla builds reject quic-go.
 	H3Fallback             string // Empty/none or h2; only before HTTP request dispatch (quic-go or Neqo).
 	QUICHandshakeTimeout   time.Duration
 	ServerName, SPKIPin    string
@@ -132,8 +132,8 @@ func NewClient(config ClientConfig) (*Client, error) {
 			if config.TLSBackend == "" || config.TLSBackend == "auto" {
 				config.TLSBackend = "nss"
 			}
-			if config.TLSBackend != "nss" && config.TLSBackend != "go" {
-				return nil, errors.New("custom outer dialer requires NSS or explicit legacy Go TLS")
+			if config.TLSBackend != "nss" && (buildinfo.MozillaOnly || config.TLSBackend != "go") {
+				return nil, errors.New("requested outer dialer TLS backend is unavailable")
 			}
 		case "auto", "mozilla":
 			if config.TLSBackend != "" && config.TLSBackend != "auto" && config.TLSBackend != "nss" {

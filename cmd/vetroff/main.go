@@ -36,6 +36,13 @@ func defaultClientEngine() string {
 	return "builtin"
 }
 
+func tlsBackendHelp() string {
+	if buildinfo.MozillaOnly {
+		return "TLS backend: auto or nss"
+	}
+	return i18n.Text("TLS backend: auto, go (legacy), or nss (native H3 requires Neqo or Necko)")
+}
+
 func main() {
 	log.SetFlags(log.LstdFlags | log.LUTC)
 	args, err := i18n.SelectLanguage(os.Args[1:])
@@ -96,7 +103,7 @@ func main() {
 		autoCert := fs.Bool("auto-cert", false, "generate a local TLS certificate for the server address")
 		out := fs.String("out", "vetroff-config", i18n.Text("new private configuration directory (must not exist)"))
 		transport := fs.String("transport", "h2-connect", i18n.Text("native transport: h2-connect, h2-post, h3-post, h3-connect, wss, xhttp-stream-one, xhttp-stream-up or xhttp-packet-up (no external proxy)"))
-		backend := fs.String("tls-backend", "auto", i18n.Text("TLS backend: auto, go (legacy), or nss (native H3 requires Neqo or Necko)"))
+		backend := fs.String("tls-backend", "auto", tlsBackendHelp())
 		sni := fs.String("sni", "", i18n.Text("verified TLS server name (default: URL hostname)"))
 		ca := fs.String("ca-cert", "", i18n.Text("additional trusted certificate PEM"))
 		join := fs.String("join-link-file", "", i18n.Text("join a main node using its connection file"))
@@ -435,7 +442,7 @@ func main() {
 			fs.StringVar(engine, "engine", defaultClientEngine(), i18n.Text("local transport engine: auto (compatible Necko or NSS/Neqo; legacy Go on non-native builds), builtin, mozilla, necko"))
 		}
 		nativeTransport := fs.String("transport", "h2-connect", i18n.Text("native transport: h2-connect, h2-post, h3-post, h3-connect, wss, xhttp-stream-one, xhttp-stream-up, xhttp-packet-up, or auto with --engine mozilla"))
-		tlsBackend := fs.String("tls-backend", "auto", i18n.Text("TLS backend: auto, go (legacy), or nss (native H3 requires Neqo or Necko)"))
+		tlsBackend := fs.String("tls-backend", "auto", tlsBackendHelp())
 		quicBackend, h3Fallback := new(string), new(string)
 		quicTimeout := new(time.Duration)
 		engineStatusInterval := new(time.Duration)
@@ -446,10 +453,15 @@ func main() {
 			fs.DurationVar(nodeStatusInterval, "node-status-interval", 0, i18n.Text("optional local passive node metrics JSON log interval; 0 disables, minimum 1s"))
 			fs.DurationVar(bondMetricsInterval, "bond-metrics-interval", 0, i18n.Text("optional local Bond path goodput and queue JSON log interval; 0 disables, minimum 1s"))
 		}
-		*quicBackend = "quic-go"
+		quicDefault := "quic-go"
+		quicHelp := i18n.Text("QUIC client: quic-go or experimental neqo (h3-post or h3-connect only)")
+		if buildinfo.MozillaOnly {
+			quicDefault, quicHelp = "auto", "QUIC client: auto or neqo (h3-post or h3-connect only)"
+		}
+		*quicBackend = quicDefault
 		*h3Fallback = "none"
 		if os.Args[1] == "client" {
-			fs.StringVar(quicBackend, "quic-backend", "quic-go", i18n.Text("QUIC client: quic-go or experimental neqo (h3-post or h3-connect only)"))
+			fs.StringVar(quicBackend, "quic-backend", quicDefault, quicHelp)
 			fs.StringVar(h3Fallback, "h3-fallback", "none", i18n.Text("QUIC handshake fallback: none or h2 (before sending a request)"))
 			fs.DurationVar(quicTimeout, "quic-handshake-timeout", 0, i18n.Text("QUIC handshake budget (100ms through 10s, default 2s with fallback)"))
 		}

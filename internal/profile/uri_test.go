@@ -3,6 +3,8 @@ package profile
 import (
 	"crypto/x509"
 	"encoding/base64"
+	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
+	"github.com/SawaMEN/VetroffProxy/internal/neqo"
 	"github.com/SawaMEN/VetroffProxy/internal/tlsidentity"
 	"reflect"
 	"strings"
@@ -125,7 +127,7 @@ func TestNativeTransportProfiles(t *testing.T) {
 		}
 		c.TLSBackend = "nss"
 		_, err = Encode(c)
-		if (err != nil) != (mode == "h3-post" || mode == "h3-connect") {
+		if (err != nil) != ((mode == "h3-post" || mode == "h3-connect") && (!neqo.Available || !buildinfo.NSSAvailable)) {
 			t.Fatal("unsafe TLS backend combination", mode, err)
 		}
 	}

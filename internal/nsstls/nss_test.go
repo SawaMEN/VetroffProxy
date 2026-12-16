@@ -538,6 +538,22 @@ func TestNSSNamedServerIdentity(t *testing.T) {
 			if err := probeServerIdentity(first.Nickname()); err != nil {
 				t.Fatal(err)
 			}
+			shared, err := RegisterServerIdentity(pair)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer shared.Close()
+			if shared.Nickname() != first.Nickname() {
+				t.Fatal("duplicate registration of identical NSS identity")
+			}
+			for range 2 {
+				if err := shared.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := probeServerIdentity(first.Nickname()); err != nil {
+				t.Fatalf("shared token retired too early: %v", err)
+			}
 			var secondPair *tls.Certificate
 			t.Run("second-pair", func(t *testing.T) {
 				secondPair, _ = serverTestCertificate(t, rsaLeaf)

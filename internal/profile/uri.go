@@ -14,9 +14,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/SawaMEN/VetroffProxy/internal/authheader"
+	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
 	"github.com/SawaMEN/VetroffProxy/internal/cluster"
 	"github.com/SawaMEN/VetroffProxy/internal/contract"
 	"github.com/SawaMEN/VetroffProxy/internal/i18n"
+	"github.com/SawaMEN/VetroffProxy/internal/neqo"
 	"github.com/SawaMEN/VetroffProxy/internal/stealth"
 	"github.com/SawaMEN/VetroffProxy/internal/tlsidentity"
 	"github.com/SawaMEN/VetroffProxy/internal/xhttp"
@@ -108,7 +110,10 @@ func (c *Config) normalize() error {
 	if c.Encryption != "tls13" {
 		return invalid()
 	}
-	if (c.Transport == "h3-post" || c.Transport == "h3-connect") && c.TLSBackend == "nss" {
+	if buildinfo.MozillaOnly && c.TLSBackend == "go" {
+		return invalid()
+	}
+	if (c.Transport == "h3-post" || c.Transport == "h3-connect") && c.TLSBackend == "nss" && (!neqo.Available || !buildinfo.NSSAvailable) {
 		return invalid()
 	}
 	if c.TLSBackend != "auto" && c.TLSBackend != "go" && c.TLSBackend != "nss" {

@@ -16,7 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
 	"github.com/SawaMEN/VetroffProxy/internal/cluster"
+	"github.com/SawaMEN/VetroffProxy/internal/neqo"
 	"github.com/SawaMEN/VetroffProxy/internal/profile"
 )
 
@@ -145,6 +147,20 @@ func TestSetupNativeTransports(t *testing.T) {
 	o := fixture(t, "main.example")
 	o.Transport = "h3-post"
 	o.TLSBackend = "nss"
+	if neqo.Available && buildinfo.NSSAvailable {
+		if err := Generate(o); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(o.Output, "connection.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		config, err := profile.Decode(strings.TrimSpace(string(data)))
+		if err != nil || config.TLSBackend != "nss" || config.Transport != "h3-post" {
+			t.Fatal("native H3 configuration changed TLS policy", err)
+		}
+		return
+	}
 	if err := Generate(o); err == nil {
 		t.Fatal("NSS silently changed to Go QUIC")
 	}

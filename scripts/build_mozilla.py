@@ -114,6 +114,7 @@ def package(argv):
             '-X github.com/SawaMEN/VetroffProxy/internal/buildinfo.' + key + '=' + val
             for key, val in values.items())
         executable = staging / 'vetroff'
+        run([sys.executable, ROOT / 'scripts/check_core_boundaries.py', '--tags', 'nss,neqo,mozilla'], env=env)
         run([argv.go, 'build', '-mod=readonly', '-trimpath', '-buildvcs=false',
              '-tags', 'nss,neqo,mozilla', '-ldflags', ldflags,
              '-o', executable, './cmd/vetroff'], env=env)
@@ -122,7 +123,7 @@ def package(argv):
         go_version = release.command([argv.go, 'env', 'GOVERSION'], env)
         if not go_version.startswith('go'):
             raise ValueError('cannot identify Go compiler')
-        files = release.licenses(argv.go, env)
+        files = release.licenses(argv.go, env, tags='nss,neqo,mozilla')
         files.update(release.integration_files())
         for name, content in runtime_files.items():
             if name in files:
@@ -144,8 +145,8 @@ def package(argv):
             version=argv.version, commit=commit, build_date=build_date,
             target='linux/amd64/mozilla', goos='linux', goarch='amd64',
             build_flavor='mozilla', protocol_draft='vetroff-draft-0', experimental=True,
-            engine='mozilla', default_engine='builtin', go_version=go_version,
-            tls_backends=['go', 'nss'], quic_backends=['quic-go', 'neqo'],
+            engine='mozilla', default_engine='auto', go_version=go_version,
+            tls_backends=['nss'], quic_backends=['neqo'],
             nss_version=runtime['nss_version'], neqo_version=lock['neqo_version'],
             neqo_revision=lock['neqo_commit'], rust_toolchain=lock['rust_toolchain'],
             native_compiled=True, tests_run=False, binary_executed=False,

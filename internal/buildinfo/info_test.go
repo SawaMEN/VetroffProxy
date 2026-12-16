@@ -14,6 +14,12 @@ func TestDefaultTLSBackendMatchesCompiledCapabilities(t *testing.T) {
 	if info.DefaultTLSBackend != want {
 		t.Fatalf("default TLS backend = %q, want %q", info.DefaultTLSBackend, want)
 	}
+	if MozillaOnly {
+		if len(info.TLSBackends) != 1 || info.TLSBackends[0] != "nss" {
+			t.Fatalf("unexpected Mozilla TLS backends: %v", info.TLSBackends)
+		}
+		return
+	}
 	if len(info.TLSBackends) == 0 || info.TLSBackends[0] != "go" {
 		t.Fatalf("Go diagnostic backend unavailable: %v", info.TLSBackends)
 	}
@@ -24,6 +30,12 @@ func TestDefaultTLSBackendMatchesCompiledCapabilities(t *testing.T) {
 
 func TestCompiledQUICBackendsAreExplicit(t *testing.T) {
 	info := Current()
+	if MozillaOnly {
+		if len(info.QUICBackends) != 1 || info.QUICBackends[0] != "neqo" || info.NeqoRevision != neqo.Revision {
+			t.Fatalf("unexpected Mozilla QUIC backends: %v", info.QUICBackends)
+		}
+		return
+	}
 	if len(info.QUICBackends) == 0 || info.QUICBackends[0] != "quic-go" {
 		t.Fatal("default QUIC backend changed")
 	}

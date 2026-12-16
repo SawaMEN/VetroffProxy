@@ -26,10 +26,12 @@ import (
 )
 
 func TestPublicNeqoContextAndPin(t *testing.T) {
-	t.Run("h3", func(t *testing.T) { testPublicNeqoContextAndPin(t, false) })
-	t.Run("fallback", func(t *testing.T) { testPublicNeqoContextAndPin(t, true) })
+	t.Run("h3", func(t *testing.T) { testPublicNeqoContextAndPin(t, false, false) })
+	t.Run("fallback", func(t *testing.T) { testPublicNeqoContextAndPin(t, true, false) })
+	t.Run("native-server", func(t *testing.T) { testPublicNeqoContextAndPin(t, false, true) })
 }
-func testPublicNeqoContextAndPin(t *testing.T, fallback bool) {
+
+func testPublicNeqoContextAndPin(t *testing.T, fallback, native bool) {
 	credentials := ft.Credentials{Username: "sdk", Password: "test-only"}
 	server, err := ft.NewServer(ft.ServerConfig{Credentials: credentials, AllowPrivateDestinations: true})
 	if err != nil {
@@ -40,7 +42,7 @@ func testPublicNeqoContextAndPin(t *testing.T, fallback bool) {
 	endpoint.TLS = &tls.Config{MinVersion: tls.VersionTLS13}
 	endpoint.StartTLS()
 	defer endpoint.Close()
-	if !fallback {
+	if !fallback && !native {
 		packet, err := net.ListenPacket("udp", strings.TrimPrefix(endpoint.URL, "https://"))
 		if err != nil {
 			t.Fatal(err)
@@ -50,9 +52,52 @@ func testPublicNeqoContextAndPin(t *testing.T, fallback bool) {
 		go func() { defer close(done); _ = h3.Serve(packet) }()
 		defer func() { h3.Close(); packet.Close(); <-done }()
 	}
-	pin := sha256.Sum256(endpoint.Certificate().RawSubjectPublicKeyInfo)
+	digest := sha256.Sum256(endpoint.Certificate().RawSubjectPublicKeyInfo)
+	pin := "sha256/" + base64.StdEncoding.EncodeToString(digest[:])
 	ca := filepath.Join(t.TempDir(), "ca.pem")
 	os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: endpoint.Certificate().Raw}), 0600)
+	url := endpoint.URL
+	if native {
+		material, err := tlsidentity.GenerateLocalIdentity("127.0.0.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pin = material.PinSHA256
+		key := filepath.Join(t.TempDir(), "server.key")
+		if err := os.WriteFile(ca, material.CertificatePEM, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(key, material.PrivateKeyPEM, 0600); err != nil {
+			t.Fatal(err)
+		}
+		socket, err := net.ListenPacket("udp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr := socket.LocalAddr().String()
+		url = "https://" + addr
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			done <- server.ServeHTTP3Context(ctx, socket, ft.ServerHTTPSConfig{CertificateFile: ca, PrivateKeyFile: key, MaxConnections: 2})
+		}()
+		defer func() {
+			cancel()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Error(err)
+				}
+			case <-time.After(6 * time.Second):
+				t.Fatal("SDK HTTP/3 server did not stop")
+			}
+			rebound, err := net.ListenPacket("udp4", addr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rebound.Close()
+		}()
+	}
 	target, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +112,7 @@ func testPublicNeqoContextAndPin(t *testing.T, fallback bool) {
 		data, _ := io.ReadAll(conn)
 		_, _ = conn.Write(data)
 	}()
-	client, err := ft.NewClient(ft.ClientConfig{ServerURL: endpoint.URL, Credentials: credentials, CACertFile: ca, TLSBackend: "nss", Transport: "h3-post", QUICBackend: "neqo", H3Fallback: map[bool]string{false: "none", true: "h2"}[fallback], SPKIPin: "sha256/" + base64.StdEncoding.EncodeToString(pin[:]), QUICHandshakeTimeout: 150 * time.Millisecond})
+	client, err := ft.NewClient(ft.ClientConfig{ServerURL: url, Credentials: credentials, CACertFile: ca, TLSBackend: "nss", Transport: "h3-post", QUICBackend: "neqo", H3Fallback: map[bool]string{false: "none", true: "h2"}[fallback], SPKIPin: pin, QUICHandshakeTimeout: 150 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}

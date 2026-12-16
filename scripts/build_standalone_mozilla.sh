@@ -169,6 +169,9 @@ export LD_LIBRARY_PATH="$RUNNER_TEMP/mozilla-source/dist/Release/lib"
 export CGO_LDFLAGS="-L$LD_LIBRARY_PATH -Wl,--disable-new-dtags -Wl,-rpath,\$ORIGIN/lib"
 unset NSS_DIR NSS_NO_PKG_CONFIG PKG_CONFIG_PATH
 epoch=$(git -C "$GITHUB_WORKSPACE" show -s --format=%ct HEAD)
+python3 scripts/check_core_boundaries.py --tags nss,neqo,mozilla
+go test -race -tags nss,neqo,mozilla ./internal/buildinfo ./internal/transportengine ./internal/profile ./internal/bootstrap -count=1 -timeout=90s
+go test -race -tags nss,neqo,mozilla . ./cmd/vetroff ./internal/neqo -run '^(TestPublicNeqoContextAndPin|TestServerCertificateReloadAndShutdownH2H3|TestMozillaServerNativeCarriers|TestNeqoServerIncompleteAdmission|TestNeqoServerPullIsolation|TestNeqoNativeServerLoopback)$' -count=1 -timeout=120s
 go build -mod=readonly -trimpath -buildvcs=false -tags nss,neqo,mozilla -ldflags "-X github.com/SawaMEN/VetroffProxy/internal/buildinfo.Commit=$GITHUB_SHA" -o "$RUNNER_TEMP/vetroff-candidate" ./cmd/vetroff
 python3 scripts/package_mozilla_candidate.py --source "$RUNNER_TEMP/mozilla-source" --binary "$RUNNER_TEMP/vetroff-candidate" --out "$RUNNER_TEMP/mozilla-qualification" --rust-inventory "$RUNNER_TEMP/candidate-rust-inventory" --commit "$GITHUB_SHA" --epoch "$epoch"
 python3 scripts/verify_mozilla_candidate.py --archive "$RUNNER_TEMP/mozilla-source-qualification.tar.gz" --checksum "$RUNNER_TEMP/mozilla-source-qualification.tar.gz.sha256" --commit "$GITHUB_SHA" --smoke --transport-report "$RUNNER_TEMP/mozilla-transport-smoke.json"

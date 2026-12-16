@@ -31,7 +31,7 @@ import (
 )
 
 // Client exposes local SOCKS5 TCP over the selected native HTTPS transport.
-// NSS is the default in NSS-tagged Linux builds for TCP transports; HTTP/3 defaults to Go QUIC; explicit Neqo uses NSS.
+// Mozilla builds use NSS for TCP and Neqo for HTTP/3.
 type Client struct {
 	managed   *managedTransport
 	outerDial contextDial
@@ -152,34 +152,6 @@ func NewClient(rawURL, user, password, caFile string) (*Client, error) {
 	return c, nil
 }
 
-func newGoTransport(config *tls.Config) *http.Transport {
-	t, _ := newGoTransportWithProfile(config, "")
-	return t
-}
-func newGoTransportWithProfile(config *tls.Config, profile string, custom ...contextDial) (*http.Transport, error) {
-	dial := (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
-	if len(custom) != 0 && custom[0] != nil {
-		dial = custom[0]
-	}
-	protocols := new(http.Protocols)
-	protocols.SetHTTP2(true)
-	t := &http.Transport{
-		Protocols: protocols,
-		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return dialGoH2(ctx, network, addr, config, dial)
-		},
-		TLSClientConfig:   config.Clone(),
-		DialContext:       dial,
-		ForceAttemptHTTP2: true, DisableCompression: true,
-		MaxIdleConns: 64, MaxIdleConnsPerHost: 16,
-		IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 10 * time.Second,
-	}
-	if err := h2profile.Configure(t, profile); err != nil {
-		return nil, err
-	}
-	return t, nil
-}
-
 // NodeStatus returns bounded per-origin passive measurements. It makes no probes.
 // RequestLatencyMS is time to HTTP response headers, not ICMP RTT.
 // RecentFailurePct counts failed requests, not packet loss.
@@ -200,9 +172,8 @@ func (c *Client) SetEngineStatus(engine, transport, tlsBackend, quicBackend, fal
 	c.status.Configure(engine, transport, tlsBackend, quicBackend, fallback)
 }
 
-// SetTLSBackend selects a backend before Serve starts. "auto" uses NSS on
-// supported TCP transports when compiled in, but Go QUIC for HTTP/3 unless Neqo is explicitly configured.
-// Explicit "nss" never silently falls back to Go.
+// SetTLSBackend selects a backend before Serve starts. Explicit "nss"
+// never silently falls back to Go. Mozilla-only builds refuse Go TLS.
 func (c *Client) SetTLSBackend(name string) error {
 	if c.fullManagedHTTP() {
 		if name != "auto" && name != "" {
@@ -220,10 +191,13 @@ func (c *Client) SetTLSBackend(name string) error {
 	default:
 		return fmt.Errorf(i18n.Text("unknown TLS backend %q (choose auto, go or nss)"), name)
 	}
+	if buildinfo.MozillaOnly && name == "go" {
+		return errors.New("Mozilla build requires NSS")
+	}
 	resolved := name
 	if name == "auto" {
 		resolved = "go"
-		if (buildinfo.NSSAvailable && !isH3Transport(c.nativeTransport)) || c.quic.backend == "neqo" {
+		if buildinfo.MozillaOnly || (buildinfo.NSSAvailable && !isH3Transport(c.nativeTransport)) || c.quic.backend == "neqo" {
 			resolved = "nss"
 		}
 	}
@@ -234,14 +208,18 @@ func (c *Client) SetTLSBackend(name string) error {
 		nodePolicies = old.nodePolicies
 		old.mu.Unlock()
 	}
-	transport, err := makeNativeTransport(c.nativeTransport, resolved, c.tlsConfig, basicAuth(c.Username, c.Password), c.xhttpSettings, c.h2ReceiveProfile, c.tlsClientProfile, c.quic, c.outerDial)
+	settings := c.quic
+	if buildinfo.MozillaOnly && isH3Transport(c.nativeTransport) && settings.backend == "" {
+		settings.backend = "neqo"
+	}
+	transport, err := makeNativeTransport(c.nativeTransport, resolved, c.tlsConfig, basicAuth(c.Username, c.Password), c.xhttpSettings, c.h2ReceiveProfile, c.tlsClientProfile, settings, c.outerDial)
 	if err != nil {
 		return err
 	}
 	if c.transport != nil {
 		c.transport.CloseIdleConnections()
 	}
-	c.transport = &identityPool{base: transport, config: c.tlsConfig.Clone(), backend: resolved, mode: c.nativeTransport, quic: c.quic, outerDial: c.outerDial, h2ReceiveProfile: c.h2ReceiveProfile, tlsClientProfile: c.tlsClientProfile, xhttpSettings: c.xhttpSettings, auth: basicAuth(c.Username, c.Password), primary: c.ServerURL.Scheme + "://" + c.ServerURL.Host, policy: c.identity, nodePolicies: nodePolicies, entries: make(map[string]identityEntry), monitor: c.nodeMetrics}
+	c.transport = &identityPool{base: transport, config: c.tlsConfig.Clone(), backend: resolved, mode: c.nativeTransport, quic: settings, outerDial: c.outerDial, h2ReceiveProfile: c.h2ReceiveProfile, tlsClientProfile: c.tlsClientProfile, xhttpSettings: c.xhttpSettings, auth: basicAuth(c.Username, c.Password), primary: c.ServerURL.Scheme + "://" + c.ServerURL.Host, policy: c.identity, nodePolicies: nodePolicies, entries: make(map[string]identityEntry), monitor: c.nodeMetrics}
 	c.backend = name
 	return nil
 }

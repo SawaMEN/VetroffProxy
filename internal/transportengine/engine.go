@@ -69,6 +69,9 @@ func DefaultNeckoBundle() string {
 const BrowserFirefox158 = "firefox-158"
 
 func Resolve(cfg Config) (Plan, error) {
+	if buildinfo.MozillaOnly && (cfg.TLSBackend == "go" || cfg.QUICBackend == "quic-go") {
+		return Plan{}, errors.New("Mozilla build only supports NSS and Neqo")
+	}
 	if cfg.BrowserProfile != "" && cfg.BrowserProfile != "none" {
 		if cfg.BrowserProfile != BrowserFirefox158 {
 			return Plan{}, errors.New("unknown browser profile; supported: firefox-158")
@@ -97,6 +100,20 @@ func Resolve(cfg Config) (Plan, error) {
 	switch cfg.Engine {
 	case "", "builtin":
 		cfg.Engine = "builtin"
+		if buildinfo.MozillaOnly {
+			if cfg.TLSBackend != "" && cfg.TLSBackend != "auto" && cfg.TLSBackend != "nss" {
+				return Plan{}, errors.New("builtin transport requires NSS")
+			}
+			cfg.TLSBackend = "nss"
+			if cfg.Transport == "h3-post" || cfg.Transport == "h3-connect" {
+				if cfg.QUICBackend != "" && cfg.QUICBackend != "auto" && cfg.QUICBackend != "neqo" {
+					return Plan{}, errors.New("builtin HTTP/3 requires Neqo")
+				}
+				cfg.QUICBackend = "neqo"
+			} else if cfg.QUICBackend == "auto" {
+				cfg.QUICBackend = ""
+			}
+		}
 		return Plan{Config: cfg}, nil
 	case "auto":
 		if cfg.NeckoBundle == "" {
@@ -120,7 +137,7 @@ func Resolve(cfg Config) (Plan, error) {
 		// bridge is unavailable. Explicit legacy selection and non-native
 		// builds remain supported during migration.
 		h3 := cfg.Transport == "h3-post" || cfg.Transport == "h3-connect"
-		if buildinfo.NSSAvailable && cfg.TLSBackend != "go" &&
+		if buildinfo.MozillaOnly || buildinfo.NSSAvailable && cfg.TLSBackend != "go" &&
 			(!h3 || cfg.QUICBackend == "" || cfg.QUICBackend == "auto" || cfg.QUICBackend == "neqo") {
 			cfg.Engine = "mozilla"
 			return resolveMozilla(cfg)
@@ -203,7 +220,7 @@ func resolveMozilla(cfg Config) (Plan, error) {
 		if cfg.QUICHandshakeTimeout != 0 {
 			return Plan{}, errors.New("QUIC handshake timeout requires an HTTP/3 transport")
 		}
-		cfg.QUICBackend = "quic-go" // Unused by H2/WSS/XHTTP.
+		cfg.QUICBackend = "" // No QUIC backend is used by H2/WSS/XHTTP.
 		cfg.H3Fallback = "none"
 		var err error
 		cfg, err = resolveMozillaTCPProfiles(cfg, buildinfo.Current().NSSVersion)

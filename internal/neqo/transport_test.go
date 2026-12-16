@@ -670,7 +670,7 @@ func TestNeqoServerIncompleteAdmission(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer client.close()
-		retried := false
+		retried, afterRetry := false, false
 		for range 16 {
 			n, wait, err := client.output(packet)
 			if err != nil {
@@ -688,6 +688,7 @@ func TestNeqoServerIncompleteAdmission(t *testing.T) {
 				t.Fatal(err)
 			}
 			if retried {
+				afterRetry = true
 				break
 			}
 			if n > 0 && dest == peer {
@@ -697,8 +698,8 @@ func TestNeqoServerIncompleteAdmission(t *testing.T) {
 				retried = true
 			}
 		}
-		if !retried || server.count() != 1 || !server.usesIdentity(identity.Nickname()) {
-			t.Fatalf("admission after %s: retry=%v connections=%d", addr, retried, server.count())
+		if !afterRetry || server.count() != 1 || !server.usesIdentity(identity.Nickname()) {
+			t.Fatalf("admission after %s: retry=%v sent=%v connections=%d", addr, retried, afterRetry, server.count())
 		}
 	}
 }

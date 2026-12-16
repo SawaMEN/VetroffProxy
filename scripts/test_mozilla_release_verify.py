@@ -86,7 +86,7 @@ class MozillaReleaseVerifyContracts(unittest.TestCase):
             "engine": "mozilla", "build_flavor": "mozilla",
             "protocol_draft": "vetroff-draft-0", "experimental": True,
             "native_compiled": True, "tests_run": False, "binary_executed": False,
-            "tls_backends": ["go", "nss"], "quic_backends": ["quic-go", "neqo"],
+            "tls_backends": ["nss"], "quic_backends": ["neqo"],
             "nss_version": native["nss_version"], "neqo_version": native["neqo_version"],
             "neqo_revision": native["neqo_commit"], "rust_toolchain": native["rust_toolchain"],
             "runtime": {"kind": "bundled-mozilla", "mozilla": mozilla,
@@ -94,6 +94,10 @@ class MozillaReleaseVerifyContracts(unittest.TestCase):
                         "rust_dependencies_sha256": digest(files["rust-dependencies.json"])},
             "asset_sha256": {name: digest(data) for name, data in files.items()},
         }
+        if drift == "extra_tls":
+            build["tls_backends"].append("go")
+        if drift == "extra_quic":
+            build["quic_backends"].append("quic-go")
         if drift == "compiler":
             build["rust_toolchain"] = "1.99.1"
         files["build.json"] = encode(build)
@@ -124,6 +128,8 @@ class MozillaReleaseVerifyContracts(unittest.TestCase):
                 result = release.validate_bundle(a, m, TAG, COMMIT)
                 self.assertTrue(result["verified"])
             for drift, message in (
+                    ("extra_tls", "NSS support"),
+                    ("extra_quic", "Neqo support"),
                     ("compiler", "rust_toolchain"),
                     ("archive", "trusted lock: archive_sha256"),
                     ("revision", "Neqo provenance differs"),

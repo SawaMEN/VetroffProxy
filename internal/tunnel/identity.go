@@ -51,10 +51,10 @@ func makeTLStransport(backend string, config *tls.Config, receiveProfile, client
 		}
 		return nsstls.NewTransportWithProfiles(config, receiveProfile, clientProfile)
 	}
-	if backend != "go" {
+	if backend != "go" || compatibility.h2 == nil {
 		return nil, errors.New("unknown TLS backend")
 	}
-	goTransport, err := newGoTransportWithProfile(config, receiveProfile, custom...)
+	goTransport, err := compatibility.h2(config, receiveProfile, custom...)
 	if err != nil {
 		// Preserve nil interface semantics on an invalid H2 profile:
 		// returning a typed nil *http.Transport as tlsTransport is non-nil.
@@ -81,7 +81,7 @@ func (c *Client) SetServerIdentity(sni, pin string) error {
 	c.identity = policy
 	backend := c.backend
 	if backend == "" {
-		backend = "go"
+		backend = "auto"
 	}
 	if err := c.SetTLSBackend(backend); err != nil {
 		c.identity = old

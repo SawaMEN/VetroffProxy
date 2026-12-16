@@ -157,9 +157,9 @@ def validate_bundle(archive: Path, metadata: Path, tag: str, commit: str) -> dic
     for key, expected in source_fields.items():
         if type(build.get(key)) is not type(expected) or build[key] != expected:
             raise ValueError("build.json mismatch: " + key)
-    if build.get("quic_backends") != ["quic-go", "neqo"]:
+    if build.get("quic_backends") != ["neqo"]:
         raise ValueError("missing native Neqo support")
-    if build.get("tls_backends") != ["go", "nss"]:
+    if build.get("tls_backends") != ["nss"]:
         raise ValueError("missing NSS support")
     if not isinstance(build.get("asset_sha256"), dict):
         raise ValueError("missing per-asset SHA256")

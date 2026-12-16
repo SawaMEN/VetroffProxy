@@ -18,6 +18,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
@@ -363,19 +364,32 @@ func ValidateServerCertificate(certificate *tls.Certificate) error {
 	return nil
 }
 
-// ServerIdentity retains a named, encrypted NSS token in a private tmpfs
-// directory for an eventual Neqo server. Close only after all native users
-// (including accepted QUIC connections) have been destroyed. Do not copy.
+// ServerIdentity owns one reference to a named NSS token. Release it only
+// after destroying the corresponding native users. Do not copy.
 type ServerIdentity struct {
-	mu       sync.Mutex
+	*serverToken
+	closed bool
+}
+
+type serverToken struct {
 	slot     unsafe.Pointer
 	dir      string
 	nickname string
+	id       [sha256.Size]byte
+	refs     int
 }
 
-// RegisterServerIdentity creates a separate NSS token. The NSS default
-// database and trust policy are not changed. The working directory must
-// reside on tmpfs: never fall back to a persistent disk for private keys.
+// NSS indexes certificates process-wide. Multiple listeners with exactly
+// the same chain and key must share one token until the last listener and
+// its connections have released it. Never cache the unencrypted key.
+var serverTokens = struct {
+	sync.Mutex
+	live map[[sha256.Size]byte]*serverToken
+}{live: make(map[[sha256.Size]byte]*serverToken)}
+
+// RegisterServerIdentity validates every supplied pair, even on a cache hit.
+// The default NSS database and trust policy are unchanged. Only tmpfs may
+// hold the encrypted, per-identity database.
 func RegisterServerIdentity(certificate *tls.Certificate) (*ServerIdentity, error) {
 	chain, key, err := serverMaterial(certificate)
 	if err != nil {
@@ -389,6 +403,17 @@ func RegisterServerIdentity(certificate *tls.Certificate) (*ServerIdentity, erro
 	})
 	if initError != nil {
 		return nil, initError
+	}
+	var id [sha256.Size]byte
+	digest := sha256.New()
+	digest.Write(chain)
+	digest.Write(key)
+	digest.Sum(id[:0])
+	serverTokens.Lock()
+	defer serverTokens.Unlock()
+	if token := serverTokens.live[id]; token != nil {
+		token.refs++
+		return &ServerIdentity{serverToken: token}, nil
 	}
 	dir, err := os.MkdirTemp("/dev/shm", "vetroff-nss-")
 	if err != nil {
@@ -431,7 +456,9 @@ func RegisterServerIdentity(certificate *tls.Certificate) (*ServerIdentity, erro
 		return nil, fmt.Errorf("NSS server identity registration failed: %d", code)
 	}
 	ok = true
-	return &ServerIdentity{slot: slot, dir: dir, nickname: nickname}, nil
+	entry := &serverToken{slot: slot, dir: dir, nickname: nickname, id: id, refs: 1}
+	serverTokens.live[id] = entry
+	return &ServerIdentity{serverToken: entry}, nil
 }
 
 // Nickname is the opaque certificate selector expected by nss-rs. It is not
@@ -441,14 +468,23 @@ func (i *ServerIdentity) Nickname() string { return i.nickname }
 // Close removes the token and its encrypted temporary database. A failed
 // token close leaves the RAM-backed directory intact for a retry.
 func (i *ServerIdentity) Close() error {
-	i.mu.Lock()
-	defer i.mu.Unlock()
+	serverTokens.Lock()
+	defer serverTokens.Unlock()
+	if i.closed || i.serverToken == nil {
+		return nil
+	}
+	if i.refs > 1 {
+		i.refs--
+		i.closed = true
+		return nil
+	}
 	if i.slot != nil {
 		var code C.int
 		if C.ft_close_server_identity(i.slot, &code) < 0 {
 			return fmt.Errorf("NSS server identity close failed: %d", code)
 		}
 		i.slot = nil
+		delete(serverTokens.live, i.id)
 	}
 	if i.dir != "" {
 		if err := os.RemoveAll(i.dir); err != nil {
@@ -456,6 +492,7 @@ func (i *ServerIdentity) Close() error {
 		}
 		i.dir = ""
 	}
+	i.closed = true
 	return nil
 }
 

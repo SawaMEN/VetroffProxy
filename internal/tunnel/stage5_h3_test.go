@@ -51,7 +51,6 @@ func TestStage5CoverAndTunnelRealQUIC(t *testing.T) {
 	roots.AddCert(endpoint.Certificate())
 	transport := &http3.Transport{
 		TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13},
-		QUICConfig:      quicConfig(),
 	}
 	defer transport.Close()
 	public := &http.Client{Transport: transport, Timeout: 7 * time.Second}

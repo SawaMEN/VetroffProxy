@@ -40,6 +40,17 @@ func TestAutoEngineSelection(t *testing.T) {
 		}
 	}
 	p, err = Resolve(Config{Engine: "auto", Transport: "h2-post", TLSBackend: "go", AutoNeckoExcluded: true})
+	if buildinfo.MozillaOnly {
+		if err == nil {
+			t.Fatal("Mozilla binary accepted explicit Go TLS")
+		}
+		for _, engine := range []string{"builtin", "mozilla", "auto"} {
+			if _, err := Resolve(Config{Engine: engine, Transport: "h3-post", QUICBackend: "quic-go"}); err == nil {
+				t.Fatalf("%s accepted quic-go", engine)
+			}
+		}
+		return
+	}
 	if err != nil || p.Engine != "builtin" {
 		t.Fatalf("explicit Go TLS must not select NSS: %+v %v", p, err)
 	}

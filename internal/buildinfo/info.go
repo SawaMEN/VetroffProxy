@@ -7,6 +7,10 @@ import (
 	"runtime"
 )
 
+// MozillaOnly identifies the packaged NSS/Neqo runtime. Diagnostic and
+// portable builds have separate capabilities and are never fallback targets.
+const MozillaOnly = Flavor == "mozilla"
+
 const SDKSchema = contract.SDKSchema
 const ProcessSchema = contract.ProcessSchema
 
@@ -65,6 +69,10 @@ func Current() Info {
 	if neqo.Available {
 		quicBackends = append(quicBackends, "neqo")
 		neqoVersion, neqoRevision = neqo.Version, neqo.Revision
+	}
+	if MozillaOnly {
+		backends = []string{"nss"}
+		quicBackends = []string{"neqo"}
 	}
 	return Info{FeatureStability: map[string]string{"xhttp-stream-one": "stable", "xhttp-stream-up": "stable", "xhttp-packet-up": "stable", "bond": "stable", "bond-lanes": "stable", "bond-adaptive": "stable", "bond-autotune": "stable", "bond-traffic": "stable", "bond-route-smart": "stable"}, SDKSchema: SDKSchema, ProcessSchema: ProcessSchema, Product: "protocol-core", IntegrationSchema: 1, TransportEngines: engines, QUICBackends: quicBackends, NeqoVersion: neqoVersion, NeqoRevision: neqoRevision, NSSVersion: linkedNSSVersion(), Schema: 1, Version: Version, Commit: Commit, BuildDate: BuildDate, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Variant: Variant, GoVersion: runtime.Version(), BuildFlavor: Flavor, TLSBackends: backends, DefaultTLSBackend: defaultBackend, ProtocolDraft: ProtocolDraft, Experimental: true, Dirty: Dirty != "false"}
 }

@@ -1,3 +1,5 @@
+//go:build !mozilla
+
 package tunnel
 
 import (
@@ -5,12 +7,44 @@ import (
 	"crypto/tls"
 	"errors"
 	"net"
+	"net/http"
 	"sync/atomic"
 	"time"
 
+	"github.com/SawaMEN/VetroffProxy/internal/h2profile"
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 )
+
+// Only compatibility builds register these transports. The Mozilla target
+// excludes this file and h3_fallback.go from its Go dependency graph.
+func init() {
+	compatibility.h2 = newGoTransportWithProfile
+	compatibility.h3 = legacyH3
+	compatibility.serve = (*Server).serveLegacyHTTP3
+	compatibility.retry = func(err error) bool {
+		var h3 *http3.Error
+		return errors.As(err, &h3) && (h3.ErrorCode == http3.ErrCodeInternalError ||
+			h3.ErrorCode == http3.ErrCodeRequestCanceled || h3.ErrorCode == http3.ErrCodeRequestRejected ||
+			h3.ErrorCode == http3.ErrCodeRequestIncomplete)
+	}
+}
+
+func legacyH3(mode string, config *tls.Config, quic quicSettings) tlsTransport {
+	var selected tlsTransport
+	if quic.fallback {
+		selected = newGoH3Fallback(config, quic)
+	} else {
+		selected = newH3ConnectTransport(config, quic.timeout)
+		if quic.status != nil {
+			selected = observedTransport{tlsTransport: selected, status: quic.status, route: "h3"}
+		}
+	}
+	if mode == "h3-post" {
+		selected = postTransport{tlsTransport: selected, host: config.ServerName}
+	}
+	return selected
+}
 
 func quicConfig() *quic.Config {
 	return &quic.Config{
@@ -76,4 +110,72 @@ func (s *Server) serveLegacyHTTP3(ctx context.Context, packetConn net.PacketConn
 		return ctx.Err()
 	}
 	return err
+}
+
+func newGoTransport(config *tls.Config) *http.Transport {
+	t, _ := newGoTransportWithProfile(config, "")
+	return t
+}
+func newGoTransportWithProfile(config *tls.Config, profile string, custom ...contextDial) (*http.Transport, error) {
+	dial := (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	if len(custom) != 0 && custom[0] != nil {
+		dial = custom[0]
+	}
+	protocols := new(http.Protocols)
+	protocols.SetHTTP2(true)
+	t := &http.Transport{
+		Protocols: protocols,
+		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return dialGoH2(ctx, network, addr, config, dial)
+		},
+		TLSClientConfig:   config.Clone(),
+		DialContext:       dial,
+		ForceAttemptHTTP2: true, DisableCompression: true,
+		MaxIdleConns: 64, MaxIdleConnsPerHost: 16,
+		IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 10 * time.Second,
+	}
+	if err := h2profile.Configure(t, profile); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+// The default net/http transport can otherwise fall back to HTTP/1.1. Require
+// h2 before sending any proxy authorization, matching the NSS backend policy.
+func dialGoH2(ctx context.Context, network, addr string, config *tls.Config, custom ...contextDial) (net.Conn, error) {
+	dial := (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	if len(custom) != 0 && custom[0] != nil {
+		dial = custom[0]
+	}
+	raw, err := dial(ctx, network, addr)
+	if err != nil {
+		if raw != nil {
+			_ = raw.Close()
+		}
+		return nil, err
+	}
+	if raw == nil {
+		return nil, errors.New("outer dialer returned a nil connection")
+	}
+	cfg := config.Clone()
+	cfg.NextProtos = []string{"h2"}
+	if cfg.ServerName == "" {
+		cfg.ServerName, _, err = net.SplitHostPort(addr)
+		if err != nil {
+			raw.Close()
+			return nil, err
+		}
+	}
+	secure := tls.Client(raw, cfg)
+	handshake, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := secure.HandshakeContext(handshake); err != nil {
+		raw.Close()
+		return nil, err
+	}
+	if secure.ConnectionState().NegotiatedProtocol != "h2" {
+		raw.Close()
+		return nil, errH2Required
+	}
+	return secure, nil
 }

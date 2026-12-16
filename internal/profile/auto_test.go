@@ -1,6 +1,11 @@
 package profile
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
+	"github.com/SawaMEN/VetroffProxy/internal/neqo"
+)
 
 func TestAutoTLSInConnectionLinks(t *testing.T) {
 	for _, mode := range []string{"h2-connect", "wss", "xhttp-stream-up", "h3-post", "h3-connect"} {
@@ -17,7 +22,16 @@ func TestAutoTLSInConnectionLinks(t *testing.T) {
 		})
 	}
 	nssOnH3 := Config{Version: 1, Servers: []string{"https://example.org"}, Username: "alice", Password: "secret", Transport: "h3-post", TLSBackend: "nss"}
-	if _, err := Encode(nssOnH3); err == nil {
+	link, err := Encode(nssOnH3)
+	if neqo.Available && buildinfo.NSSAvailable {
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := Decode(link)
+		if err != nil || got.TLSBackend != "nss" || got.Transport != "h3-post" {
+			t.Fatalf("native H3 profile lost its TLS policy: %+v %v", got, err)
+		}
+	} else if err == nil {
 		t.Fatal("explicit NSS over unsupported Go QUIC accepted")
 	}
 }

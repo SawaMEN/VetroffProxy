@@ -1,4 +1,4 @@
-//go:build !nss || !cgo || !linux
+//go:build !mozilla && (!nss || !cgo || !linux)
 
 package buildinfo
 

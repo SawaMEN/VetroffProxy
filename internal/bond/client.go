@@ -21,7 +21,6 @@ import (
 	"github.com/SawaMEN/VetroffProxy/internal/cluster"
 	"github.com/SawaMEN/VetroffProxy/internal/i18n"
 	"github.com/SawaMEN/VetroffProxy/internal/multihop"
-	"github.com/quic-go/quic-go/http3"
 	"golang.org/x/net/http2"
 )
 
@@ -37,6 +36,7 @@ type pathState struct {
 type Client struct {
 	Endpoints          []*url.URL
 	Transport          http.RoundTripper
+	RetryableH3        func(error) bool
 	Username, Password string
 	AttemptTimeout     time.Duration
 	SetupTimeout       time.Duration
@@ -323,8 +323,7 @@ func (c *Client) requestViaClass(ctx context.Context, transport http.RoundTrippe
 		retry := false
 		if err != nil {
 			var network net.Error
-			var h3 *http3.Error
-			h3Retry := errors.As(err, &h3) && (h3.ErrorCode == http3.ErrCodeInternalError || h3.ErrorCode == http3.ErrCodeRequestCanceled || h3.ErrorCode == http3.ErrCodeRequestRejected || h3.ErrorCode == http3.ErrCodeRequestIncomplete)
+			h3Retry := c.RetryableH3 != nil && c.RetryableH3(err)
 			var stream http2.StreamError
 			streamRetry := errors.As(err, &stream) && (stream.Code == http2.ErrCodeInternal || stream.Code == http2.ErrCodeCancel || stream.Code == http2.ErrCodeRefusedStream)
 			retry = !terminal(err) && (h3Retry || streamRetry || errors.As(err, &network) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, context.DeadlineExceeded))
