@@ -103,8 +103,8 @@ connections and per-connection streams, and retains the NSS identity until
 destruction. A loopback-only experiment exercises native Neqo client to
 native Neqo server POST/CONNECT echo across independent connections.
 
-This is not yet a production listener. Remaining work includes pre-handshake
+The Go metadata codec validates pseudo-header ordering, classic CONNECT\nauthority, the verified TLS state, content length and forbidden connection\nheaders before constructing a net/http request or serializing response headers.\nThe production actor still needs actual peer/TLS metadata and DATA length checks.\n\nThis is not yet a production listener. Remaining work includes pre-handshake
 admission limits, bounded application backpressure, wildcard UDP destination
-metadata, validated HTTP request/response conversion, cover/auth/egress
+metadata, HTTP handler adaptation, cover/auth/egress
 integration, certificate rotation and graceful draining. The existing
 production HTTP/3 listener remains unchanged.

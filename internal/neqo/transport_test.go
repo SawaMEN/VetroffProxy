@@ -467,7 +467,11 @@ func nativeServerEcho(ctx context.Context, socket *net.UDPConn, nickname string,
 					e.reset(id)
 					continue
 				}
-				if err := e.headers(id, putFields("200", "content-type", "application/octet-stream")); err != nil {
+				response, err := serverResponseMetadata(http.StatusOK, http.Header{"Content-Type": {"application/octet-stream"}})
+				if err != nil {
+					return err
+				}
+				if err := e.headers(id, response); err != nil {
 					return fmt.Errorf("server headers: %w", err)
 				}
 				streams[id] = &echo{fin: fin}

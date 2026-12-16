@@ -1007,9 +1007,7 @@ mod server_bridge {
             if data.is_empty() {
                 return Ok(0);
             }
-            Ok(s.handle
-                .send_data(data, Instant::now())
-                .map_err(|_| ())? as i32)
+            Ok(s.handle.send_data(data, Instant::now()).map_err(|_| ())? as i32)
         })
     }
 
