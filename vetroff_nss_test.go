@@ -249,7 +249,7 @@ func TestPublicNSSServeHTTPSContext(t *testing.T) {
 	protocols.SetHTTP1(true)
 	transport := &http.Transport{
 		TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "localhost", MinVersion: tls.VersionTLS13},
-		Protocols: protocols,
+		Protocols:       protocols,
 	}
 	defer transport.CloseIdleConnections()
 	probe := &http.Client{Transport: transport, Timeout: 5 * time.Second}
