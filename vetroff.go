@@ -56,11 +56,11 @@ type ClientConfig struct {
 	ServerURL              string
 	Credentials            Credentials
 	CACertFile             string
-	Engine                 string // Empty/builtin preserves old selection; auto uses compatible Necko or NSS/Neqo without implicit Go H3 fallback on NSS builds; mozilla and necko force a backend.
+	Engine                 string // Empty uses auto on NSS builds, builtin otherwise; builtin explicitly retains legacy selection.
 	BrowserProfile         string // Experimental local TLS/H2 preset: firefox-158; requires NSS, fails closed.
-	TLSBackend             string // Empty selects auto (NSS for TCP if available, Go for default H3); Neqo uses NSS.
+	TLSBackend             string // Empty selects auto; native H3 requires Neqo or Necko, explicit legacy Go remains available.
 	Transport              string // Empty selects h2-connect.
-	QUICBackend            string // Empty/quic-go preserves the default; neqo is an opt-in build.
+	QUICBackend            string // Empty selects the engine default; quic-go explicitly selects the legacy H3 backend.
 	H3Fallback             string // Empty/none or h2; only before HTTP request dispatch (quic-go or Neqo).
 	QUICHandshakeTimeout   time.Duration
 	ServerName, SPKIPin    string
@@ -109,6 +109,16 @@ type Client struct {
 }
 
 func NewClient(config ClientConfig) (*Client, error) {
+	// Native distributions use the same fail-closed default engine as the
+	// CLI. Preserve the SDK's documented default H2 transport; automatic
+	// H3 discovery still requires an explicitly selected auto transport.
+	// Host-provided sockets have their own NSS-only selection rules below.
+	if config.Engine == "" && config.OuterDialContext == nil && buildinfo.NSSAvailable {
+		config.Engine = "auto"
+		if config.Transport == "" {
+			config.Transport = "h2-connect"
+		}
+	}
 	if config.OuterDialContext != nil {
 		if config.Bond || config.BondDiscover || config.NeckoBundle != "" || config.BrowserProfile != "" || config.QUICBackend != "" || config.H3Fallback != "" || config.QUICHandshakeTimeout != 0 ||
 			(config.Transport != "" && config.Transport != "h2-connect" && config.Transport != "h2-post") {

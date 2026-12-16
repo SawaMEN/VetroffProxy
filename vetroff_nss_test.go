@@ -20,8 +20,10 @@ import (
 	"time"
 
 	ft "github.com/SawaMEN/VetroffProxy"
+	"github.com/SawaMEN/VetroffProxy/internal/neqo"
 	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
 	"github.com/SawaMEN/VetroffProxy/internal/tlsidentity"
+	"github.com/SawaMEN/VetroffProxy/internal/transportengine"
 )
 
 func TestPublicNSSDialHalfClose(t *testing.T) { testPublicDialHalfCloseAndSetupContext(t, "nss") }
@@ -143,4 +145,45 @@ func TestPublicNSSOuterDialerTrustAndTransport(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPublicNSSDefaultEngineAndH3(t *testing.T) {
+	if transportengine.DefaultNeckoBundle() != "" {
+		t.Skip("requires standalone NSS build")
+	}
+	config := ft.ClientConfig{
+		ServerURL:   "https://example.org",
+		Credentials: ft.Credentials{Username: "alice", Password: "secret"},
+	}
+	client, err := ft.NewClient(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := client.Status()
+	client.Close()
+	if status.Engine != "mozilla" || status.Transport != "h2-connect" || status.TLSBackend != "nss" {
+		t.Fatalf("default SDK transport: %+v", status)
+	}
+	config.Transport = "h3-post"
+	client, err = ft.NewClient(config)
+	if neqo.Available {
+		if err != nil {
+			t.Fatal(err)
+		}
+		status = client.Status()
+		client.Close()
+		if status.Engine != "mozilla" || status.TLSBackend != "nss" || status.QUICBackend != "neqo" {
+			t.Fatalf("default native H3: %+v", status)
+		}
+	} else if err == nil {
+		client.Close()
+		t.Fatal("automatic SDK H3 silently selected Go QUIC without Neqo")
+	}
+	// Explicit legacy selection remains supported for this migration period.
+	config.Engine = "builtin"
+	client, err = ft.NewClient(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Close()
 }

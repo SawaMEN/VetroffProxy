@@ -9,8 +9,12 @@ API schema 1, process schema 1 and wire `vetroff-draft-0` are separate versions.
 The release workflow builds one archive per Linux architecture (AMD64 and ARM64),
 with an NSS-enabled `vetroff` CLI and the complete Necko runtime. Keep the
 extracted bundle intact and use the executable inside `vetroff-necko/`. Runtime baseline: Ubuntu 24.04
-glibc/libgcc. Automatic engine selection is available with `Engine: "auto"`
-(Go SDK opt-in); empty Engine preserves prior SDK semantics.
+glibc/libgcc. NSS builds now select the automatic Mozilla engine when Engine
+is empty, retaining the default h2-connect carrier unless the application
+chooses another. Explicit `Engine: "auto"` also enables automatic selection;
+a native H3 request requires Neqo or a compatible Necko runtime and does not
+implicitly use Go QUIC. Non-native builds and explicitly selected
+`Engine: "builtin"` retain the legacy compatibility path.
 
 Verify archive hashes and provenance before running it. `version --json` reports
 the actual compiled backends and `product: protocol-core`, integration/SDK/process
