@@ -231,4 +231,4 @@ func (e *serverEngine) fin(id uint64) error {
 }
 
 func (e *serverEngine) reset(id uint64) { C.ftn_server_reset(e.p, C.uint64_t(id)) }
-func (e *serverEngine) shutdown()      { C.ftn_server_shutdown(e.p) }
+func (e *serverEngine) shutdown()       { C.ftn_server_shutdown(e.p) }

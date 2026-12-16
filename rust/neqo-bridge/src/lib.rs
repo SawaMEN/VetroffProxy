@@ -531,6 +531,7 @@ mod server_bridge {
     const MAX_CONNECTIONS: usize = 64;
     const STREAMS_PER_CONNECTION: usize = 32;
 
+    #[derive(Debug)]
     struct RejectEarlyData;
     impl ZeroRttChecker for RejectEarlyData {
         fn check(&self, _token: &[u8]) -> ZeroRttCheckResult {
