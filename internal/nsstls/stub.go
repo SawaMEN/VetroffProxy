@@ -47,3 +47,12 @@ func DialTLSContextWithProfile(ctx context.Context, network, addr string, config
 	}
 	return DialTLSContext(ctx, network, addr, config)
 }
+
+// AcceptTLSContext owns and closes raw when NSS is not available. Never fall
+// back to Go TLS for a caller that explicitly requests native TLS.
+func AcceptTLSContext(_ context.Context, raw net.Conn, _ *tls.Certificate, _ []string) (net.Conn, error) {
+	if raw != nil {
+		_ = raw.Close()
+	}
+	return nil, i18n.Error("NSS backend unavailable: build on Linux with CGO_ENABLED=1 and -tags nss (NSS/NSPR development packages required)")
+}

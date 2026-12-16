@@ -1,7 +1,7 @@
 //go:build nss && cgo && linux
 
-// Package nsstls provides an experimental NSS TLS 1.3 client over Go-managed
-// TCP sockets. It does not implement Firefox Necko or Firefox fingerprint parity.
+// Package nsstls provides experimental NSS TLS 1.3 over Go-managed TCP
+// sockets. It does not implement Firefox Necko or Firefox fingerprint parity.
 package nsstls
 
 /*
@@ -12,9 +12,14 @@ package nsstls
 import "C"
 
 import (
+	"bytes"
 	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"github.com/SawaMEN/VetroffProxy/internal/h2profile"
@@ -164,6 +169,7 @@ type conn struct {
 	sessions              *sessionCache
 	sessionKey            string
 	didResume             bool
+	cipherSuite           uint16
 	verified              bool
 }
 
@@ -275,6 +281,174 @@ func wrapSession(ctx context.Context, raw net.Conn, name string, config *tls.Con
 	return c, nil
 }
 
+// serverMaterial validates a static certificate snapshot before handing it to
+// NSS. Only exportable RSA/ECDSA keys and leaf-first DER chains are supported.
+func serverMaterial(certificate *tls.Certificate) (chain, key []byte, err error) {
+	if certificate == nil || len(certificate.Certificate) == 0 || len(certificate.Certificate) > 16 {
+		return nil, nil, errors.New("NSS server requires a certificate chain of 1–16 certificates")
+	}
+	if len(certificate.OCSPStaple) != 0 || len(certificate.SignedCertificateTimestamps) != 0 || len(certificate.SupportedSignatureAlgorithms) != 0 {
+		return nil, nil, errors.New("NSS server does not yet support custom certificate extensions or signature policy")
+	}
+	var leaf *x509.Certificate
+	for i, der := range certificate.Certificate {
+		if len(der) == 0 || len(der) > 1<<20 {
+			return nil, nil, errors.New("NSS server certificate exceeds bounds")
+		}
+		cert, err := x509.ParseCertificate(der)
+		if err != nil {
+			return nil, nil, errors.New("NSS server certificate is invalid")
+		}
+		if i == 0 {
+			leaf = cert
+		}
+		chain = binary.BigEndian.AppendUint32(chain, uint32(len(der)))
+		chain = append(chain, der...)
+	}
+	now := time.Now()
+	if now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
+		return nil, nil, errors.New("NSS server certificate is outside its validity period")
+	}
+	switch k := certificate.PrivateKey.(type) {
+	case *rsa.PrivateKey:
+		if k == nil {
+			return nil, nil, errors.New("NSS server private key is nil")
+		}
+	case *ecdsa.PrivateKey:
+		if k == nil {
+			return nil, nil, errors.New("NSS server private key is nil")
+		}
+	default:
+		return nil, nil, errors.New("NSS server requires an exportable RSA or ECDSA private key")
+	}
+	signer := certificate.PrivateKey.(crypto.Signer)
+	pub, err := x509.MarshalPKIXPublicKey(signer.Public())
+	if err != nil || !bytes.Equal(pub, leaf.RawSubjectPublicKeyInfo) {
+		return nil, nil, errors.New("NSS server certificate and private key do not match")
+	}
+	key, err = x509.MarshalPKCS8PrivateKey(certificate.PrivateKey)
+	if err != nil || len(key) == 0 || len(key) > 1<<20 {
+		clear(key)
+		return nil, nil, errors.New("NSS server cannot encode private key")
+	}
+	return chain, key, nil
+}
+
+// serverALPN converts preference order into NSS's fallback-first format.
+// Reject empty, duplicated and unsupported protocol sets before network I/O.
+func serverALPN(protocols []string) ([]byte, error) {
+	if len(protocols) == 0 || len(protocols) > 2 {
+		return nil, errors.New("NSS server requires h2 or http/1.1 ALPN")
+	}
+	var alpn []byte
+	for _, p := range protocols {
+		if p != "h2" && p != "http/1.1" {
+			return nil, errors.New("unsupported NSS server ALPN")
+		}
+	}
+	if len(protocols) == 2 && protocols[0] == protocols[1] {
+		return nil, errors.New("duplicate NSS server ALPN")
+	}
+	// SSL_SetNextProtoNego moves its first entry to the end of the list.
+	last := protocols[len(protocols)-1]
+	alpn = append(alpn, byte(len(last)))
+	alpn = append(alpn, last...)
+	for _, p := range protocols[:len(protocols)-1] {
+		alpn = append(alpn, byte(len(p)))
+		alpn = append(alpn, p...)
+	}
+	return alpn, nil
+}
+
+// AcceptTLSContext performs a native server-side TLS 1.3 handshake over an
+// accepted raw TCP connection. It takes ownership of raw, including on failure.
+// The caller supplies one immutable certificate snapshot and desired ALPN order.
+// Client certificates, SNI-based selection, session resumption and 0-RTT are
+// intentionally unsupported; callers must not use this as a production listener
+// until HTTP routing, reload, shutdown and resource limits are integrated.
+func AcceptTLSContext(ctx context.Context, raw net.Conn, certificate *tls.Certificate, protocols []string) (net.Conn, error) {
+	if raw == nil {
+		return nil, errors.New("NSS TLS connection is nil")
+	}
+	success := false
+	defer func() {
+		if !success {
+			_ = raw.Close()
+		}
+	}()
+	setup, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := setup.Err(); err != nil {
+		return nil, err
+	}
+	alpn, err := serverALPN(protocols)
+	if err != nil {
+		return nil, err
+	}
+	localAddr, remoteAddr := raw.LocalAddr(), raw.RemoteAddr()
+	if localAddr == nil || remoteAddr == nil {
+		return nil, errors.New("NSS requires local and remote TCP socket addresses")
+	}
+	local, _, localErr := net.SplitHostPort(localAddr.String())
+	remote, _, remoteErr := net.SplitHostPort(remoteAddr.String())
+	if localErr != nil || remoteErr != nil || local == "" || remote == "" {
+		return nil, errors.New("NSS requires local and remote IP socket addresses")
+	}
+	chain, key, err := serverMaterial(certificate)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(key)
+	initOnce.Do(func() {
+		if code := C.ft_init(); code != 0 {
+			initError = fmt.Errorf(i18n.Text("NSS initialization failed: %d"), code)
+		}
+	})
+	if initError != nil {
+		return nil, initError
+	}
+	c := &conn{raw: raw}
+	c.handle = cgo.NewHandle(c)
+	clocal := C.CString(local)
+	defer C.free(unsafe.Pointer(clocal))
+	cremote := C.CString(remote)
+	defer C.free(unsafe.Pointer(cremote))
+	var code C.int
+	c.fd = C.ft_server_new(C.uintptr_t(c.handle), clocal, cremote,
+		(*C.uchar)(unsafe.Pointer(&alpn[0])), C.uint(len(alpn)),
+		(*C.uchar)(unsafe.Pointer(&chain[0])), C.uint(len(chain)),
+		(*C.uchar)(unsafe.Pointer(&key[0])), C.uint(len(key)), &code)
+	clear(key)
+	if c.fd == nil {
+		c.handle.Delete()
+		return nil, fmt.Errorf("NSS server connection settings: %d", code)
+	}
+	stop := context.AfterFunc(setup, func() { _ = raw.Close() })
+	var cipher C.uint16_t
+	result := C.ft_server_handshake(c.fd, &cipher, &code)
+	stopped := stop()
+	if result < 0 || !stopped || setup.Err() != nil {
+		c.Close()
+		if err := setup.Err(); err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("NSS server handshake/ALPN failed: %d", code)
+	}
+	switch result {
+	case 1:
+		c.protocol = "h2"
+	case 2:
+		c.protocol = "http/1.1"
+	default:
+		c.Close()
+		return nil, errors.New("NSS server negotiated an unknown protocol")
+	}
+	c.cipherSuite = uint16(cipher)
+	_ = raw.SetDeadline(time.Time{})
+	success = true
+	return c, nil
+}
+
 func (c *conn) Read(p []byte) (int, error) {
 	c.readMu.Lock()
 	defer c.readMu.Unlock()
@@ -346,7 +520,7 @@ func (c *conn) SetDeadline(t time.Time) error      { return c.raw.SetDeadline(t)
 func (c *conn) SetReadDeadline(t time.Time) error  { return c.raw.SetReadDeadline(t) }
 func (c *conn) SetWriteDeadline(t time.Time) error { return c.raw.SetWriteDeadline(t) }
 func (c *conn) ConnectionState() tls.ConnectionState {
-	return tls.ConnectionState{Version: tls.VersionTLS13, HandshakeComplete: true, DidResume: c.didResume, NegotiatedProtocol: c.protocol, ServerName: c.serverName, PeerCertificates: c.certificates, VerifiedChains: c.verifiedChains}
+	return tls.ConnectionState{Version: tls.VersionTLS13, HandshakeComplete: true, CipherSuite: c.cipherSuite, DidResume: c.didResume, NegotiatedProtocol: c.protocol, ServerName: c.serverName, PeerCertificates: c.certificates, VerifiedChains: c.verifiedChains}
 }
 
 //export ft_go_read

@@ -80,7 +80,7 @@ func TestPublicNSSOuterDialerTrustAndTransport(t *testing.T) {
 
 	for _, tc := range []struct {
 		name, engine, mode, sni, pin string
-		success                     bool
+		success                      bool
 	}{
 		{"default-connect", "", "h2-connect", "", tlsidentity.Pin(endpoint.Certificate()), true},
 		{"mozilla-post", "mozilla", "h2-post", "", tlsidentity.Pin(endpoint.Certificate()), true},

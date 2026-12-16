@@ -10,6 +10,8 @@
 #include <sslexp.h>
 #include <sslproto.h>
 #include <cert.h>
+#include <keyhi.h>
+#include <pk11pub.h>
 #include <prerror.h>
 #include <prnetdb.h>
 #include <secerr.h>
@@ -103,7 +105,7 @@ static SECStatus firefox158(PRFileDesc *fd) {
     SSL_SignatureSchemePrefSet(fd,signatures,sizeof(signatures)/sizeof(signatures[0]))!=SECSuccess)return SECFailure;
  return SECSuccess;
 }
-PRFileDesc *ft_new(uintptr_t handle,const char *name,const char *local,const char *remote,const char *protocol,int profile,int *error){
+static PRFileDesc *new_socket(uintptr_t handle,const char *local,const char *remote,int *error){
  PRFileDesc *fd=PR_CreateIOLayerStub(identity,&methods);
  if(!fd){*error=PR_GetError();return NULL;}
  Layer *data=calloc(1,sizeof(Layer));
@@ -112,7 +114,11 @@ PRFileDesc *ft_new(uintptr_t handle,const char *name,const char *local,const cha
  if(PR_StringToNetAddr(local,&data->local)!=PR_SUCCESS || PR_StringToNetAddr(remote,&data->remote)!=PR_SUCCESS){*error=PR_GetError();PR_Close(fd);return NULL;}
  PRFileDesc *secure=SSL_ImportFD(NULL,fd);
  if(!secure){*error=PR_GetError();PR_Close(fd);return NULL;}
- fd=secure;
+ return secure;
+}
+PRFileDesc *ft_new(uintptr_t handle,const char *name,const char *local,const char *remote,const char *protocol,int profile,int *error){
+ PRFileDesc *fd=new_socket(handle,local,remote,error);
+ if(!fd)return NULL;
  SSLVersionRange range={SSL_LIBRARY_VERSION_TLS_1_3,SSL_LIBRARY_VERSION_TLS_1_3};
  unsigned char alpn[10]; size_t protocol_len=strlen(protocol);
  if(protocol_len!=2 && protocol_len!=8){*error=PR_PROTOCOL_NOT_SUPPORTED_ERROR;PR_Close(fd);return NULL;}
@@ -128,6 +134,74 @@ PRFileDesc *ft_new(uintptr_t handle,const char *name,const char *local,const cha
     (profile!=0 && (profile!=1 || firefox158(fd)!=SECSuccess)) ||
     SSL_ResetHandshake(fd,PR_FALSE)!=SECSuccess){*error=PR_GetError();PR_Close(fd);return NULL;}
  return fd;
+}
+/* Install the supplied leaf-first chain and an ephemeral PKCS#8 private key.
+ * NSS copies the chain and retains its own key reference; the input buffers
+ * are borrowed only during this call. No database or permanent key is used. */
+static SECStatus configure_server_cert(PRFileDesc *fd,const unsigned char *packed,unsigned int length,const unsigned char *private_key,unsigned int key_len){
+ SECItem certs[16];
+ int count=0;
+ while(length){
+  if(length<4 || count==16){PR_SetError(PR_INVALID_ARGUMENT_ERROR,0);return SECFailure;}
+  unsigned int n=((unsigned int)packed[0]<<24)|((unsigned int)packed[1]<<16)|((unsigned int)packed[2]<<8)|packed[3];
+  packed+=4;length-=4;
+  if(!n || n>length || n>(1U<<20)){PR_SetError(PR_INVALID_ARGUMENT_ERROR,0);return SECFailure;}
+  certs[count++]=(SECItem){siBuffer,(unsigned char *)packed,n};
+  packed+=n;length-=n;
+ }
+ if(!count || !key_len || key_len>(1U<<20)){PR_SetError(PR_INVALID_ARGUMENT_ERROR,0);return SECFailure;}
+ CERTCertificate *cert=CERT_NewTempCertificate(CERT_GetDefaultCertDB(),&certs[0],NULL,PR_FALSE,PR_TRUE);
+ if(!cert)return SECFailure;
+ PK11SlotInfo *slot=PK11_GetInternalKeySlot();
+ SECKEYPrivateKey *key=NULL;
+ SECStatus result=SECFailure;
+ if(slot){
+  SECItem der={siBuffer,(unsigned char *)private_key,key_len};
+  if(PK11_ImportDERPrivateKeyInfoAndReturnKey(slot,&der,NULL,NULL,PR_FALSE,PR_FALSE,KU_ALL,&key,NULL)==SECSuccess){
+   CERTCertificateList chain={0};
+   chain.certs=certs;chain.len=count;
+   SSLExtraServerCertData extra={0};
+   extra.authType=ssl_auth_null;extra.certChain=&chain;
+   result=SSL_ConfigServerCert(fd,cert,key,&extra,sizeof(extra));
+  }
+ }
+ int error=PR_GetError();
+ if(key)SECKEY_DestroyPrivateKey(key);
+ if(slot)PK11_FreeSlot(slot);
+ CERT_DestroyCertificate(cert);
+ if(result!=SECSuccess)PR_SetError(error,0);
+ return result;
+}
+PRFileDesc *ft_server_new(uintptr_t handle,const char *local,const char *remote,const unsigned char *alpn,unsigned int alpn_len,const unsigned char *chain,unsigned int chain_len,const unsigned char *key,unsigned int key_len,int *error){
+ PRFileDesc *fd=new_socket(handle,local,remote,error);
+ if(!fd)return NULL;
+ SSLVersionRange range={SSL_LIBRARY_VERSION_TLS_1_3,SSL_LIBRARY_VERSION_TLS_1_3};
+ if(SSL_OptionSet(fd,SSL_SECURITY,PR_TRUE)!=SECSuccess ||
+    SSL_OptionSet(fd,SSL_HANDSHAKE_AS_SERVER,PR_TRUE)!=SECSuccess ||
+    SSL_OptionSet(fd,SSL_REQUEST_CERTIFICATE,PR_FALSE)!=SECSuccess ||
+    SSL_OptionSet(fd,SSL_NO_CACHE,PR_TRUE)!=SECSuccess ||
+    SSL_OptionSet(fd,SSL_ENABLE_SESSION_TICKETS,PR_FALSE)!=SECSuccess ||
+    SSL_OptionSet(fd,SSL_ENABLE_0RTT_DATA,PR_FALSE)!=SECSuccess ||
+    SSL_VersionRangeSet(fd,&range)!=SECSuccess ||
+    SSL_SetNextProtoNego(fd,alpn,alpn_len)!=SECSuccess ||
+    configure_server_cert(fd,chain,chain_len,key,key_len)!=SECSuccess ||
+    SSL_ResetHandshake(fd,PR_TRUE)!=SECSuccess){*error=PR_GetError();PR_Close(fd);return NULL;}
+ return fd;
+}
+int ft_server_handshake(PRFileDesc *fd,uint16_t *cipher,int *error){
+ if(SSL_ForceHandshake(fd)!=SECSuccess){*error=PR_GetError();return -1;}
+ SSLNextProtoState state;unsigned char proto[16];unsigned int length=0;
+ SSLChannelInfo info={0};
+ if(SSL_GetChannelInfo(fd,&info,sizeof(info))!=SECSuccess){*error=PR_GetError();return -1;}
+ if(info.protocolVersion!=SSL_LIBRARY_VERSION_TLS_1_3 || info.resumed || info.earlyDataAccepted){
+  *error=PR_PROTOCOL_NOT_SUPPORTED_ERROR;return -1;
+ }
+ *cipher=info.cipherSuite;
+ if(SSL_GetNextProto(fd,&state,proto,&length,sizeof(proto))!=SECSuccess ||
+    state!=SSL_NEXT_PROTO_NEGOTIATED){*error=PR_PROTOCOL_NOT_SUPPORTED_ERROR;return -1;}
+ if(length==2 && memcmp(proto,"h2",2)==0)return 1;
+ if(length==8 && memcmp(proto,"http/1.1",8)==0)return 2;
+ *error=PR_PROTOCOL_NOT_SUPPORTED_ERROR;return -1;
 }
 int ft_handshake(PRFileDesc *fd,const char *protocol,int *error){
  if(SSL_ForceHandshake(fd)!=SECSuccess){*error=PR_GetError();return -1;}

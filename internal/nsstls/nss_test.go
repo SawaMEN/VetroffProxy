@@ -4,10 +4,18 @@ package nsstls
 
 import (
 	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"errors"
+	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -236,5 +244,271 @@ func TestNSSOuterDialerRejectsInvalidResultsAndClosesSocket(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func serverTestCertificate(t *testing.T, rsaLeaf bool) (*tls.Certificate, *x509.CertPool) {
+	t.Helper()
+	now := time.Now()
+	makeKey := func() *ecdsa.PrivateKey {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	create := func(template, parent *x509.Certificate, public, signing crypto.Signer) *x509.Certificate {
+		der, err := x509.CreateCertificate(rand.Reader, template, parent, public.Public(), signing)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cert, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cert
+	}
+	rootKey, intermediateKey := makeKey(), makeKey()
+	var leafKey crypto.Signer = makeKey()
+	if rsaLeaf {
+		key, err := rsa.GenerateKey(rand.Reader, 2048)
+		if err != nil {
+			t.Fatal(err)
+		}
+		leafKey = key
+	}
+	rootTemplate := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "NSS loopback root " + t.Name()},
+		NotBefore:             now.Add(-time.Hour),
+		NotAfter:              now.Add(time.Hour),
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+	root := create(rootTemplate, rootTemplate, rootKey, rootKey)
+	intermediate := create(&x509.Certificate{
+		SerialNumber:          big.NewInt(2),
+		Subject:               pkix.Name{CommonName: "NSS loopback intermediate " + t.Name()},
+		NotBefore:             now.Add(-time.Hour),
+		NotAfter:              now.Add(time.Hour),
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}, root, intermediateKey, rootKey)
+	leaf := create(&x509.Certificate{
+		SerialNumber: big.NewInt(3),
+		Subject:      pkix.Name{CommonName: "localhost"},
+		DNSNames:     []string{"localhost"},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     now.Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}, intermediate, leafKey, intermediateKey)
+	roots := x509.NewCertPool()
+	roots.AddCert(root)
+	return &tls.Certificate{Certificate: [][]byte{leaf.Raw, intermediate.Raw}, PrivateKey: leafKey, Leaf: leaf}, roots
+}
+
+func TestNSSServerTLS13(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		protocols []string
+		client    []string
+		want      string
+	}{
+		{"h2", []string{"h2"}, []string{"h2"}, "h2"},
+		{"http11", []string{"http/1.1"}, []string{"http/1.1"}, "http/1.1"},
+		{"h2-preferred", []string{"h2", "http/1.1"}, []string{"http/1.1", "h2"}, "h2"},
+		{"http11-preferred", []string{"http/1.1", "h2"}, []string{"h2", "http/1.1"}, "http/1.1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			certificate, roots := serverTestCertificate(t, tc.name == "h2")
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				raw, err := listener.Accept()
+				if err != nil {
+					done <- err
+					return
+				}
+				secure, err := AcceptTLSContext(ctx, raw, certificate, tc.protocols)
+				if err != nil {
+					done <- err
+					return
+				}
+				defer secure.Close()
+				state := secure.(interface{ ConnectionState() tls.ConnectionState }).ConnectionState()
+				if !state.HandshakeComplete || state.Version != tls.VersionTLS13 || state.NegotiatedProtocol != tc.want || state.DidResume || state.CipherSuite == 0 {
+					done <- fmt.Errorf("unexpected NSS server TLS state: %+v", state)
+					return
+				}
+				_ = secure.SetDeadline(time.Now().Add(3 * time.Second))
+				var b [4]byte
+				if _, err := io.ReadFull(secure, b[:]); err != nil {
+					done <- err
+					return
+				}
+				_, err = secure.Write(b[:])
+				done <- err
+			}()
+			// A second independent implementation checks the actual TLS wire,
+			// including certificate-chain trust and negotiated ALPN.
+			client, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", listener.Addr().String(), &tls.Config{
+				ServerName: "localhost",
+				RootCAs:    roots,
+				MinVersion: tls.VersionTLS13,
+				NextProtos: tc.client,
+			})
+			if err != nil {
+				select {
+				case serverErr := <-done:
+					t.Fatalf("client: %v; NSS server: %v", err, serverErr)
+				default:
+					t.Fatal(err)
+				}
+			}
+			defer client.Close()
+			_ = client.SetDeadline(time.Now().Add(3 * time.Second))
+			state := client.ConnectionState()
+			if state.Version != tls.VersionTLS13 || state.NegotiatedProtocol != tc.want || len(state.PeerCertificates) != 2 || len(state.VerifiedChains) == 0 {
+				t.Fatalf("unexpected client TLS state: %+v", state)
+			}
+			if _, err := client.Write([]byte("ping")); err != nil {
+				t.Fatal(err)
+			}
+			var reply [4]byte
+			if _, err := io.ReadFull(client, reply[:]); err != nil || string(reply[:]) != "ping" {
+				t.Fatalf("NSS server echo: %q, %v", reply, err)
+			}
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+		})
+	}
+}
+
+func TestNSSServerRejectsInvalidHandshake(t *testing.T) {
+	certificate, roots := serverTestCertificate(t, false)
+	for _, tc := range []struct {
+		name   string
+		maxTLS uint16
+		alpn   []string
+	}{
+		{"tls12", tls.VersionTLS12, []string{"h2"}},
+		{"no-alpn", tls.VersionTLS13, nil},
+		{"wrong-alpn", tls.VersionTLS13, []string{"http/1.1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				raw, err := l.Accept()
+				if err != nil {
+					done <- err
+					return
+				}
+				secure, err := AcceptTLSContext(ctx, raw, certificate, []string{"h2"})
+				if secure != nil {
+					secure.Close()
+				}
+				done <- err
+			}()
+			client, _ := tls.DialWithDialer(&net.Dialer{Timeout: 3 * time.Second}, "tcp", l.Addr().String(), &tls.Config{
+				ServerName: "localhost",
+				RootCAs:    roots,
+				MaxVersion: tc.maxTLS,
+				NextProtos: tc.alpn,
+			})
+			if client != nil {
+				client.Close()
+			}
+			select {
+			case err := <-done:
+				if err == nil || errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("expected explicit handshake rejection: %v", err)
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+		})
+	}
+}
+
+func TestNSSServerHandshakeCancellation(t *testing.T) {
+	certificate, _ := serverTestCertificate(t, false)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	peer, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	raw, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	secure, err := AcceptTLSContext(ctx, raw, certificate, []string{"h2"})
+	if secure != nil {
+		secure.Close()
+	}
+	if secure != nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("server handshake cancellation: %v", err)
+	}
+	_ = peer.SetReadDeadline(time.Now().Add(time.Second))
+	var b [1]byte
+	if _, err := peer.Read(b[:]); !errors.Is(err, io.EOF) {
+		t.Fatalf("server did not close the accepted socket: %v", err)
+	}
+}
+
+func TestNSSServerMaterialAndALPNValidation(t *testing.T) {
+	certificate, _ := serverTestCertificate(t, false)
+	bad := *certificate
+	bad.PrivateKey = nil
+	if _, _, err := serverMaterial(&bad); err == nil {
+		t.Fatal("accepted missing private key")
+	}
+	bad = *certificate
+	bad.PrivateKey, _ = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if _, _, err := serverMaterial(&bad); err == nil {
+		t.Fatal("accepted mismatched private key")
+	}
+	for _, protocols := range [][]string{nil, {"h3"}, {"h2", "h2"}} {
+		if _, err := serverALPN(protocols); err == nil {
+			t.Fatalf("accepted invalid ALPN: %v", protocols)
+		}
+	}
+	raw, peer := net.Pipe()
+	defer peer.Close()
+	if conn, err := AcceptTLSContext(context.Background(), raw, certificate, nil); conn != nil || err == nil {
+		t.Fatalf("accepted invalid server options: %v", err)
+	}
+	_ = peer.SetReadDeadline(time.Now().Add(time.Second))
+	var b [1]byte
+	if _, err := peer.Read(b[:]); !errors.Is(err, io.EOF) {
+		t.Fatalf("rejected socket not closed: %v", err)
 	}
 }
