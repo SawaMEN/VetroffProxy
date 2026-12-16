@@ -466,8 +466,8 @@ type ServerConfig struct {
 	Cover                    http.Handler  // Public site for ordinary/rejected requests; nil returns 404.
 }
 
-// Server is an http.Handler for verified TLS 1.3 with HTTP/2 enabled by the host.
-// The host owns certificates, HTTP listener lifecycle and deployment limits.
+// Server is an http.Handler for verified TLS 1.3. Use ServeHTTPSContext for
+// an SDK-owned Mozilla NSS TCP listener, or ServeHTTP with a host-owned listener.
 type Server struct{ core *tunnel.Server }
 
 func NewServer(config ServerConfig) (*Server, error) {

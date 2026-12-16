@@ -16,6 +16,7 @@ import (
 	"time"
 
 	ft "github.com/SawaMEN/VetroffProxy"
+	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
 )
 
 func endpoint(t *testing.T, mode string, padding bool, limit int, backend ...string) (*ft.Client, string) {
@@ -335,5 +336,26 @@ func TestServerCascadeAPIValidation(t *testing.T) {
 		if (err == nil) != tc.valid {
 			t.Fatalf("valid=%v error=%v", tc.valid, err)
 		}
+	}
+}
+
+func TestPublicHTTPSRequiresNSS(t *testing.T) {
+	if buildinfo.NSSAvailable {
+		t.Skip("non-native build required")
+	}
+	server, err := ft.NewServer(ft.ServerConfig{Credentials: ft.Credentials{Username: "alice", Password: "secret"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	if err := server.ServeHTTPSContext(context.Background(), listener, ft.ServerHTTPSConfig{}); err == nil || err.Error() != "Mozilla NSS server backend is unavailable" {
+		t.Fatalf("SDK should reject unavailable NSS without trying Go TLS: %v", err)
+	}
+	if _, err := listener.Accept(); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("listener ownership was not released: %v", err)
 	}
 }

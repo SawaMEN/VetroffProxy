@@ -59,7 +59,8 @@ See repository `examples/embed/main.go` and the public definitions in
 | `ServeSOCKSContext(ctx, listener)` | Owns listener; cancellation closes that service and its accepted connections |
 | `ServeSOCKS(listener)` | Runs until listener or client closes |
 | `Client.Close()` | Idempotently cancels pending setup and closes owned streams, associations and listeners |
-| `NewServer(config)` | Returns an HTTP handler; host owns TLS, listeners and shutdown |
+| `NewServer(config)` | Returns an HTTP handler; direct use requires host-owned TLS 1.3 |
+| `Server.ServeHTTPSContext(ctx, listener, config)` | SDK-owned NSS TLS 1.3 TCP listener; H2/H1, bounded shutdown, no Go TLS fallback |
 
 `ConnectTimeout` bounds setup, not the lifetime of an established stream.
 Use `errors.Is/As` with `net.ErrClosed`, context errors, `ErrCapacity` and
@@ -173,7 +174,14 @@ credentials. Preserve the private usage ledger across upgrades.
 Unix SIGTERM stops the process. SIGHUP independently reloads certificates and
 access policy; invalid certificates retain the previous valid pair. Restart
 for other configuration changes. Windows hosts can use stdin EOF for shutdown.
-A Go server host must provide TLS 1.3, HTTP/2, certificates, listeners and cleanup.
+For SDK-owned TCP HTTPS use `Server.ServeHTTPSContext` with a `ServerHTTPSConfig`
+containing PEM `CertificateFile`, matching `PrivateKeyFile`, and `MaxConnections`
+(default 256, includes incomplete handshakes). The SDK preflights the certificate
+with NSS, owns the supplied TCP listener even on error, and drains on context
+cancellation. Requires a native NSS build; never falls back to Go TLS. The method
+serves H2/H1 only, not H3, and reads certificates once per invocation. A host
+using `Server.ServeHTTP` directly must provide authenticated TLS 1.3, HTTP/2,
+certificates, listeners and cleanup.
 
 The panel owns provisioning, private files, resource limits, updates and rollback.
 The VPN client owns TUN/TCP-IP adaptation, VpnService/NetworkExtension, outer-socket

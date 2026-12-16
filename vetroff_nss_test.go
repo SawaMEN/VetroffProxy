@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
@@ -186,4 +187,142 @@ func TestPublicNSSDefaultEngineAndH3(t *testing.T) {
 		t.Fatal(err)
 	}
 	client.Close()
+}
+
+func TestPublicNSSServeHTTPSContext(t *testing.T) {
+	identity, err := tlsidentity.GenerateLocalIdentity("localhost")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	cert, key := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
+	if err := os.WriteFile(cert, identity.CertificatePEM, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(key, identity.PrivateKeyPEM, 0600); err != nil {
+		t.Fatal(err)
+	}
+	credentials := ft.Credentials{Username: "alice", Password: "secret"}
+	server, err := ft.NewServer(ft.ServerConfig{
+		Credentials: credentials, AllowPrivateDestinations: true,
+		Cover: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.TLS == nil || !r.TLS.HandshakeComplete || r.TLS.Version != tls.VersionTLS13 || r.TLS.ServerName != "localhost" {
+				t.Errorf("missing native TLS state: %+v", r.TLS)
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			_, _ = io.WriteString(w, "native cover")
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- server.ServeHTTPSContext(ctx, listener, ft.ServerHTTPSConfig{
+			CertificateFile: cert, PrivateKeyFile: key, MaxConnections: 16,
+		})
+	}()
+	defer func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(6 * time.Second):
+			t.Error("SDK NSS server failed to stop")
+		}
+	}()
+	url := "https://" + listener.Addr().String()
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(identity.CertificatePEM) {
+		t.Fatal("missing test certificate")
+	}
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	transport := &http.Transport{
+		TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "localhost", MinVersion: tls.VersionTLS13},
+		Protocols: protocols,
+	}
+	defer transport.CloseIdleConnections()
+	probe := &http.Client{Transport: transport, Timeout: 5 * time.Second}
+	response, err := probe.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(response.Body)
+	response.Body.Close()
+	if err != nil || response.StatusCode != http.StatusOK || string(body) != "native cover" || response.ProtoMajor != 1 {
+		t.Fatalf("native H1 cover: %s %q %v", response.Status, body, err)
+	}
+
+	target, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.Close()
+	go func() {
+		for {
+			c, err := target.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+				_, _ = io.Copy(c, c)
+			}()
+		}
+	}()
+	for _, mode := range []string{"h2-connect", "h2-post", "wss", "xhttp-stream-one"} {
+		t.Run(mode, func(t *testing.T) {
+			client, err := ft.NewClient(ft.ClientConfig{
+				Engine: "mozilla", Transport: mode, ServerURL: url, ServerName: "localhost",
+				Credentials: credentials, CACertFile: cert, SPKIPin: identity.PinSHA256,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			if status := client.Status(); status.TLSBackend != "nss" {
+				t.Fatalf("SDK selected a non-native client: %+v", status)
+			}
+			attempt, stop := context.WithTimeout(ctx, 5*time.Second)
+			defer stop()
+			conn, err := client.DialContext(attempt, "tcp", target.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+			payload := []byte("native SDK server")
+			if _, err := conn.Write(payload); err != nil {
+				t.Fatal(err)
+			}
+			got := make([]byte, len(payload))
+			if _, err := io.ReadFull(conn, got); err != nil || !bytes.Equal(got, payload) {
+				t.Fatalf("native SDK echo failed: %v", err)
+			}
+		})
+	}
+
+	// Bad certificate material must fail before accepting any connection.
+	invalid, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer invalid.Close()
+	if err := server.ServeHTTPSContext(ctx, invalid, ft.ServerHTTPSConfig{CertificateFile: cert, PrivateKeyFile: cert}); err == nil {
+		t.Fatal("invalid TLS identity was accepted")
+	}
+	if _, err := invalid.Accept(); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("listener was not closed on invalid certificate: %v", err)
+	}
 }

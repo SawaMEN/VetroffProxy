@@ -2,11 +2,16 @@ package vetroff
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net"
+	"net/http"
 	"time"
 
 	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
+	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
+	"github.com/SawaMEN/VetroffProxy/internal/tlsidentity"
+	"github.com/SawaMEN/VetroffProxy/internal/tunnel"
 )
 
 // SDKSchema versions the exported integration semantics, independently of the
@@ -103,4 +108,74 @@ func (c *Client) WatchStatus(ctx context.Context, interval time.Duration) (<-cha
 // Canceling a DialContext only cancels setup, not an established TCP stream.
 func (c *Client) ServeSOCKSContext(ctx context.Context, listener net.Listener) error {
 	return c.serveSOCKS(ctx, listener)
+}
+
+// ServerHTTPSConfig configures an SDK-owned Mozilla TLS 1.3 TCP listener.
+// CertificateFile contains the PEM leaf and optional intermediate chain;
+// PrivateKeyFile contains its matching private key. The validated pair is
+// loaded once per ServeHTTPSContext invocation. MaxConnections includes
+// incomplete handshakes and defaults to 256.
+type ServerHTTPSConfig struct {
+	CertificateFile string
+	PrivateKeyFile  string
+	MaxConnections  int
+}
+
+// ServeHTTPSContext takes ownership of listener, including on failure, and
+// serves H2 and HTTP/1.1 over native Mozilla NSS. It supports WSS, XHTTP and
+// SDK-enabled UDP-over-HTTPS through the same handler. It does not serve
+// HTTP/3 and does not fall back to Go TLS in a non-native build.
+// Cancel ctx to drain active connections and stop the listener. Restart the
+// service to load a changed certificate. The host may also use ServeHTTP
+// directly if it owns a separate, authenticated TLS 1.3 HTTP listener.
+func (s *Server) ServeHTTPSContext(ctx context.Context, listener net.Listener, config ServerHTTPSConfig) error {
+	if listener == nil {
+		return errors.New("SDK HTTPS listener is nil")
+	}
+	defer listener.Close()
+	if s == nil || s.core == nil {
+		return errors.New("SDK HTTPS server is nil")
+	}
+	if !buildinfo.NSSAvailable {
+		return errors.New("Mozilla NSS server backend is unavailable")
+	}
+	if config.MaxConnections < 0 {
+		return errors.New("negative SDK HTTPS connection limit")
+	}
+	if config.MaxConnections == 0 {
+		config.MaxConnections = 256
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	store, err := tlsidentity.NewCertificateStoreWithValidator(config.CertificateFile, config.PrivateKeyFile, nsstls.ValidateServerCertificate)
+	if err != nil {
+		return err
+	}
+	tlsConfig := &tls.Config{
+		MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13,
+		NextProtos: []string{"h2", "http/1.1"}, GetCertificate: store.Get,
+	}
+	server := &http.Server{
+		Handler:           s,
+		TLSConfig:         tlsConfig,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       90 * time.Second,
+		MaxHeaderBytes:    32 << 10,
+	}
+	serve, err := tunnel.PrepareMozillaTCP(ctx, server, listener, tlsConfig.Clone(), config.MaxConnections)
+	if err != nil {
+		return err
+	}
+	err = serve()
+	if errors.Is(err, tunnel.ErrMozillaTCPShutdown) {
+		return err
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	if err == nil || errors.Is(err, net.ErrClosed) || errors.Is(err, http.ErrServerClosed) {
+		return errors.New("SDK HTTPS listener stopped unexpectedly")
+	}
+	return err
 }

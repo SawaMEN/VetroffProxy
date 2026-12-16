@@ -20,10 +20,35 @@ defer conn.Close()
 ```
 
 Примеры: [клиент](../examples/embed/main.go), [управление процессом](../examples/process-host/main.go).
-`NewServer` возвращает HTTP handler; TLS/listeners и остановку обслуживает хост.
+`NewServer` возвращает HTTP handler. Для нативного серверного TCP TLS используйте
+`Server.ServeHTTPSContext` (NSS, HTTP/2 и HTTP/1.1); без NSS метод возвращает ошибку,
+без перехода на Go TLS. Прямой вызов `ServeHTTP` по-прежнему требует защищённого
+listener от приложения-хоста.
 UDP: `ExchangeUDP` — запрос/ответ, `OpenUDP` — постоянная ассоциация.
 Состояние: `Status`, `Snapshot`, `WatchStatus`; смена сети: `NotifyNetworkChange`.
 Закрывайте соединения/ассоциации. После неоднозначного сетевого сбоя данные не переигрываются.
+
+### Серверный HTTPS на Mozilla NSS
+
+```go
+server, err := vetroff.NewServer(vetroff.ServerConfig{
+    Credentials: vetroff.Credentials{Username: "user", Password: secret},
+})
+if err != nil { return err }
+listener, err := net.Listen("tcp", ":443")
+if err != nil { return err }
+return server.ServeHTTPSContext(ctx, listener, vetroff.ServerHTTPSConfig{
+    CertificateFile: "/private/cert.pem",
+    PrivateKeyFile: "/private/key.pem",
+    MaxConnections: 256,
+})
+```
+
+Метод владеет listener, принимает TLS 1.3, ограничивает число соединений
+включая незавершённые рукопожатия и останавливается по отмене `ctx`.
+Поддерживает H2, WSS, XHTTP и включённый UDP поверх HTTPS. Для смены
+сертификата перезапустите обслуживание; CLI сохраняет свой SIGHUP reload.
+Серверный HTTP/3 здесь не предоставляется.
 
 ### Резервный HTTP/2 в Go SDK
 
