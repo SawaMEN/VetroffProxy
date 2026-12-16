@@ -96,7 +96,8 @@ jobs:
           v = json.load(open(sys.argv[1]))
           assert v["version"] == sys.argv[2] and v["commit"] == sys.argv[3], v
           assert v["nss_version"] == "3.130" and v["neqo_version"] == "0.33.0", v
-          assert v["quic_backends"] == ["quic-go", "neqo"], v
+          assert v["quic_backends"] == ["neqo"], v
+          assert v["tls_backends"] == ["nss"] and v["default_tls_backend"] == "nss", v
           PY
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
             -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost' \
