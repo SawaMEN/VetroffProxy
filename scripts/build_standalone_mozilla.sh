@@ -206,6 +206,9 @@ if [[ "${VETROFF_BUILD_REALITY:-0}" == 1 ]]; then
   go test -mod=readonly -json -race -tags nss,neqo,mozilla -count=1 -timeout=120s \
     -run 'Reality|TestMozillaServerNativeCarriers|TestHandshakeCancellation|TestALPNRequired' \
     . ./cmd/vetroff ./internal/nsstls ./internal/reality ./internal/tunnel | tee "$report"
+  # Standard HTTP/3 still shares the patched NSS library in this bundle.
+  go test -mod=readonly -json -race -tags nss,neqo,mozilla -count=25 -timeout=90s \
+    -run '^TestPeerReset(ClosesIdleUpload|WhileReadIsInFlight)$' ./internal/neqo | tee -a "$report"
   (cd integration/reality && go test -mod=readonly -json -tags nss -count=1 -timeout=45s .) | tee -a "$report"
   python3 scripts/package_mozilla_candidate.py --reality --source "$root" --binary "$RUNNER_TEMP/vetroff-candidate" \
     --out "$RUNNER_TEMP/mozilla-reality" --rust-inventory "$RUNNER_TEMP/candidate-rust-inventory" \

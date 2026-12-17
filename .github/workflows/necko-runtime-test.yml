@@ -16,6 +16,7 @@ on:
       - 'experiments/firefox-necko/validation/baseline/client.js'
       - 'docs/FX.md'
       - 'scripts/collect_necko_licenses.py'
+      - 'experiments/firefox-necko/LICENSES.go.txt'
       - 'internal/tunnel/**'
       - 'internal/transportengine/**'
       - 'internal/buildinfo/**'

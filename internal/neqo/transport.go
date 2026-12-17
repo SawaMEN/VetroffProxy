@@ -344,7 +344,7 @@ func (t *transport) RoundTrip(r *http.Request) (*http.Response, error) {
 			return nil, r.Context().Err()
 		case <-c.done:
 			s.Close()
-			return nil, errClosed
+			return nil, s.terminalOr(errClosed)
 		}
 	}
 	return nil, errDraining
@@ -398,6 +398,19 @@ func (s *stream) upload() {
 		}
 	}
 }
+
+// The actor records a reset before removing the stream and starting Close.
+// An upload can be stopped first, so a response read can race that removal
+// while s.closed is still open. Keep the peer code in either ordering.
+func (s *stream) terminalOr(fallback error) error {
+	s.errorMu.Lock()
+	defer s.errorMu.Unlock()
+	if s.terminalError != nil {
+		return s.terminalError
+	}
+	return fallback
+}
+
 func (s *stream) Read(p []byte) (int, error) {
 	s.readMu.Lock()
 	defer s.readMu.Unlock()
@@ -406,16 +419,14 @@ func (s *stream) Read(p []byte) (int, error) {
 	}
 	select {
 	case <-s.closed:
-		s.errorMu.Lock()
-		err := s.terminalError
-		s.errorMu.Unlock()
-		if err != nil {
-			return 0, err
-		}
-		return 0, io.EOF
+		return 0, s.terminalOr(io.EOF)
 	default:
 	}
 	out, err := s.conn.call(s.req.Context(), command{kind: 'r', stream: s, data: p[:min(len(p), chunkSize)]})
+	// Match the bare sentinel only. A typed reset itself unwraps to errClosed.
+	if err == errClosed || out.err == errClosed {
+		return out.n, s.terminalOr(errClosed)
+	}
 	if err != nil {
 		return 0, err
 	}

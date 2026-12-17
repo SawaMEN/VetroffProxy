@@ -327,6 +327,65 @@ func TestPeerResetClosesIdleUpload(t *testing.T) {
 		t.Fatalf("peer reset lost its retryable HTTP/3 error code: %v", err)
 	}
 }
+
+func TestPeerResetWhileReadIsInFlight(t *testing.T) {
+	for _, mode := range []string{"removed", "connection-done", "normal-close", "caller-cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://test.example", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn := &connection{commands: make(chan command), done: make(chan struct{})}
+			s := &stream{req: req, conn: conn, closed: make(chan struct{})}
+			if mode == "caller-cancel" {
+				s.terminalError = StreamResetError(0x10c)
+				cancel()
+				if _, err := s.Read(make([]byte, 1)); !errors.Is(err, context.Canceled) {
+					t.Fatalf("caller cancellation was lost: %v", err)
+				}
+				return
+			}
+			read := make(chan error, 1)
+			go func() {
+				_, err := s.Read(make([]byte, 1))
+				read <- err
+			}()
+			// Pause after the read checked s.closed, before the actor replies.
+			var cmd command
+			select {
+			case cmd = <-conn.commands:
+			case <-ctx.Done():
+				t.Fatal("read was never dispatched")
+			}
+			const reset = StreamResetError(0x10c)
+			if mode != "normal-close" {
+				s.errorMu.Lock()
+				s.terminalError = reset
+				s.errorMu.Unlock()
+			}
+			if mode == "connection-done" {
+				close(conn.done)
+			} else {
+				cmd.reply <- result{err: errClosed}
+			}
+			select {
+			case err := <-read:
+				if mode == "normal-close" {
+					if err != errClosed || RetryableReset(err) {
+						t.Fatalf("local close became a reset: %v", err)
+					}
+				} else if err != reset || !RetryableReset(err) {
+					t.Fatalf("lost peer reset: %v", err)
+				}
+			case <-ctx.Done():
+				t.Fatal("read hung after stream removal")
+			}
+		})
+	}
+}
+
 func TestMalformedResponseDoesNotWaitForContext(t *testing.T) {
 	raw, cfg := testServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header()["Content-Length"] = []string{"3", "4"}
