@@ -75,13 +75,27 @@ func Resolve(cfg Config) (Plan, error) {
 		if cfg.Transport == "" {
 			cfg.Transport = "h2-connect"
 		}
-		if (cfg.Transport != "h2-connect" && cfg.Transport != "h2-post" && !xhttp.IsMode(cfg.Transport)) ||
+		h3 := cfg.Transport == "h3-connect" || cfg.Transport == "h3-post"
+		if (!h3 && cfg.Transport != "h2-connect" && cfg.Transport != "h2-post" && !xhttp.IsMode(cfg.Transport)) ||
 			(cfg.Engine != "" && cfg.Engine != "auto" && cfg.Engine != "mozilla") ||
 			(cfg.TLSBackend != "" && cfg.TLSBackend != "auto" && cfg.TLSBackend != "nss") ||
 			(cfg.TLSClientProfile != "" && cfg.TLSClientProfile != "default") ||
-			(cfg.H3Fallback != "" && cfg.H3Fallback != "none") || cfg.QUICHandshakeTimeout != 0 || cfg.QUICBackend != "" ||
+			(cfg.H3Fallback != "" && cfg.H3Fallback != "none") ||
 			cfg.BrowserProfile != "" || cfg.NeckoBundle != "" || h2profile.Validate(cfg.HTTP2ReceiveProfile) != nil {
-			return Plan{}, errors.New("REALITY requires NSS H2 CONNECT, H2 POST or XHTTP without browser profiles, Necko or QUIC")
+			return Plan{}, errors.New("REALITY requires explicit Mozilla H2, H3 or XHTTP without a browser profile or fallback")
+		}
+		if h3 {
+			if (cfg.QUICBackend != "" && cfg.QUICBackend != "auto" && cfg.QUICBackend != "neqo") ||
+				(cfg.HTTP2ReceiveProfile != "" && cfg.HTTP2ReceiveProfile != "default") ||
+				(cfg.QUICHandshakeTimeout != 0 && (cfg.QUICHandshakeTimeout < 100*time.Millisecond || cfg.QUICHandshakeTimeout > 10*time.Second)) {
+				return Plan{}, reality.ErrConfig
+			}
+			if !neqo.Available || !nsstls.RealityQUICAvailable() {
+				return Plan{}, reality.ErrUnavailable
+			}
+			cfg.QUICBackend, cfg.H3Fallback, cfg.HTTP2ReceiveProfile = "neqo", "none", ""
+		} else if cfg.QUICHandshakeTimeout != 0 || cfg.QUICBackend != "" {
+			return Plan{}, reality.ErrConfig
 		}
 		if !nsstls.RealityAvailable() {
 			return Plan{}, reality.ErrUnavailable
@@ -289,7 +303,7 @@ func (p Plan) Apply(c *tunnel.Client, serverName, pin string) error {
 		if err != nil {
 			return err
 		}
-		return c.ConfigureReality(cfg, p.Transport, p.HTTP2ReceiveProfile)
+		return c.ConfigureReality(cfg, p.Transport, p.HTTP2ReceiveProfile, p.QUICHandshakeTimeout)
 	}
 	if p.Engine == "necko" {
 		identity, err := tlsidentity.Normalize(serverName, pin)

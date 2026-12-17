@@ -15,6 +15,8 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -23,6 +25,7 @@ import (
 	"time"
 
 	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
+	"github.com/SawaMEN/VetroffProxy/internal/reality"
 	"github.com/SawaMEN/VetroffProxy/internal/tlsidentity"
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
@@ -872,4 +875,104 @@ func TestNeqoServerPullIsolation(t *testing.T) {
 	if err := <-uploaded; err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestRealityQUICTrustBeforeCredentials(t *testing.T) {
+	if !nsstls.RealityQUICAvailable() {
+		if os.Getenv("VETROFF_REQUIRE_REALITY") == "1" {
+			t.Fatal("missing REALITY QUIC hook")
+		}
+		t.Skip("requires patched NSS")
+	}
+	makePair := func() (*reality.Client, *reality.Server) {
+		dir := filepath.Join(t.TempDir(), "identity")
+		if err := reality.Generate(dir, "test.example"); err != nil {
+			t.Fatal(err)
+		}
+		client, err := reality.LoadClient(filepath.Join(dir, "client.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		server, err := reality.LoadServer(filepath.Join(dir, "server.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return client, server
+	}
+	client, server := makePair()
+	wrong, _ := makePair()
+	var calls atomic.Int64
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.ProtoMajor != 3 || r.Header.Get("Proxy-Authorization") != "Basic test-only" {
+			t.Error("unexpected request")
+		}
+		w.WriteHeader(200)
+		_, _ = io.Copy(w, r.Body)
+	})
+	socket, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer socket.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- ServeRealityHTTP3(ctx, socket, server, 8, handler) }()
+	defer func() {
+		cancel()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("server stopped: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("server shutdown")
+		}
+	}()
+	url := "https://" + socket.LocalAddr().String()
+	request := func(tr Transport, addr string, valid bool) {
+		defer tr.CloseIdleConnections()
+		reqCtx, stop := context.WithTimeout(ctx, 4*time.Second)
+		defer stop()
+		req, err := http.NewRequestWithContext(reqCtx, "POST", addr+"/", strings.NewReader("ping"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Proxy-Authorization", "Basic test-only")
+		res, err := tr.RoundTrip(req)
+		if err != nil {
+			if valid {
+				t.Fatal(err)
+			}
+			return
+		}
+		defer res.Body.Close()
+		if !valid {
+			t.Fatal("accepted unauthenticated peer")
+		}
+		b, err := io.ReadAll(res.Body)
+		if err != nil || string(b) != "ping" || res.ProtoMajor != 3 || res.TLS == nil || res.TLS.DidResume || res.TLS.NegotiatedProtocol != "h3" {
+			t.Fatal("bad H3 response", err)
+		}
+	}
+	newClient := func(id *reality.Client) Transport {
+		tr, err := NewRealityTransport(id, 2*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tr
+	}
+	request(newClient(client), url, true)
+	request(newClient(wrong), url, false)
+	ordinary, err := NewTransport(Config{TLS: &tls.Config{ServerName: client.Name()}, HandshakeTimeout: 2 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request(ordinary, url, false)
+	other, _ := testServer(t, handler)
+	request(newClient(client), other, false)
+	if calls.Load() != 1 {
+		t.Fatal("credentials crossed authentication boundary")
+	}
+	request(newClient(client), url, true)
 }

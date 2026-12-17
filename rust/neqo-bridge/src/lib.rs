@@ -36,6 +36,7 @@ pub struct Engine {
     verified: bool,
     connected: bool,
     resumption: bool,
+    reality: bool,
 }
 fn guarded(f: impl FnOnce() -> Result<i32, ()>) -> i32 {
     catch_unwind(AssertUnwindSafe(f))
@@ -70,6 +71,16 @@ impl<'a> Fields<'a> {
         let (v, rest) = self.0.split_at(n);
         self.0 = rest;
         Ok(v)
+    }
+    // A previous bridge rejects this extra field. Never silently select PKI.
+    fn reality(&mut self) -> Result<bool, ()> {
+        if self.0.is_empty() {
+            return Ok(false);
+        }
+        if self.text()? != "reality-quic-v1" || !self.0.is_empty() {
+            return Err(());
+        }
+        Ok(true)
     }
     fn text(&mut self) -> Result<&'a str, ()> {
         str::from_utf8(self.take()?).map_err(|_| ())
@@ -124,7 +135,8 @@ pub unsafe extern "C" fn ftn_new(p: *const u8, n: usize) -> *mut Engine {
         let name = f.text()?.to_owned();
         let local = f.text()?.parse().map_err(|_| ())?;
         let remote = f.text()?.parse().map_err(|_| ())?;
-        if !f.0.is_empty() || name.is_empty() {
+        let reality = f.reality()?;
+        if name.is_empty() {
             return Err(());
         }
         let params = ConnectionParameters::default()
@@ -157,6 +169,7 @@ pub unsafe extern "C" fn ftn_new(p: *const u8, n: usize) -> *mut Engine {
             verified: false,
             connected: false,
             resumption: false,
+            reality,
         })))
     }))
     .ok()
@@ -247,6 +260,9 @@ pub unsafe extern "C" fn ftn_event(
             };
             match event {
                 Http3ClientEvent::AuthenticationNeeded => {
+                    if e.reality {
+                        return Err(());
+                    }
                     out.kind = 1;
                     let certs = e.client.peer_certificate().ok_or(())?;
                     let mut count = 0;
@@ -263,7 +279,7 @@ pub unsafe extern "C" fn ftn_event(
                 }
                 Http3ClientEvent::StateChange(Http3State::Connected) => {
                     let info = e.client.tls_info().ok_or(())?;
-                    if !(e.verified || e.resumption && info.resumed())
+                    if !(e.verified || e.reality || e.resumption && info.resumed())
                         || info.version() != 0x0304
                         || info.alpn() != Some("h3")
                         || (info.resumed() && !e.resumption)
@@ -319,7 +335,7 @@ pub unsafe extern "C" fn ftn_event(
                 }
                 Http3ClientEvent::GoawayReceived => out.kind = 8,
                 Http3ClientEvent::ResumptionToken(token) => {
-                    if !e.verified || !e.connected || token.as_ref().len() > 64 << 10 {
+                    if e.reality || !e.verified || !e.connected || token.as_ref().len() > 64 << 10 {
                         continue;
                     }
                     out.kind = 9;
@@ -362,7 +378,7 @@ pub unsafe extern "C" fn ftn_event(
 pub unsafe extern "C" fn ftn_auth(p: *mut Engine) -> i32 {
     guarded(|| {
         let e = unsafe { engine(p)? };
-        if e.verified {
+        if e.reality || e.verified {
             return Err(());
         };
         e.verified = true;
@@ -377,7 +393,7 @@ pub unsafe extern "C" fn ftn_auth(p: *mut Engine) -> i32 {
 pub unsafe extern "C" fn ftn_resume(p: *mut Engine, b: *const u8, n: usize) -> i32 {
     guarded(|| {
         let e = unsafe { engine(p)? };
-        if e.connected || e.verified || e.resumption || n == 0 {
+        if e.reality || e.connected || e.verified || e.resumption || n == 0 {
             return Err(());
         }
         e.client
@@ -388,12 +404,14 @@ pub unsafe extern "C" fn ftn_resume(p: *mut Engine, b: *const u8, n: usize) -> i
     })
 }
 /// # Safety
-/// Called only after Go has reverified the cached certificate on the owner thread.
+/// Called on the owner thread only after checking the cached certificate
+/// or the fresh, socket-local REALITY proof. Fetch remains gated until then.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ftn_reverified(p: *mut Engine) -> i32 {
     guarded(|| {
         let e = unsafe { engine(p)? };
-        if !e.connected || !e.resumption || !e.client.tls_info().ok_or(())?.resumed() {
+        let resumed = e.client.tls_info().ok_or(())?.resumed();
+        if !e.connected || !(e.reality && !resumed || e.resumption && resumed) {
             return Err(());
         }
         e.verified = true;
@@ -756,16 +774,22 @@ mod server_bridge {
             let mut fields = Fields(unsafe { bytes(p, n, 4096)? });
             let nickname = fields.text()?;
             let local: SocketAddr = fields.text()?.parse().map_err(|_| ())?;
-            if !fields.0.is_empty()
-                || nickname.is_empty()
+            let reality = fields.reality()?;
+            if reality != nickname.is_empty()
                 || nickname.len() > 128
                 || nickname.contains('\0')
                 || local.port() == 0
             {
                 return Err(());
             }
-            // Preflight the same identity before accepting UDP packets.
-            nss::Server::new(&[nickname]).map_err(|_| ())?;
+            // REALITY uses an ephemeral leaf. No PKI identity is available
+            // if the raw TLS callback ever fails to attach.
+            let certs = if reality {
+                &[][..]
+            } else {
+                std::slice::from_ref(&nickname)
+            };
+            nss::Server::new(certs).map_err(|_| ())?;
             let now = Instant::now();
             let params = ConnectionParameters::default()
                 .disable_migration(true)
@@ -779,7 +803,7 @@ mod server_bridge {
                 AntiReplay::new(now, Duration::from_secs(10), 1, 3).map_err(|_| ())?;
             let mut server = Http3Server::new(
                 now,
-                &[nickname],
+                certs,
                 &["h3"],
                 anti_replay,
                 Rc::new(RefCell::new(RandomConnectionIdGenerator::new(12))),

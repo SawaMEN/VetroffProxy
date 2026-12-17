@@ -155,7 +155,13 @@ type serverEngine struct {
 	eventKind             C.uint32_t
 }
 
+const realityMode = "reality-quic-v1"
+
 func newServerEngine(nickname, local string, limit int) (*serverEngine, error) {
+	return startServerEngine(nickname, local, limit, false)
+}
+
+func startServerEngine(nickname, local string, limit int, reality bool) (*serverEngine, error) {
 	if limit < 1 || limit > 512 {
 		return nil, errors.New("invalid Neqo server limit")
 	}
@@ -163,6 +169,9 @@ func newServerEngine(nickname, local string, limit int) (*serverEngine, error) {
 		return nil, err
 	}
 	settings := putFields(nickname, local)
+	if reality {
+		settings = append(settings, putFields(realityMode)...)
+	}
 	p := C.ftn_server_new(ptr(settings), C.size_t(len(settings)), C.size_t(limit))
 	if p == nil {
 		return nil, errBridge

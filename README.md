@@ -34,7 +34,7 @@ go build -tags nss,neqo,mozilla -o vetroff ./cmd/vetroff
 - HTTP/2, HTTP/3, WebSocket и XHTTP. В клиенте с HTTP/3 можно [включить резервный HTTP/2](docs/FEATURES.md#резервный-http2-для-http3).
 - UDP, несколько нод, Bonding и выход через SOCKS5-каскад.
 - В сборке Mozilla клиент и сервер используют NSS для TCP и Neqo для HTTP/3.
-- [Mozilla NSS + REALITY](docs/REALITY.md) доступен в отдельной экспериментальной сборке для H2 и XHTTP.
+- [Mozilla NSS + REALITY](docs/REALITY.md) доступен в отдельной экспериментальной сборке для H2, XHTTP и HTTP/3. Режим REALITY QUIC v1 требует VetroffProxy с обеих сторон.
 
 [Документация](docs/README.md) · [Настройки](docs/FEATURES.md) · [Go SDK](docs/INTEGRATION.md)
 

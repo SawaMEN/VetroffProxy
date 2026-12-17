@@ -205,7 +205,7 @@ if [[ "${VETROFF_BUILD_REALITY:-0}" == 1 ]]; then
   report="$RUNNER_TEMP/mozilla-reality-tests.jsonl"
   go test -mod=readonly -json -race -tags nss,neqo,mozilla -count=1 -timeout=120s \
     -run 'Reality|TestMozillaServerNativeCarriers|TestHandshakeCancellation|TestALPNRequired' \
-    . ./cmd/vetroff ./internal/nsstls ./internal/reality ./internal/tunnel | tee "$report"
+    . ./cmd/vetroff ./internal/nsstls ./internal/reality ./internal/tunnel ./internal/neqo | tee "$report"
   # Standard HTTP/3 still shares the patched NSS library in this bundle.
   go test -mod=readonly -json -race -tags nss,neqo,mozilla -count=25 -timeout=90s \
     -run '^TestPeerReset(ClosesIdleUpload|WhileReadIsInFlight)$' ./internal/neqo | tee -a "$report"

@@ -1,5 +1,5 @@
 diff --git a/lib/ssl/ssl3con.c b/lib/ssl/ssl3con.c
-index a4c64dc..206290b 100644
+index a4c64dc..a0cf1ac 100644
 --- a/lib/ssl/ssl3con.c
 +++ b/lib/ssl/ssl3con.c
 @@ -1044,7 +1044,7 @@ ssl_CheckSignatureSchemes(sslSocket *ss)
@@ -11,7 +11,7 @@ index a4c64dc..206290b 100644
          PRBool foundCert = PR_FALSE;
          for (unsigned int i = 0; i < ss->ssl3.signatureSchemeCount; ++i) {
              SSLAuthType authType =
-@@ -5342,10 +5342,45 @@ ssl_ClientHelloTypeName(sslClientHelloType type)
+@@ -5342,10 +5342,47 @@ ssl_ClientHelloTypeName(sslClientHelloType type)
  #undef CHTYPE
  #endif
 
@@ -27,13 +27,15 @@ index a4c64dc..206290b 100644
 +    sslEphemeralKeyPair *pair = ssl_LookupEphemeralKeyPair(ss, share.group);
 +    share.key_exchange.data = ss->realityPublic;
 +    share.key_exchange.len = 32;
-+    if (pair && hello->len >= 71 && hello->buf[38] == 32 &&
++    if (pair && hello->len >= 71 && hello->buf[38] == (ss->realityQUIC ? 0 : 32) &&
 +        tls13_HandleKeyShare(ss, &share, pair->keys, ssl_hash_sha256, &secret) == SECSuccess &&
 +        PK11_ExtractKeyValue(secret) == SECSuccess) {
 +        SECItem *value = PK11_GetKeyData(secret);
 +        if (value && value->len == 32 &&
 +            ss->reality(ss->realityArg, 1, value->data, value->len, hello->buf, hello->len) == 1) {
-+            PORT_Memcpy(ss->realitySid, hello->buf + 39, 32);
++            if (!ss->realityQUIC) {
++                PORT_Memcpy(ss->realitySid, hello->buf + 39, 32);
++            }
 +            rv = SECSuccess;
 +        }
 +    }
@@ -57,7 +59,7 @@ index a4c64dc..206290b 100644
      PRUint8 x = 0x5a;
      int i;
      for (i = 0; i < SSL3_SESSIONID_BYTES; ++i) {
-@@ -5910,6 +5945,11 @@ ssl3_SendClientHello(sslSocket *ss, sslClientHelloType type)
+@@ -5910,6 +5947,11 @@ ssl3_SendClientHello(sslSocket *ss, sslClientHelloType type)
          goto loser; /* err set by ssl3_CreateClientHelloPreamble. */
      }
 
@@ -69,7 +71,23 @@ index a4c64dc..206290b 100644
      if (!ss->ssl3.hs.echHpkeCtx) {
          if (extensionBuf.len) {
              rv = tls13_MaybeGreaseEch(ss, &chBuf, &extensionBuf);
-@@ -5967,6 +6007,9 @@ ssl3_SendClientHello(sslSocket *ss, sslClientHelloType type)
+@@ -5921,6 +5963,15 @@ ssl3_SendClientHello(sslSocket *ss, sslClientHelloType type)
+                 goto loser; /* err set by ssl_InsertPaddingExtension. */
+             }
+
++            /* RFC 9001 section 8.4 leaves legacy_session_id empty. Include
++             * the versioned private extension in both AAD and transcript. */
++            if (ss->realityQUIC) {
++                const PRUint8 proof[33] = { 1 };
++                if (sslBuffer_AppendNumber(&extensionBuf, 0xff56, 2) != SECSuccess ||
++                    sslBuffer_AppendVariable(&extensionBuf, proof, sizeof(proof), 2) != SECSuccess) {
++                    goto loser;
++                }
++            }
+             rv = ssl3_InsertChHeaderSize(ss, &chBuf, &extensionBuf);
+             if (rv != SECSuccess) {
+                 goto loser; /* err set by ssl3_InsertChHeaderSize. */
+@@ -5967,6 +6018,9 @@ ssl3_SendClientHello(sslSocket *ss, sslClientHelloType type)
                  rv = sslBuffer_Append(&ss->ssl3.hs.dtls13ClientMessageBuffer, chBuf.buf, chBuf.len);
              }
          } else {
@@ -79,7 +97,7 @@ index a4c64dc..206290b 100644
              rv = ssl3_AppendHandshake(ss, chBuf.buf, chBuf.len);
          }
 
-@@ -8163,6 +8206,10 @@ ssl_ParseSignatureSchemes(const sslSocket *ss, PLArenaPool *arena,
+@@ -8163,6 +8217,10 @@ ssl_ParseSignatureSchemes(const sslSocket *ss, PLArenaPool *arena,
              PORT_SetError(SEC_ERROR_LIBRARY_FAILURE);
              return SECFailure;
          }
@@ -90,7 +108,7 @@ index a4c64dc..206290b 100644
          if (ssl_SignatureSchemeValid((SSLSignatureScheme)tmp, SEC_OID_UNKNOWN,
                                       (PRBool)ss->version >= SSL_LIBRARY_VERSION_TLS_1_3)) {
              ;
-@@ -9390,6 +9437,12 @@ ssl3_HandleClientHello(sslSocket *ss, PRUint8 *b, PRUint32 length)
+@@ -9390,6 +9448,12 @@ ssl3_HandleClientHello(sslSocket *ss, PRUint8 *b, PRUint32 length)
      const PRUint8 *savedMsg = b;
      const PRUint32 savedLen = length;
 
@@ -103,7 +121,7 @@ index a4c64dc..206290b 100644
      SSL_TRC(3, ("%d: SSL3[%d]: handle client_hello handshake",
                  SSL_GETPID(), ss->fd));
 
-@@ -10637,6 +10690,15 @@ ssl3_EncodeSigAlgs(const sslSocket *ss, PRUint16 maxVersion, PRUint16 minVersion
+@@ -10637,6 +10701,15 @@ ssl3_EncodeSigAlgs(const sslSocket *ss, PRUint16 maxVersion, PRUint16 minVersion
      if (rv != SECSuccess) {
          return SECFailure;
      }
@@ -119,7 +137,7 @@ index a4c64dc..206290b 100644
      return ssl3_EncodeFilteredSigAlgs(ss, filtered, filteredCount, grease, buf);
  }
 
-@@ -12817,7 +12879,7 @@ ssl3_FillInCachedSID(sslSocket *ss, sslSessionID *sid, PK11SymKey *secret)
+@@ -12817,7 +12890,7 @@ ssl3_FillInCachedSID(sslSocket *ss, sslSessionID *sid, PK11SymKey *secret)
          CERT_DestroyCertificate(sid->localCert);
      }
      sid->localCert = CERT_DupCertificate(ss->sec.localCert);
@@ -129,10 +147,10 @@ index a4c64dc..206290b 100644
      }
 
 diff --git a/lib/ssl/sslimpl.h b/lib/ssl/sslimpl.h
-index fb7c35c..2e49ff1 100644
+index fb7c35c..7d0ce0a 100644
 --- a/lib/ssl/sslimpl.h
 +++ b/lib/ssl/sslimpl.h
-@@ -1065,8 +1065,16 @@ struct sslSecurityInfoStr {
+@@ -1065,8 +1065,20 @@ struct sslSecurityInfoStr {
  **
  ** Protection:  XXX
  */
@@ -140,20 +158,99 @@ index fb7c35c..2e49ff1 100644
 + * synchronous and deliberately not inherited by model sockets. */
 +typedef int (*sslVetroffHook)(void *, int, const PRUint8 *, unsigned int,
 +                              PRUint8 *, unsigned int);
++typedef void *(*sslVetroffOpen)(void *, PRBool, PRUint8 *);
++extern SECStatus SSLExp_VetroffRealityQUICV1(sslVetroffOpen openSocket,
++                                              sslVetroffHook callback, void *owner);
  struct sslSocketStr {
      PRFileDesc *fd;
 +    sslVetroffHook reality;
++    PRBool realityQUIC;
 +    void *realityArg;
 +    PRUint8 realityPublic[32];
 +    PRUint8 realitySid[32];
 
      /* Pointer to operations vector for this socket */
      const sslSocketOps *ops;
+diff --git a/lib/ssl/sslsecur.c b/lib/ssl/sslsecur.c
+index 974d6c5..e30f286 100644
+--- a/lib/ssl/sslsecur.c
++++ b/lib/ssl/sslsecur.c
+@@ -1059,6 +1059,29 @@ ssl_SecureWrite(sslSocket *ss, const unsigned char *buf, int len)
+     return ssl_SecureSend(ss, buf, len, 0);
+ }
+
++/* Neqo drives raw TLS on a dedicated owner thread. Bind only raw sockets,
++ * once, before the first record is consumed. Never inherit a model socket's
++ * credentials or install a process-wide verifier. */
++static _Thread_local struct {
++    sslVetroffOpen openSocket;
++    sslVetroffHook callback;
++    void *owner;
++} vetroffQUIC;
++
++SECStatus
++SSLExp_VetroffRealityQUICV1(sslVetroffOpen openSocket, sslVetroffHook callback, void *owner)
++{
++    if ((owner && (vetroffQUIC.owner || !callback || !openSocket)) ||
++        (!owner && (openSocket || callback))) {
++        PORT_SetError(SEC_ERROR_INVALID_ARGS);
++        return SECFailure;
++    }
++    vetroffQUIC.openSocket = openSocket;
++    vetroffQUIC.callback = callback;
++    vetroffQUIC.owner = owner;
++    return SECSuccess;
++}
++
+ SECStatus
+ SSLExp_RecordLayerWriteCallback(PRFileDesc *fd, SSLRecordWriteCallback cb,
+                                 void *arg)
+@@ -1076,6 +1099,27 @@ SSLExp_RecordLayerWriteCallback(PRFileDesc *fd, SSLRecordWriteCallback cb,
+         return SECFailure;
+     }
+
++    if (cb && vetroffQUIC.owner && !ss->realityQUIC) {
++        if (ss->reality || ss->firstHsDone || ss->recordWriteCallback ||
++            ss->vrange.min != SSL_LIBRARY_VERSION_TLS_1_3 ||
++            ss->vrange.max != SSL_LIBRARY_VERSION_TLS_1_3) {
++            PORT_SetError(SEC_ERROR_INVALID_ARGS);
++            return SECFailure;
++        }
++        void *ctx = vetroffQUIC.openSocket(vetroffQUIC.owner, ss->sec.isServer, ss->realityPublic);
++        if (!ctx) {
++            PORT_SetError(SEC_ERROR_INVALID_ARGS);
++            return SECFailure;
++        }
++        ss->opt.enableTls13CompatMode = PR_FALSE;
++        ss->opt.enable0RttData = PR_FALSE;
++        ss->opt.enableSessionTickets = PR_FALSE;
++        ss->opt.noCache = PR_TRUE;
++        ss->realityQUIC = PR_TRUE;
++        ss->realityArg = ctx;
++        ss->reality = vetroffQUIC.callback;
++    }
++
+     /* This needs both HS and Xmit locks because this value is checked under
+      * both locks. HS to disable reading from the underlying IO layer; Xmit to
+      * prevent writing. */
 diff --git a/lib/ssl/sslsock.c b/lib/ssl/sslsock.c
-index 9b5fe2b..3f103ff 100644
+index 9b5fe2b..5266f3a 100644
 --- a/lib/ssl/sslsock.c
 +++ b/lib/ssl/sslsock.c
-@@ -4384,6 +4384,27 @@ SSL_CanBypass(CERTCertificate *cert, SECKEYPrivateKey *srvPrivkey,
+@@ -626,6 +626,12 @@ ssl_DestroySocketContents(sslSocket *ss)
+ void
+ ssl_FreeSocket(sslSocket *ss)
+ {
++    if (ss->realityQUIC) {
++        ss->reality(ss->realityArg, 7, NULL, 0, NULL, 0);
++        ss->reality = NULL;
++        ss->realityArg = NULL;
++        ss->realityQUIC = PR_FALSE;
++    }
+     /* Get every lock you can imagine!
+     ** Caller already holds these:
+     **  SSL_LOCK_READER(ss);
+@@ -4384,6 +4390,27 @@ SSL_CanBypass(CERTCertificate *cert, SECKEYPrivateKey *srvPrivkey,
      return SECSuccess;
  }
 
@@ -181,16 +278,17 @@ index 9b5fe2b..3f103ff 100644
  /* Functions that are truly experimental use EXP, functions that are no longer
   * experimental use PUB.
   *
-@@ -4409,6 +4430,7 @@ struct {
+@@ -4409,6 +4436,8 @@ struct {
      void *function;
  } ssl_experimental_functions[] = {
  #ifndef SSL_DISABLE_EXPERIMENTAL_API
 +    EXP(VetroffRealityV1),
++    EXP(VetroffRealityQUICV1),
      EXP(AddExternalPsk),
      EXP(AddExternalPsk0Rtt),
      EXP(AeadDecrypt),
 diff --git a/lib/ssl/tls13con.c b/lib/ssl/tls13con.c
-index 092ce14..475ed45 100644
+index 092ce14..360785b 100644
 --- a/lib/ssl/tls13con.c
 +++ b/lib/ssl/tls13con.c
 @@ -2198,6 +2198,24 @@ tls13_SelectServerCert(sslSocket *ss)
@@ -302,3 +400,15 @@ index 092ce14..475ed45 100644
      rv = ssl_ConsumeSignatureScheme(ss, &b, &length, &sigScheme);
      if (rv != SECSuccess) {
          FATAL_ERROR(ss, SSL_ERROR_RX_MALFORMED_CERT_VERIFY, illegal_parameter);
+@@ -6500,6 +6572,11 @@ SSLExp_SendSessionTicket(PRFileDesc *fd, const PRUint8 *token,
+         return SECFailure;
+     }
+
++    if (ss->realityQUIC) {
++        /* Neqo requests a ticket after handshake. Never issue one here. */
++        return SECSuccess;
++    }
++
+     /* Disable tickets if we can trace this connection back to a PSK.
+      * We aren't able to issue tickets (currently) without a certificate.
+      * As PSK =~ resumption, there is no reason to do this. */

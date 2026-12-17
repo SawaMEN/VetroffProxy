@@ -4,6 +4,8 @@
 #include <prio.h>
 int ft_init(void);
 int ft_reality_available(void);
+int ft_reality_quic_available(void);
+int ft_reality_quic_scope(uintptr_t);
 int ft_reality_enable(PRFileDesc *,uintptr_t,const unsigned char *);
 PRFileDesc *ft_new(uintptr_t handle, const char *name, const char *local, const char *remote, const char *protocol, int profile, int *error);
 int ft_validate_server_cert(const unsigned char *chain, unsigned int chain_len, const unsigned char *key, unsigned int key_len, int *error);

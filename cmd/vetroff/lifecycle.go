@@ -32,7 +32,7 @@ func serveWithIdentity(parent context.Context, server *http.Server, handler *tun
 	if udp != nil {
 		defer udp.Close()
 	}
-	if cfg != nil && (udp != nil || !nsstls.RealityAvailable()) {
+	if cfg != nil && (!nsstls.RealityAvailable() || (udp != nil && (!neqo.Available || !nsstls.RealityQUICAvailable()))) {
 		return reality.ErrConfig
 	}
 	if limit < 1 || server.TLSConfig == nil {
@@ -55,7 +55,13 @@ func serveWithIdentity(parent context.Context, server *http.Server, handler *tun
 	}
 	if udp != nil {
 		count++
-		go func() { results <- handler.ServeHTTP3(ctx, udp, config, limit) }()
+		go func() {
+			if cfg != nil {
+				results <- neqo.ServeRealityHTTP3(ctx, udp, cfg, limit, handler)
+			} else {
+				results <- handler.ServeHTTP3(ctx, udp, config, limit)
+			}
+		}()
 	}
 	var first error
 	select {

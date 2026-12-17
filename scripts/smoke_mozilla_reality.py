@@ -23,7 +23,7 @@ def process(binary, env, role, identity, *args):
             ready = json.loads(proc.stdout.readline(4096))
             if ready["type"] != "ready" or ready["role"] != role:
                 raise RuntimeError("unexpected startup event")
-            yield int(ready["tcp_listen"].removeprefix("127.0.0.1:"))
+            yield ready
         finally:
             proc.stdin.close()
             try:
@@ -35,14 +35,26 @@ def process(binary, env, role, identity, *args):
                 raise RuntimeError(role + " exited with " + str(code))
 
 
+def receive_exact(sock, size):
+    # A timeout makes Python sockets nonblocking underneath. Even MSG_WAITALL
+    # can return just the first QUIC-sized chunk on the local SOCKS stream.
+    data = bytearray()
+    while len(data) < size:
+        chunk = sock.recv(size - len(data))
+        if not chunk:
+            raise EOFError("unexpected end of SOCKS stream")
+        data.extend(chunk)
+    return bytes(data)
+
+
 def exchange(port, listener):
     with socket.create_connection(("127.0.0.1", port), timeout=10) as client:
         client.sendall(b"\x05\x01\x00")
-        if client.recv(2, socket.MSG_WAITALL) != b"\x05\x00":
+        if receive_exact(client, 2) != b"\x05\x00":
             raise ValueError("SOCKS negotiation failed")
         client.sendall(b"\x05\x01\x00\x01\x7f\x00\x00\x01" +
                        listener.getsockname()[1].to_bytes(2, "big"))
-        reply = client.recv(10, socket.MSG_WAITALL)
+        reply = receive_exact(client, 10)
         if len(reply) != 10 or reply[:2] != b"\x05\x00":
             raise ValueError("SOCKS connection failed")
         with listener.accept()[0] as peer:
@@ -50,7 +62,7 @@ def exchange(port, listener):
             for source, target in ((client, peer), (peer, client)):
                 data = secrets.token_bytes(4096)
                 source.sendall(data)
-                if target.recv(len(data), socket.MSG_WAITALL) != data:
+                if receive_exact(target, len(data)) != data:
                     raise ValueError("payload mismatch")
 
 
@@ -65,12 +77,14 @@ def main(binary):
         listener.bind(("127.0.0.1", 0))
         listener.listen()
         listener.settimeout(10)
-        with process(binary, env, "server", d / "server.json", "--allow-private") as server:
+        with process(binary, env, "server", d / "server.json", "--allow-private",
+                     "--h3-listen", "127.0.0.1:0") as server:
             for mode in ("h2-connect", "h2-post", "xhttp-stream-one",
-                         "xhttp-stream-up", "xhttp-packet-up"):
+                         "xhttp-stream-up", "xhttp-packet-up", "h3-connect", "h3-post"):
+                address = server["udp_listen" if mode.startswith("h3-") else "tcp_listen"]
                 with process(binary, env, "client", d / "client.json", "--server",
-                             f"https://127.0.0.1:{server}", "--transport", mode) as port:
-                    exchange(port, listener)
+                             f"https://{address}", "--transport", mode) as client:
+                    exchange(int(client["tcp_listen"].removeprefix("127.0.0.1:")), listener)
                 print("Verified", mode)
 
 

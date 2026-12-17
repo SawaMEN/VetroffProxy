@@ -219,11 +219,94 @@ func TestRealityMalformedHello(t *testing.T) {
 		if len(data) >= 4 {
 			binary.BigEndian.PutUint32(data, 1<<24|uint32(i-4))
 		}
-		if keyShare(data, c.Name()) != nil {
+		if share, _ := helloFields(data, c.Name(), false); share != nil {
 			t.Fatalf("truncation %d", i)
 		}
 	}
-	if keyShare(make([]byte, maxHello+1), c.Name()) != nil {
+	if share, _ := helloFields(make([]byte, maxHello+1), c.Name(), false); share != nil {
 		t.Fatal("oversize")
+	}
+}
+
+// Construct an independent QUIC encoding from the same key shares. No
+// compatibility session ID is allowed, even when it contains a valid TCP tag.
+func quicHello(t *testing.T, c *Client) ([]byte, []byte) {
+	t.Helper()
+	shared, tcp := hello(t, c, false)
+	msg := append(bytes.Clone(tcp[:38]), 0)
+	msg = append(msg, tcp[71:]...)
+	msg = append(msg, 0, 16, 0, 8, 0, 6, 2, 'h', '3', 2, 0xaa, 0xaa)
+	msg = append(msg, 0, 57, 0, 3, 1, 1, 15)
+	msg = append(msg, 0xff, 0x56, 0, 33, 1)
+	msg = append(msg, make([]byte, 32)...)
+	resizeQUICHello(msg)
+	return shared, msg
+}
+
+func resizeQUICHello(msg []byte) {
+	binary.BigEndian.PutUint32(msg, 1<<24|uint32(len(msg)-4))
+	binary.BigEndian.PutUint16(msg[45:], uint16(len(msg)-47))
+}
+
+func TestRealityQUICBindingAndReplay(t *testing.T) {
+	c, s := testPair(t)
+	now := time.Now().Unix()
+	secret, msg := quicHello(t, c)
+	h := c.StartQUIC()
+	defer h.Close()
+	if !h.seal(secret, msg, now) || msg[38] != 0 {
+		t.Fatal("QUIC session ID")
+	}
+	if s.Start().open(msg[4:], now) {
+		t.Fatal("QUIC tag accepted as TCP")
+	}
+	_, tcp := hello(t, c, false)
+	if s.StartQUIC().open(tcp[4:], now) {
+		t.Fatal("QUIC accepted non-empty session ID")
+	}
+	for _, index := range []int{6, len(msg) - 45, len(msg) - 38, len(msg) - 33, len(msg) - 1} {
+		bad := bytes.Clone(msg)
+		bad[index] ^= 1
+		if s.StartQUIC().open(bad[4:], now) {
+			t.Fatalf("unbound byte %d", index)
+		}
+	}
+	for _, suffix := range [][]byte{msg[len(msg)-37:], {0, 41, 0, 0}, {0, 42, 0, 0}, {0, 57, 0, 0}, {0, 16, 0, 0}} {
+		bad := append(bytes.Clone(msg), suffix...)
+		resizeQUICHello(bad)
+		if _, proof := helloFields(bad, c.Name(), true); proof != nil {
+			t.Fatal("accepted duplicate or unsafe extension")
+		}
+	}
+	missing := bytes.Clone(msg[:len(msg)-37])
+	resizeQUICHello(missing)
+	if _, proof := helloFields(missing, c.Name(), true); proof != nil {
+		t.Fatal("missing proof")
+	}
+	if s.StartQUIC().open(msg[4:], now+61) || s.StartQUIC().open(msg[4:], now-61) {
+		t.Fatal("clock skew")
+	}
+	var wg sync.WaitGroup
+	var accepted atomic.Int32
+	for range 24 {
+		wg.Go(func() {
+			h := s.StartQUIC()
+			defer h.Close()
+			if h.open(msg[4:], now) {
+				accepted.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if accepted.Load() != 1 {
+		t.Fatalf("same proof accepted %d times", accepted.Load())
+	}
+	if s.StartQUIC().open(msg[4:], now+60) {
+		t.Fatal("replayed at boundary")
+	}
+	tls := c.Start()
+	defer tls.Close()
+	if tls.derive(secret, msg[6:38]) == nil || bytes.Equal(tls.auth, h.auth) {
+		t.Fatal("TCP and QUIC keys must be distinct")
 	}
 }

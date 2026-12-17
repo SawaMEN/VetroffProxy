@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
+	"github.com/SawaMEN/VetroffProxy/internal/reality"
 )
 
 func (c *connection) run() {
@@ -22,6 +23,7 @@ func (c *connection) run() {
 	streams := make(map[uint64]*stream)
 	var socket net.Conn
 	var e *engine
+	var proof *nsstls.QUICScope
 	var reader sync.WaitGroup
 	announced := false
 	connected := false
@@ -79,6 +81,9 @@ func (c *connection) run() {
 		if e != nil {
 			e.close()
 		}
+		if proof != nil {
+			proof.Close()
+		}
 		announce(fatal)
 		for _, s := range streams {
 			fail(s, fatal)
@@ -101,6 +106,14 @@ func (c *connection) run() {
 		return
 	}
 	settings := putFields(c.name, socket.LocalAddr().String(), socket.RemoteAddr().String())
+	if c.owner.reality != nil {
+		proof, err = nsstls.BeginRealityQUIC(c.owner.reality, nil)
+		if err != nil {
+			fatal = err
+			return
+		}
+		settings = append(settings, putFields(realityMode)...)
+	}
 	e, err = newEngine(settings)
 	if err != nil {
 		fatal = err
@@ -231,6 +244,10 @@ func (c *connection) run() {
 			s := streams[id]
 			switch kind {
 			case 1:
+				if proof != nil {
+					fatal = errProtocol
+					return
+				}
 				if err := c.verify(metadata[:n]); err != nil {
 					fatal = err
 					return
@@ -240,7 +257,13 @@ func (c *connection) run() {
 					return
 				}
 			case 2:
-				if arg&(1<<16) != 0 {
+				if proof != nil {
+					if !proof.Verified() || arg&(1<<16) != 0 || e.reverified() != nil {
+						fatal = errProtocol
+						return
+					}
+					c.tlsState = tls.ConnectionState{Version: tls.VersionTLS13, HandshakeComplete: true, NegotiatedProtocol: "h3", ServerName: c.name}
+				} else if arg&(1<<16) != 0 {
 					if len(cached.token) == 0 {
 						fatal = errProtocol
 						return
@@ -661,7 +684,18 @@ func (k *serverKeys) collect(e *serverEngine) error {
 
 // ServeHTTP3 borrows the packet socket. Context cancellation interrupts all
 // pending I/O and waits for handlers before releasing the certificate tokens.
-func ServeHTTP3(parent context.Context, conn net.PacketConn, config *tls.Config, limit int, handler http.Handler) (retErr error) {
+func ServeHTTP3(parent context.Context, conn net.PacketConn, config *tls.Config, limit int, handler http.Handler) error {
+	return serveHTTP3(parent, conn, config, nil, limit, handler)
+}
+
+func ServeRealityHTTP3(parent context.Context, conn net.PacketConn, identity *reality.Server, limit int, handler http.Handler) error {
+	if identity == nil || identity.Name() == "" {
+		return reality.ErrConfig
+	}
+	return serveHTTP3(parent, conn, &tls.Config{SessionTicketsDisabled: true}, identity, limit, handler)
+}
+
+func serveHTTP3(parent context.Context, conn net.PacketConn, config *tls.Config, identity *reality.Server, limit int, handler http.Handler) (retErr error) {
 	if parent == nil || conn == nil || config == nil || limit < 1 || handler == nil {
 		return errors.New("invalid Neqo HTTP/3 server arguments")
 	}
@@ -678,24 +712,36 @@ func ServeHTTP3(parent context.Context, conn net.PacketConn, config *tls.Config,
 		return err
 	}
 	keys := &serverKeys{config: config.Clone()}
-	keys.pair, err = keys.certificate()
-	if err != nil {
-		return err
+	var nickname string
+	if identity == nil {
+		keys.pair, err = keys.certificate()
+		if err != nil {
+			return err
+		}
+		if keys.pair == nil {
+			return errors.New("missing Neqo server certificate")
+		}
+		keys.current, err = nsstls.RegisterServerIdentity(keys.pair)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			retErr = errors.Join(retErr, keys.collect(nil), keys.current.Close())
+		}()
+
+		nickname = keys.current.Nickname()
 	}
-	if keys.pair == nil {
-		return errors.New("missing Neqo server certificate")
-	}
-	keys.current, err = nsstls.RegisterServerIdentity(keys.pair)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		retErr = errors.Join(retErr, keys.collect(nil), keys.current.Close())
-	}()
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+	if identity != nil {
+		proof, err := nsstls.BeginRealityQUIC(nil, identity)
+		if err != nil {
+			return err
+		}
+		defer proof.Close()
+	}
 	limit = min(limit, 512)
-	engine, err := newServerEngine(keys.current.Nickname(), socket.bound.String(), limit)
+	engine, err := startServerEngine(nickname, socket.bound.String(), limit, identity != nil)
 	if err != nil {
 		return err
 	}

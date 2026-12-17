@@ -275,10 +275,10 @@ func main() {
 		}
 		var realityServer *reality.Server
 		if *realityFile != "" {
-			if *cert != "" || *key != "" || *h3Listen != "" || *bondHub || *bondRelay != "" || *clusterFile != "" || *webRoot != "" {
-				log.Fatal("REALITY requires a dedicated TCP server without certificate files, H3, Bond or web root")
+			if *cert != "" || *key != "" || *bondHub || *bondRelay != "" || *clusterFile != "" || *webRoot != "" {
+				log.Fatal("REALITY requires a dedicated server without certificate files, Bond or web root")
 			}
-			if !nsstls.RealityAvailable() {
+			if !nsstls.RealityAvailable() || (*h3Listen != "" && (!neqo.Available || !nsstls.RealityQUICAvailable())) {
 				log.Fatal(reality.ErrUnavailable)
 			}
 			realityServer, err = reality.LoadServer(*realityFile)
@@ -383,7 +383,9 @@ func main() {
 		ready := processEvent{Sequence: 1, Type: "ready", Role: "server", TCPListen: listener.Addr().String()}
 		if udp != nil {
 			ready.UDPListen = udp.LocalAddr().String()
-			if neqo.Available {
+			if realityServer != nil {
+				log.Printf("HTTP/3 backend: experimental Mozilla Neqo + NSS REALITY QUIC v1 (connection limit %d)", min(*maxConnections, 512))
+			} else if neqo.Available {
 				log.Printf("HTTP/3 backend: Mozilla Neqo (connection limit %d)", min(*maxConnections, 512))
 			}
 		}
@@ -519,12 +521,15 @@ func main() {
 			if *link != "" || *linkFile != "" || *localBundle != "" || *ca != "" || *sni != "" || *pin != "" || *nodePinsFile != "" || *bonded || *discover || len(fallbacks) > 0 {
 				log.Fatal("REALITY requires one explicit server without links, CA, SNI override, pins or Bond")
 			}
+			explicitQUIC := false
 			fs.Visit(func(f *flag.Flag) {
 				if f.Name == "quic-backend" {
-					log.Fatal("REALITY cannot use QUIC")
+					explicitQUIC = true
 				}
 			})
-			*quicBackend = ""
+			if !explicitQUIC {
+				*quicBackend = ""
+			}
 		}
 		if *localBundle != "" {
 			if *link != "" || *linkFile != "" || *ca != "" {

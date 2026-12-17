@@ -368,3 +368,24 @@ int ft_reality_enable(PRFileDesc *fd,uintptr_t handle,const unsigned char *key){
             SSL_OptionSet(fd,SSL_ENABLE_TLS13_COMPAT_MODE,PR_TRUE)!=SECSuccess))return 0;
  return install(fd,reality_step,(void *)handle,key)==SECSuccess;
 }
+
+/* The raw TLS callback is installed on the current Neqo actor thread only.
+ * Each socket owns a separate handle until NSS destroys that socket. */
+typedef void *(*reality_open)(void *,PRBool,unsigned char *);
+typedef SECStatus (*reality_scope)(reality_open,reality_hook,void *);
+extern uintptr_t ft_go_quic_open(uintptr_t,int,unsigned char *);
+extern int ft_go_quic_step(uintptr_t,int,unsigned char *,unsigned int,unsigned char *,unsigned int);
+static void *quic_open(void *owner, PRBool server, unsigned char *key){
+ return (void *)ft_go_quic_open((uintptr_t)owner,server,key);
+}
+static int quic_step(void *arg,int op,const unsigned char *in,unsigned int size,unsigned char *out,unsigned int cap){
+ return ft_go_quic_step((uintptr_t)arg,op,(unsigned char *)in,size,out,cap);
+}
+int ft_reality_quic_available(void){
+ return ft_reality_available() && SSL_GetExperimentalAPI("SSL_VetroffRealityQUICV1")!=NULL;
+}
+int ft_reality_quic_scope(uintptr_t owner){
+ if(!ft_reality_quic_available())return 0;
+ reality_scope install=(reality_scope)SSL_GetExperimentalAPI("SSL_VetroffRealityQUICV1");
+ return install(owner?quic_open:NULL,owner?quic_step:NULL,(void *)owner)==SECSuccess;
+}

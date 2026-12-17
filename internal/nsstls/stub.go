@@ -82,3 +82,12 @@ func AcceptRealityContext(_ context.Context, raw net.Conn, _ *reality.Server) (n
 	}
 	return nil, reality.ErrUnavailable
 }
+
+type QUICScope struct{}
+
+func RealityQUICAvailable() bool { return false }
+func BeginRealityQUIC(*reality.Client, *reality.Server) (*QUICScope, error) {
+	return nil, reality.ErrUnavailable
+}
+func (*QUICScope) Verified() bool { return false }
+func (*QUICScope) Close()         {}

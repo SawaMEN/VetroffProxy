@@ -109,25 +109,28 @@ func (s *Server) admit(token [32]byte, timestamp, now int64, short []byte) bool 
 
 // Read the exact wire encodings, including opaque extensions in the AAD.
 // NSS independently parses the hello and negotiates TLS 1.3 and ALPN.
-func keyShare(msg []byte, name string) []byte {
+func helloFields(msg []byte, name string, quic bool) (share, proof []byte) {
 	if len(msg) < 71 || len(msg) > maxHello || binary.BigEndian.Uint32(msg) != 1<<24|uint32(len(msg)-4) ||
-		msg[4] != 3 || msg[5] != 3 || msg[38] != 32 {
-		return nil
+		msg[4] != 3 || msg[5] != 3 || (!quic && msg[38] != 32) || (quic && msg[38] != 0) {
+		return nil, nil
 	}
-	b := cryptobyte.String(msg[71:])
+	if !quic {
+		proof = msg[39:71]
+	}
+	b := cryptobyte.String(msg[39+int(msg[38]):])
 	var suites, methods, ext cryptobyte.String
 	if !b.ReadUint16LengthPrefixed(&suites) || len(suites) < 2 || len(suites)%2 != 0 ||
 		!b.ReadUint8LengthPrefixed(&methods) || !bytes.Equal(methods, []byte{0}) ||
 		!b.ReadUint16LengthPrefixed(&ext) || !b.Empty() {
-		return nil
+		return nil, nil
 	}
-	var sni, groups bool
+	var sni, groups, h3, params bool
 	var hybrid, plain []byte
 	for !ext.Empty() {
 		var typ uint16
 		var v, list cryptobyte.String
 		if !ext.ReadUint16(&typ) || !ext.ReadUint16LengthPrefixed(&v) {
-			return nil
+			return nil, nil
 		}
 		switch typ {
 		case 0:
@@ -135,47 +138,85 @@ func keyShare(msg []byte, name string) []byte {
 			var kind uint8
 			if sni || !v.ReadUint16LengthPrefixed(&list) || !v.Empty() || !list.ReadUint8(&kind) || kind != 0 ||
 				!list.ReadUint16LengthPrefixed(&host) || !list.Empty() || string(host) != name {
-				return nil
+				return nil, nil
 			}
 			sni = true
+		case 16: // ALPN
+			if quic {
+				if h3 || !v.ReadUint16LengthPrefixed(&list) || !v.Empty() {
+					return nil, nil
+				}
+				// NSS may insert a GREASE ALPN alongside h3.
+				grease := false
+				for !list.Empty() {
+					var protocol cryptobyte.String
+					if !list.ReadUint8LengthPrefixed(&protocol) {
+						return nil, nil
+					}
+					switch {
+					case string(protocol) == "h3" && !h3:
+						h3 = true
+					case !grease && len(protocol) == 2 && protocol[0] == protocol[1] && protocol[0]&15 == 10:
+						grease = true
+					default:
+						return nil, nil
+					}
+				}
+				if !h3 {
+					return nil, nil
+				}
+			}
+		case 57: // quic_transport_parameters
+			if quic {
+				if params || v.Empty() {
+					return nil, nil
+				}
+				params = true
+			}
+		case 0xff56: // Vetroff QUIC v1, never a TLS session ID
+			if !quic || proof != nil || len(v) != 33 || v[0] != 1 {
+				return nil, nil
+			}
+			proof = v[1:]
 		case 41, 42: // PSK, early_data
-			return nil
+			return nil, nil
 		case 51:
 			if groups || !v.ReadUint16LengthPrefixed(&list) || !v.Empty() {
-				return nil
+				return nil, nil
 			}
 			groups = true
 			for !list.Empty() {
 				var group uint16
 				var data cryptobyte.String
 				if !list.ReadUint16(&group) || !list.ReadUint16LengthPrefixed(&data) {
-					return nil
+					return nil, nil
 				}
 				switch group {
 				case 4588: // X25519MLKEM768
 					if hybrid != nil || len(data) != 1184+32 {
-						return nil
+						return nil, nil
 					}
 					hybrid = data[1184:]
 				case 29:
 					if plain != nil || hybrid == nil || len(data) != 32 {
-						return nil
+						return nil, nil
 					}
 					plain = data
 				}
 			}
 		}
 	}
-	if !sni || hybrid == nil {
-		return nil
+	if !sni || hybrid == nil || proof == nil || (quic && (!h3 || !params)) {
+		return nil, nil
 	}
 	if plain != nil {
-		return plain
+		return plain, proof
 	}
-	return hybrid
+	return hybrid, proof
 }
 
 type Handshake struct {
+	quic   bool
 	client *Client
 	server *Server
 	auth   []byte
@@ -194,9 +235,11 @@ const (
 	signTranscript
 )
 
-func (c *Client) Start() *Handshake { return &Handshake{client: c, next: sealHello} }
-func (s *Server) Start() *Handshake { return &Handshake{server: s, next: openHello} }
-func (h *Handshake) Complete() bool { return h.next == -1 }
+func (c *Client) Start() *Handshake     { return &Handshake{client: c, next: sealHello} }
+func (s *Server) Start() *Handshake     { return &Handshake{server: s, next: openHello} }
+func (c *Client) StartQUIC() *Handshake { return &Handshake{client: c, quic: true, next: sealHello} }
+func (s *Server) StartQUIC() *Handshake { return &Handshake{server: s, quic: true, next: openHello} }
+func (h *Handshake) Complete() bool     { return h.next == -1 }
 func (h *Handshake) Close() {
 	clear(h.auth)
 	clear(h.signer)
@@ -252,7 +295,11 @@ func (h *Handshake) derive(secret, random []byte) cipher.AEAD {
 	if len(secret) != 32 || subtle.ConstantTimeCompare(secret, make([]byte, 32)) == 1 {
 		return nil
 	}
-	key, err := hkdf.Key(sha256.New, secret, random[:20], "REALITY", 32)
+	info := "REALITY"
+	if h.quic {
+		info = "VetroffProxy REALITY QUIC v1"
+	}
+	key, err := hkdf.Key(sha256.New, secret, random[:20], info, 32)
 	if err != nil {
 		return nil
 	}
@@ -269,7 +316,8 @@ func (h *Handshake) derive(secret, random []byte) cipher.AEAD {
 }
 
 func (h *Handshake) seal(secret, hello []byte, now int64) bool {
-	if keyShare(hello, h.client.name) == nil || now < 0 || now > 1<<32-1 {
+	_, proof := helloFields(hello, h.client.name, h.quic)
+	if proof == nil || now < 0 || now > 1<<32-1 {
 		return false
 	}
 	aead := h.derive(secret, hello[6:38])
@@ -280,9 +328,9 @@ func (h *Handshake) seal(secret, hello []byte, now int64) bool {
 	payload[1] = 1 // Vetroff REALITY client version 0.1.0, reserved byte zero
 	binary.BigEndian.PutUint32(payload[4:], uint32(now))
 	copy(payload[8:], h.client.shortID[:])
-	clear(hello[39:71])
+	clear(proof)
 	tag := aead.Seal(nil, hello[26:38], payload[:], hello)
-	copy(hello[39:71], tag)
+	copy(proof, tag)
 	return true
 }
 
@@ -292,7 +340,8 @@ func (h *Handshake) open(body []byte, now int64) bool {
 	}
 	hello := binary.BigEndian.AppendUint32(nil, 1<<24|uint32(len(body)))
 	hello = append(hello, body...)
-	peer, err := ecdh.X25519().NewPublicKey(keyShare(hello, h.server.name))
+	share, proof := helloFields(hello, h.server.name, h.quic)
+	peer, err := ecdh.X25519().NewPublicKey(share)
 	if err != nil {
 		return false
 	}
@@ -305,8 +354,8 @@ func (h *Handshake) open(body []byte, now int64) bool {
 	if aead == nil {
 		return false
 	}
-	token := [32]byte(hello[39:71])
-	clear(hello[39:71])
+	token := [32]byte(proof)
+	clear(proof)
 	payload, err := aead.Open(nil, hello[26:38], token[:], hello)
 	if err != nil || len(payload) != 16 || payload[3] != 0 {
 		return false

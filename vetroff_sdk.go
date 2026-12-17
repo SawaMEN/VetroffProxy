@@ -112,10 +112,10 @@ func (c *Client) ServeSOCKSContext(ctx context.Context, listener net.Listener) e
 	return c.serveSOCKS(ctx, listener)
 }
 
-// ServerHTTPSConfig configures an SDK-owned Mozilla TLS 1.3 TCP listener.
+// ServerHTTPSConfig configures an SDK-owned Mozilla HTTPS or HTTP/3 listener.
 // CertificateFile contains the PEM leaf and optional intermediate chain;
 // PrivateKeyFile contains its matching private key. The validated pair is
-// loaded once per ServeHTTPSContext invocation. MaxConnections includes
+// loaded once per listener unless RealityFile supplies its identity. MaxConnections includes
 // incomplete handshakes and defaults to 256.
 type ServerHTTPSConfig struct {
 	RealityFile     string // Experimental v1 server file, exclusive with a PKI key pair.
@@ -203,7 +203,7 @@ func (s *Server) ServeHTTP3Context(ctx context.Context, socket net.PacketConn, c
 		return errors.New("SDK HTTP/3 socket is nil")
 	}
 	defer socket.Close()
-	if config.RealityFile != "" {
+	if config.RealityFile != "" && (config.CertificateFile != "" || config.PrivateKeyFile != "") {
 		return reality.ErrConfig
 	}
 	if s == nil || s.core == nil || ctx == nil || config.MaxConnections < 0 {
@@ -218,12 +218,24 @@ func (s *Server) ServeHTTP3Context(ctx context.Context, socket net.PacketConn, c
 	if config.MaxConnections == 0 {
 		config.MaxConnections = 256
 	}
-	store, err := tlsidentity.NewCertificateStoreWithValidator(config.CertificateFile, config.PrivateKeyFile, nsstls.ValidateServerCertificate)
-	if err != nil {
-		return err
+	var err error
+	if config.RealityFile != "" {
+		if !nsstls.RealityQUICAvailable() {
+			return reality.ErrUnavailable
+		}
+		identity, loadErr := reality.LoadServer(config.RealityFile)
+		if loadErr != nil {
+			return loadErr
+		}
+		err = neqo.ServeRealityHTTP3(ctx, socket, identity, config.MaxConnections, s)
+	} else {
+		store, loadErr := tlsidentity.NewCertificateStoreWithValidator(config.CertificateFile, config.PrivateKeyFile, nsstls.ValidateServerCertificate)
+		if loadErr != nil {
+			return loadErr
+		}
+		cfg := &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13, GetCertificate: store.Get}
+		err = neqo.ServeHTTP3(ctx, socket, cfg, config.MaxConnections, s)
 	}
-	cfg := &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13, GetCertificate: store.Get}
-	err = neqo.ServeHTTP3(ctx, socket, cfg, config.MaxConnections, s)
 	if errors.Is(err, neqo.ErrServerShutdown) {
 		return err
 	}

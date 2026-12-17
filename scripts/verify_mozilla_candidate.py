@@ -166,9 +166,10 @@ def verify(archive, checksum, expected_commit, *, smoke=False, transport_report=
                 or versions.get("build_flavor") != "mozilla"
                 or versions.get("dirty") is not True):
             raise ValueError("unexpected packaged executable version: " + str(versions))
-        actual = versions.get("feature_stability", {}).get("nss-reality")
-        if actual != ("experimental" if patched else None):
-            raise ValueError("loaded NSS REALITY capability differs from archive")
+        for feature in ("nss-reality", "neqo-reality-quic-v1"):
+            actual = versions.get("feature_stability", {}).get(feature)
+            if actual != ("experimental" if patched else None):
+                raise ValueError(f"loaded {feature} capability differs from archive")
         result.update(binary_executed=True, version=versions,
                       packaged_library_versions=packaged_versions(root, env))
         if transport_report is not None:
