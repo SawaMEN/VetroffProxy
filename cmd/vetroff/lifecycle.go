@@ -11,6 +11,7 @@ import (
 	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
 	"github.com/SawaMEN/VetroffProxy/internal/neqo"
 	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
+	"github.com/SawaMEN/VetroffProxy/internal/reality"
 	"github.com/SawaMEN/VetroffProxy/internal/tlsidentity"
 	"github.com/SawaMEN/VetroffProxy/internal/tunnel"
 	"golang.org/x/net/netutil"
@@ -21,11 +22,18 @@ import (
 // bounded period for handlers and accounting to finish before forcing close.
 func serveListeners(parent context.Context, server *http.Server, handler *tunnel.Server,
 	listener net.Listener, udp net.PacketConn, limit int) error {
+	return serveWithIdentity(parent, server, handler, listener, udp, limit, nil)
+}
+
+func serveWithIdentity(parent context.Context, server *http.Server, handler *tunnel.Server, listener net.Listener, udp net.PacketConn, limit int, cfg *reality.Server) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	defer listener.Close()
 	if udp != nil {
 		defer udp.Close()
+	}
+	if cfg != nil && (udp != nil || !nsstls.RealityAvailable()) {
+		return reality.ErrConfig
 	}
 	if limit < 1 || server.TLSConfig == nil {
 		return errors.New("invalid server connection limit or TLS configuration")
@@ -35,7 +43,7 @@ func serveListeners(parent context.Context, server *http.Server, handler *tunnel
 	count := 1
 	config := server.TLSConfig.Clone()
 	if buildinfo.NSSAvailable {
-		serve, err := tunnel.PrepareMozillaTCP(ctx, server, listener, config, limit)
+		serve, err := tunnel.PrepareMozillaTCPWithReality(ctx, server, listener, config, limit, cfg)
 		if err != nil {
 			return err
 		}

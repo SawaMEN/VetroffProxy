@@ -8,6 +8,7 @@ import (
 	"errors"
 	"github.com/SawaMEN/VetroffProxy/internal/h2profile"
 	"github.com/SawaMEN/VetroffProxy/internal/i18n"
+	"github.com/SawaMEN/VetroffProxy/internal/reality"
 	"net"
 	"net/http"
 )
@@ -70,3 +71,14 @@ func RegisterServerIdentity(*tls.Certificate) (*ServerIdentity, error) {
 }
 func (*ServerIdentity) Nickname() string { return "" }
 func (*ServerIdentity) Close() error     { return nil }
+
+func RealityAvailable() bool { return false }
+func NewRealityTransport(*reality.Client, string, func(context.Context, string, string) (net.Conn, error)) (Transport, error) {
+	return nil, reality.ErrUnavailable
+}
+func AcceptRealityContext(_ context.Context, raw net.Conn, _ *reality.Server) (net.Conn, error) {
+	if raw != nil {
+		_ = raw.Close()
+	}
+	return nil, reality.ErrUnavailable
+}

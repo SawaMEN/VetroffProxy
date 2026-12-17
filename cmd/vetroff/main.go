@@ -21,7 +21,9 @@ import (
 	"github.com/SawaMEN/VetroffProxy/internal/contract"
 	"github.com/SawaMEN/VetroffProxy/internal/egress"
 	"github.com/SawaMEN/VetroffProxy/internal/neqo"
+	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
 	"github.com/SawaMEN/VetroffProxy/internal/profile"
+	"github.com/SawaMEN/VetroffProxy/internal/reality"
 	"github.com/SawaMEN/VetroffProxy/internal/stealth"
 	"github.com/SawaMEN/VetroffProxy/internal/transportengine"
 	"github.com/SawaMEN/VetroffProxy/internal/tunnel"
@@ -57,6 +59,11 @@ func main() {
 	password := os.Getenv("VETROFF_PASSWORD")
 
 	switch os.Args[1] {
+	case "reality-keygen":
+		if err := realityKeygen(os.Args[2:], os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
 	case "init-tls":
 		if err := initTLSCommand(os.Args[2:], os.Stdout); err != nil {
 			log.Fatal(err)
@@ -152,6 +159,7 @@ func main() {
 		return
 	case "server":
 		fs := i18n.NewFlagSet("vetroff server")
+		realityFile := realityFlag(fs)
 		protocolPolicy := fs.String("protocol-policy", "builtin", "protocol confirmation: builtin or strict (TCP/UDP; incompatible with bond/discovery)")
 		eventsJSON := fs.Bool("events-json", false, "emit process lifecycle JSON lines on stdout (schema 1)")
 		stdinEOF := fs.Bool("shutdown-on-stdin-eof", false, "gracefully stop when the host closes stdin")
@@ -265,7 +273,19 @@ func main() {
 		if *maxConnections <= 0 || *maxConnections > 65536 {
 			log.Fatal(i18n.Text("invalid connection limit"))
 		}
-		if *cert == "" || *key == "" {
+		var realityServer *reality.Server
+		if *realityFile != "" {
+			if *cert != "" || *key != "" || *h3Listen != "" || *bondHub || *bondRelay != "" || *clusterFile != "" || *webRoot != "" {
+				log.Fatal("REALITY requires a dedicated TCP server without certificate files, H3, Bond or web root")
+			}
+			if !nsstls.RealityAvailable() {
+				log.Fatal(reality.ErrUnavailable)
+			}
+			realityServer, err = reality.LoadServer(*realityFile)
+			if err != nil {
+				log.Fatal(err)
+			}
+		} else if *cert == "" || *key == "" {
 			log.Fatal(i18n.Text("--cert and --key are required"))
 		}
 		var cover http.Handler
@@ -317,25 +337,33 @@ func main() {
 			stop := watchAccess(controller, *usersFile, *bondRelay != "")
 			defer stop()
 		}
-		certificates, err := newServerCertificateStore(*cert, *key)
-		if err != nil {
-			log.Fatal(err)
+		tlsConfig := serverTLS(nil)
+		if realityServer == nil {
+			certificates, err := newServerCertificateStore(*cert, *key)
+			if err != nil {
+				log.Fatal(err)
+			}
+			tlsConfig.GetCertificate = certificates.Get
+			stopCertificates := watchCertificate(certificates.Reload)
+			defer stopCertificates()
+		} else {
+			tlsConfig.NextProtos = []string{"h2"}
 		}
-		stopCertificates := watchCertificate(certificates.Reload)
-		defer stopCertificates()
 		ctx, stopProcess := processContext()
 		defer stopProcess()
 		shutdownOnEOF(*stdinEOF, stopProcess)
 		server := &http.Server{
 			Addr:              *listen,
 			Handler:           handler,
-			TLSConfig:         serverTLS(certificates.Get),
+			TLSConfig:         tlsConfig,
 			ReadHeaderTimeout: 10 * time.Second,
 			IdleTimeout:       90 * time.Second,
 			MaxHeaderBytes:    32 << 10,
 		}
 		log.Printf(i18n.Text("HTTPS CONNECT listener: %s"), *listen)
-		if buildinfo.NSSAvailable {
+		if realityServer != nil {
+			log.Print("TCP TLS backend: experimental Mozilla NSS + REALITY")
+		} else if buildinfo.NSSAvailable {
 			log.Print("TCP TLS backend: Mozilla NSS")
 		} else {
 			log.Print("TCP TLS backend: legacy Go (non-native build)")
@@ -362,7 +390,7 @@ func main() {
 		if err := emitProcessEvent(*eventsJSON, ready); err != nil {
 			log.Fatal("process event output failed")
 		}
-		serveErr := serveListeners(ctx, server, handler, listener, udp, *maxConnections)
+		serveErr := serveWithIdentity(ctx, server, handler, listener, udp, *maxConnections, realityServer)
 		outcome := "shutdown"
 		if serveErr != nil {
 			outcome = "serve_failed"
@@ -380,7 +408,9 @@ func main() {
 		protocolPolicy := fs.String("protocol-policy", "builtin", "protocol confirmation: builtin or strict; a connection profile owns this setting")
 		eventsJSON, stdinEOF := new(bool), new(bool)
 		var tun tunOptions
+		realityFile := new(string)
 		if os.Args[1] == "client" {
+			realityFile = realityFlag(fs)
 			fs.BoolVar(eventsJSON, "events-json", false, "emit process lifecycle JSON lines on stdout (schema 1)")
 			fs.BoolVar(stdinEOF, "shutdown-on-stdin-eof", false, "gracefully stop when the host closes stdin")
 			fs.StringVar(&tun.device, "tun-device", "", "optional Linux TUN device managed by tun2socks")
@@ -485,6 +515,17 @@ func main() {
 			fs.BoolVar(allowPublicSOCKS, "socks-allow-lan", false, i18n.Text("explicitly permit non-loopback SOCKS5; requires local SOCKS password and a secure network"))
 		}
 		i18n.Parse(fs, os.Args[2:])
+		if *realityFile != "" {
+			if *link != "" || *linkFile != "" || *localBundle != "" || *ca != "" || *sni != "" || *pin != "" || *nodePinsFile != "" || *bonded || *discover || len(fallbacks) > 0 {
+				log.Fatal("REALITY requires one explicit server without links, CA, SNI override, pins or Bond")
+			}
+			fs.Visit(func(f *flag.Flag) {
+				if f.Name == "quic-backend" {
+					log.Fatal("REALITY cannot use QUIC")
+				}
+			})
+			*quicBackend = ""
+		}
 		if *localBundle != "" {
 			if *link != "" || *linkFile != "" || *ca != "" {
 				log.Fatal("local-bundle cannot be combined with link, link-file or ca-cert")
@@ -672,7 +713,8 @@ func main() {
 		client.RequireProtocolNegotiation = wirePolicy == contract.ProtocolStrict
 		failClient := func(v ...any) { client.Close(); log.Fatal(v...) }
 		intent := transportengine.Config{
-			Engine: *engine, Transport: *nativeTransport, NeckoBundle: *neckoBundle,
+			RealityFile: *realityFile,
+			Engine:      *engine, Transport: *nativeTransport, NeckoBundle: *neckoBundle,
 			BrowserProfile:    *browserProfile,
 			AutoNeckoExcluded: ((wirePolicy == contract.ProtocolStrict || *padding || *adaptivePadding) && !transportengine.NativeHTTPHeaders(*nativeTransport)),
 			TLSBackend:        *tlsBackend, QUICBackend: *quicBackend,
@@ -698,7 +740,7 @@ func main() {
 			fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 			// A connection link pins a server-selected carrier; do not
 			// overwrite it with speculative H3 discovery.
-			if *engine == "mozilla" && !explicit["transport"] && *link == "" && *linkFile == "" {
+			if *realityFile == "" && *engine == "mozilla" && !explicit["transport"] && *link == "" && *linkFile == "" {
 				intent.Transport = "auto"
 			}
 			if !explicit["quic-backend"] {
@@ -873,7 +915,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, i18n.Text("usage: vetroff <version|init-tls|setup|server|client|share|cluster-add|access|check-config|doctor> [flags] (credentials: environment or vetroff link)"))
+	fmt.Fprintln(os.Stderr, i18n.Text("usage: vetroff <version|init-tls|reality-keygen|setup|server|client|share|cluster-add|access|check-config|doctor> [flags] (credentials: environment or vetroff link)"))
 	os.Exit(2)
 }
 

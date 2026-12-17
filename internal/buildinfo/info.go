@@ -4,6 +4,7 @@ package buildinfo
 import (
 	"github.com/SawaMEN/VetroffProxy/internal/contract"
 	"github.com/SawaMEN/VetroffProxy/internal/neqo"
+	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
 	"runtime"
 )
 
@@ -74,5 +75,9 @@ func Current() Info {
 		backends = []string{"nss"}
 		quicBackends = []string{"neqo"}
 	}
-	return Info{FeatureStability: map[string]string{"xhttp-stream-one": "stable", "xhttp-stream-up": "stable", "xhttp-packet-up": "stable", "bond": "stable", "bond-lanes": "stable", "bond-adaptive": "stable", "bond-autotune": "stable", "bond-traffic": "stable", "bond-route-smart": "stable"}, SDKSchema: SDKSchema, ProcessSchema: ProcessSchema, Product: "protocol-core", IntegrationSchema: 1, TransportEngines: engines, QUICBackends: quicBackends, NeqoVersion: neqoVersion, NeqoRevision: neqoRevision, NSSVersion: linkedNSSVersion(), Schema: 1, Version: Version, Commit: Commit, BuildDate: BuildDate, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Variant: Variant, GoVersion: runtime.Version(), BuildFlavor: Flavor, TLSBackends: backends, DefaultTLSBackend: defaultBackend, ProtocolDraft: ProtocolDraft, Experimental: true, Dirty: Dirty != "false"}
+	stability := map[string]string{"xhttp-stream-one": "stable", "xhttp-stream-up": "stable", "xhttp-packet-up": "stable", "bond": "stable", "bond-lanes": "stable", "bond-adaptive": "stable", "bond-autotune": "stable", "bond-traffic": "stable", "bond-route-smart": "stable"}
+	if NSSAvailable && nsstls.RealityAvailable() {
+		stability["nss-reality"] = "experimental"
+	}
+	return Info{FeatureStability: stability, SDKSchema: SDKSchema, ProcessSchema: ProcessSchema, Product: "protocol-core", IntegrationSchema: 1, TransportEngines: engines, QUICBackends: quicBackends, NeqoVersion: neqoVersion, NeqoRevision: neqoRevision, NSSVersion: linkedNSSVersion(), Schema: 1, Version: Version, Commit: Commit, BuildDate: BuildDate, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Variant: Variant, GoVersion: runtime.Version(), BuildFlavor: Flavor, TLSBackends: backends, DefaultTLSBackend: defaultBackend, ProtocolDraft: ProtocolDraft, Experimental: true, Dirty: Dirty != "false"}
 }

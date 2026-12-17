@@ -32,6 +32,9 @@ type nodePinEntry struct {
 // Call after TLS/profile and fallback configuration, before EnableBond/Serve.
 // Discovery supplies a separate, dynamic TLS policy: do not combine them.
 func (c *Client) SetNodePinsFile(path string) error {
+	if c.reality != nil {
+		return errors.New("REALITY cannot use node pins")
+	}
 	if c.managed != nil {
 		c.managed.Lock()
 		defer c.managed.Unlock()

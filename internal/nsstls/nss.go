@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"github.com/SawaMEN/VetroffProxy/internal/h2profile"
 	"github.com/SawaMEN/VetroffProxy/internal/i18n"
+	"github.com/SawaMEN/VetroffProxy/internal/reality"
 	"golang.org/x/net/http2"
 	"golang.org/x/sys/unix"
 	"io"
@@ -49,6 +50,12 @@ type Transport interface {
 var initOnce sync.Once
 var initError error
 
+func initNSS() {
+	if code := C.ft_init(); code != 0 {
+		initError = fmt.Errorf(i18n.Text("NSS initialization failed: %d"), code)
+	}
+}
+
 func NewTransport(config *tls.Config) (Transport, error) {
 	return NewTransportWithProfile(config, "")
 }
@@ -62,6 +69,10 @@ func NewTransportWithProfiles(config *tls.Config, profile, clientProfile string)
 // NewTransportWithDialer accepts a caller-owned TCP dial implementation.
 // Only socket creation is delegated; NSS still owns TLS, ALPN and trust.
 func NewTransportWithDialer(config *tls.Config, profile, clientProfile string, dial func(context.Context, string, string) (net.Conn, error)) (Transport, error) {
+	return newTransport(config, profile, clientProfile, dial, nil)
+}
+
+func newTransport(config *tls.Config, profile, clientProfile string, dial func(context.Context, string, string) (net.Conn, error), cfg *reality.Client) (Transport, error) {
 	if config == nil {
 		return nil, errors.New("NSS TLS config is nil")
 	}
@@ -89,11 +100,7 @@ func NewTransportWithDialer(config *tls.Config, profile, clientProfile string, d
 	if len(config.Certificates) > 0 || config.GetClientCertificate != nil {
 		return nil, errors.New("NSS adapter does not support TLS client certificates")
 	}
-	initOnce.Do(func() {
-		if code := C.ft_init(); code != 0 {
-			initError = fmt.Errorf(i18n.Text("NSS initialization failed: %d"), code)
-		}
-	})
+	initOnce.Do(initNSS)
 	if initError != nil {
 		return nil, initError
 	}
@@ -141,7 +148,7 @@ func NewTransportWithDialer(config *tls.Config, profile, clientProfile string, d
 		if config.ServerName != "" {
 			host = config.ServerName
 		}
-		secure, err := wrapSession(setup, raw, host, config, clientProfile, sessions, addr)
+		secure, err := wrapSession(setup, raw, host, config, clientProfile, sessions, addr, cfg)
 		if err != nil {
 			return nil, err
 		}
@@ -157,6 +164,7 @@ func NewTransportWithDialer(config *tls.Config, profile, clientProfile string, d
 type ioFailure struct{ err error }
 
 type conn struct {
+	reality               *reality.Handshake
 	raw                   net.Conn
 	fd                    *C.PRFileDesc
 	handle                cgo.Handle
@@ -180,10 +188,10 @@ type conn struct {
 }
 
 func wrapConfigWithProfile(ctx context.Context, raw net.Conn, name string, config *tls.Config, profile string) (*conn, error) {
-	return wrapSession(ctx, raw, name, config, profile, nil, "")
+	return wrapSession(ctx, raw, name, config, profile, nil, "", nil)
 }
 
-func wrapSession(ctx context.Context, raw net.Conn, name string, config *tls.Config, profile string, sessions *sessionCache, addr string) (*conn, error) {
+func wrapSession(ctx context.Context, raw net.Conn, name string, config *tls.Config, profile string, sessions *sessionCache, addr string, cfg *reality.Client) (*conn, error) {
 	if raw == nil {
 		return nil, errors.New("NSS TLS connection is nil")
 	}
@@ -196,6 +204,11 @@ func wrapSession(ctx context.Context, raw net.Conn, name string, config *tls.Con
 		profileID = 1
 	}
 	protocol := "h2"
+	if cfg != nil && config.NextProtos == nil {
+		// The explicitly requested raw interop stream has no ALPN. Every
+		// HTTP carrier constructed by NewRealityTransport requires h2.
+		protocol = ""
+	}
 	if len(config.NextProtos) != 0 {
 		if len(config.NextProtos) != 1 || (config.NextProtos[0] != "h2" && config.NextProtos[0] != "http/1.1") {
 			raw.Close()
@@ -234,6 +247,15 @@ func wrapSession(ctx context.Context, raw net.Conn, name string, config *tls.Con
 		raw.Close()
 		return nil, fmt.Errorf(i18n.Text("NSS connection settings: %d"), code)
 	}
+	if cfg != nil {
+		c.reality = cfg.Start()
+		defer c.reality.Close()
+		key := cfg.PublicKey()
+		if sessions != nil || C.ft_reality_enable(c.fd, C.uintptr_t(c.handle), (*C.uchar)(&key[0])) == 0 {
+			c.Close()
+			return nil, reality.ErrUnavailable
+		}
+	}
 	var cached session
 	if sessions != nil {
 		cached = sessions.take(c.sessionKey)
@@ -270,6 +292,13 @@ func wrapSession(ctx context.Context, raw net.Conn, name string, config *tls.Con
 		return nil, errors.New("NSS invalid handshake state or unexpected early data")
 	}
 	c.didResume = resumed == 1
+	if cfg != nil {
+		if c.didResume || !c.reality.Complete() {
+			c.Close()
+			return nil, reality.ErrConfig
+		}
+		c.verified = true
+	}
 	if c.didResume {
 		c.certificates = cached.certificates
 		// NSS skips its authentication hook on resumption. Recheck the saved
@@ -348,11 +377,7 @@ func ValidateServerCertificate(certificate *tls.Certificate) error {
 		return err
 	}
 	defer clear(key)
-	initOnce.Do(func() {
-		if code := C.ft_init(); code != 0 {
-			initError = fmt.Errorf(i18n.Text("NSS initialization failed: %d"), code)
-		}
-	})
+	initOnce.Do(initNSS)
 	if initError != nil {
 		return initError
 	}
@@ -396,11 +421,7 @@ func RegisterServerIdentity(certificate *tls.Certificate) (*ServerIdentity, erro
 		return nil, err
 	}
 	defer clear(key)
-	initOnce.Do(func() {
-		if code := C.ft_init(); code != 0 {
-			initError = fmt.Errorf(i18n.Text("NSS initialization failed: %d"), code)
-		}
-	})
+	initOnce.Do(initNSS)
 	if initError != nil {
 		return nil, initError
 	}
@@ -541,6 +562,10 @@ func serverALPN(protocols []string) ([]byte, error) {
 // 0-RTT are intentionally unsupported. A missing ALPN is allowed only if HTTP/1.1
 // is enabled; ConnectionState preserves the empty negotiated protocol in that case.
 func AcceptTLSContext(ctx context.Context, raw net.Conn, certificate *tls.Certificate, protocols []string) (net.Conn, error) {
+	return acceptContext(ctx, raw, certificate, protocols, nil)
+}
+
+func acceptContext(ctx context.Context, raw net.Conn, certificate *tls.Certificate, protocols []string, cfg *reality.Server) (net.Conn, error) {
 	if raw == nil {
 		return nil, errors.New("NSS TLS connection is nil")
 	}
@@ -568,16 +593,15 @@ func AcceptTLSContext(ctx context.Context, raw net.Conn, certificate *tls.Certif
 	if localErr != nil || remoteErr != nil || local == "" || remote == "" {
 		return nil, errors.New("NSS requires local and remote IP socket addresses")
 	}
-	chain, key, err := serverMaterial(certificate)
-	if err != nil {
-		return nil, err
-	}
-	defer clear(key)
-	initOnce.Do(func() {
-		if code := C.ft_init(); code != 0 {
-			initError = fmt.Errorf(i18n.Text("NSS initialization failed: %d"), code)
+	var chain, key []byte
+	if cfg == nil {
+		chain, key, err = serverMaterial(certificate)
+		if err != nil {
+			return nil, err
 		}
-	})
+		defer clear(key)
+	}
+	initOnce.Do(initNSS)
 	if initError != nil {
 		return nil, initError
 	}
@@ -590,12 +614,20 @@ func AcceptTLSContext(ctx context.Context, raw net.Conn, certificate *tls.Certif
 	var code C.int
 	c.fd = C.ft_server_new(C.uintptr_t(c.handle), clocal, cremote,
 		(*C.uchar)(unsafe.Pointer(&alpn[0])), C.uint(len(alpn)),
-		(*C.uchar)(unsafe.Pointer(&chain[0])), C.uint(len(chain)),
-		(*C.uchar)(unsafe.Pointer(&key[0])), C.uint(len(key)), &code)
+		(*C.uchar)(unsafe.Pointer(unsafe.SliceData(chain))), C.uint(len(chain)),
+		(*C.uchar)(unsafe.Pointer(unsafe.SliceData(key))), C.uint(len(key)), &code)
 	clear(key)
 	if c.fd == nil {
 		c.handle.Delete()
 		return nil, fmt.Errorf("NSS server connection settings: %d", code)
+	}
+	if cfg != nil {
+		c.reality = cfg.Start()
+		defer c.reality.Close()
+		if C.ft_reality_enable(c.fd, C.uintptr_t(c.handle), nil) == 0 {
+			c.Close()
+			return nil, reality.ErrUnavailable
+		}
 	}
 	stop := context.AfterFunc(setup, func() { _ = raw.Close() })
 	var cipher C.uint16_t
@@ -607,6 +639,10 @@ func AcceptTLSContext(ctx context.Context, raw net.Conn, certificate *tls.Certif
 			return nil, err
 		}
 		return nil, fmt.Errorf("NSS server handshake/ALPN failed: %d", code)
+	}
+	if cfg != nil && (result != 1 || !c.reality.Complete() || c.serverName != cfg.Name()) {
+		c.Close()
+		return nil, reality.ErrConfig
 	}
 	switch result {
 	case 0:
@@ -838,11 +874,7 @@ func DialTLSContextWithProfile(ctx context.Context, network, addr string, config
 	if len(config.Certificates) > 0 || config.GetClientCertificate != nil {
 		return nil, errors.New("NSS adapter does not support TLS client certificates")
 	}
-	initOnce.Do(func() {
-		if code := C.ft_init(); code != 0 {
-			initError = fmt.Errorf(i18n.Text("NSS initialization failed: %d"), code)
-		}
-	})
+	initOnce.Do(initNSS)
 	if initError != nil {
 		return nil, initError
 	}

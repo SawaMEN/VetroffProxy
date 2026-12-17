@@ -1,73 +1,77 @@
-# REALITY transport proposal (not implemented)
+# Mozilla NSS + REALITY
 
-This is a separate planned security mode, not a renaming of Auto TLS.
-Existing standard TLS, local certificates, and connection profiles remain
-unchanged. No UI, panel, or external application changes are in scope.
+Экспериментальный режим VetroffProxy для Linux/amd64. Для первого запуска используйте клиент и сервер из одного архива `mozilla-reality-experimental.tar.gz`. Обычные конфигурации продолжают использовать проверку сертификатов PKI. Режим REALITY включается только явно. Обычная NSS без специального расширения завершает настройку с ошибкой.
 
-## Current implementation
+## Что поддерживается
 
-The internal/realityidentity package generates X25519 key pairs and random
-identifiers, ML-DSA-65 seed/verification keys, and standalone ML-KEM-768
-seed/encapsulation keys. ML-DSA-65 uses CIRCL v1.6.5 (BSD-3-Clause);
-X25519 and ML-KEM-768 use the Go standard library. It is not wired into the runtime.
-Do not advertise REALITY in supported capabilities until interoperability
-tests pass. No configuration is silently accepted as ordinary TLS.
+| Возможность | Статус |
+| --- | --- |
+| TCP, TLS 1.3, ALPN h2 | NSS 3.135 с патчем Vetroff ABI v1 |
+| H2 CONNECT и POST | `h2-connect` по умолчанию или `h2-post` |
+| XHTTP поверх H2 | `xhttp-stream-one`, `xhttp-stream-up`, `xhttp-packet-up` |
+| Приём пакетов HTTP/2 | Можно отдельно выбрать `--h2-receive-profile firefox-158` |
+| Один сервер, один SNI | До 256 полных уникальных Short ID на сервер |
+| Обычный сервер XTLS/REALITY | В тестах проверяется защищённый поток без ALPN. Для прикладного туннеля требуется VetroffProxy с обеих сторон |
+| QUIC/H3, WSS, Necko, Bond, резервные узлы, автоматический выбор транспорта | Отклоняются при настройке |
+| ML-DSA-65, 0-RTT, возобновление TLS, пересылка неавторизованных запросов внешнему сайту | Не реализованы в этом режиме |
 
-## Integration constraints
+NSS формирует ClientHello, создаёт эфемерные ключи, ведёт TLS-транскрипт, проверяет Finished и обрабатывает записи. Встроенный адаптер на Go использует криптографические примитивы для проверки REALITY. Передача TLS через Go TLS и uTLS в этом режиме отсутствует. Клиент объявляет Ed25519 и передаёт аутентифицированный идентификатор сессии, поэтому идентичность ClientHello браузеру Firefox не гарантируется. Профили `--browser-profile firefox-158` и `--tls-client-profile firefox-158` привязаны к другой версии NSS и отклоняются. Поведение браузера, доступность через конкретную сеть и совместимость с VLESS здесь не проверяются.
 
-- The upstream XTLS/REALITY library provides the server-side handshake.
-  Its client counterpart is implemented in Xray-core. Evaluate a separately
-  maintained adapter and pin reviewed versions before incorporating dependencies.
-- The upstream source is MPL-2.0; preserve applicable file-level licensing,
-  notices and source availability. VetroffProxy's existing MIT files remain
-  separate. No upstream source has been copied in this initial stage.
-- The standard net/http ServeTLS path uses crypto/tls connections; an alternative
-  connection type needs a deliberate transport adapter and ALPN handling.
-- Initial compatibility testing should use an operator-controlled test endpoint,
-  loopback or isolated fixtures. Do not treat QUIC/H3, NSS or Necko support as
-  implied by a successful TCP handshake.
-- Authenticate the server before proxy credentials or application data are sent.
-  No unauthenticated downgrade or acceptance of unverified certificates.
-- Private keys stay on the server. Public keys and connection metadata are
-  provisioned over an authenticated channel.
+## Сборка
 
-## Acceptance gates
+В GitHub Actions откройте **Compile Mozilla bridge candidate** для нужного коммита и скачайте артефакт **mozilla-reality-experimental**. Он содержит отдельный архив с SHA-256 и протоколом тестов. Для сборки из чистого репозитория используйте зависимости из [DEVELOPMENT.md](DEVELOPMENT.md), Go 1.27.5, Rust 1.100.1, CGO, gyp и ninja. Каталог для результатов должен быть новым.
 
-1. Review the dependency versions and licensing.
-2. Implement and test the server and client handshake adapters.
-3. Validate versioned configuration with incompatible combinations rejected.
-4. Verify TCP carrier interoperability and fail-closed authentication tests.
-5. Verify cancellation, deadlines, resource limits and regression tests.
-6. Document supported carriers and publish CI evidence before enabling the mode.
+```sh
+VETROFF_BUILD_REALITY=1 bash scripts/build_standalone_mozilla.sh ../vetroff-build
+cd ../vetroff-build
+sha256sum -c mozilla-reality-experimental.tar.gz.sha256
+mkdir reality
+tar -xzf mozilla-reality-experimental.tar.gz -C reality
+cd reality
+./vetroff version --json
+```
 
-Upstream references:
-- https://github.com/XTLS/REALITY
-- https://github.com/XTLS/Xray-core/tree/main/transport/internet/reality
+В поле `feature_stability` должна быть запись `"nss-reality":"experimental"`. Сохраните каталог `lib` рядом с программой. Устанавливать изменённую NSS в систему не требуется.
 
-## Key material API
+## Подключение
 
-- GenerateKeyPair / PublicKey: X25519, raw 32-byte keys in unpadded base64url.
-- GenerateShortID: random 8-byte ID, 16 lowercase hex characters.
-- GenerateMLDSA65 / MLDSA65VerifyKey: 32-byte private seed and 1952-byte
-  verification key in unpadded base64url.
-- GenerateMLKEM768 / MLKEM768EncapsulationKey: 64-byte private seed and
-  1184-byte encapsulation key in unpadded base64url. This is a standalone
-  FIPS 203 primitive; it is not a static REALITY configuration key.
+1. Создайте на сервере пару файлов. Вместо `proxy.example` укажите собственное DNS-имя в нижнем регистре. Каталог `identity` создаётся с правами 0700. Существующий каталог не перезаписывается.
 
-The hybrid TLS group X25519MLKEM768 uses per-session key shares. Do not
-persist these as an extra static REALITY credential. No hybrid handshake is
-implemented by these helpers. Never log private seeds, keys or client secrets.
+   ```sh
+   ./vetroff reality-keygen --server-name proxy.example --out identity
+   ```
 
-## Identity configuration boundary
+2. Оставьте `server.json` на сервере. Передайте только `client.json` по защищённому аутентифицированному каналу. На обеих машинах нужны обычные учётные данные VetroffProxy в переменных окружения `VETROFF_USER` и `VETROFF_PASSWORD`. На сервере также поддерживается `--users-file`. Синхронизируйте часы.
 
-ServerIdentity and ClientIdentity are separate, validated key-material types.
-GenerateIdentity creates a server key and one random ID, optionally with an
-ML-DSA-65 signature seed. ServerIdentity.Client derives public settings for
-an authorized ID without exporting the private key or private signature seed.
-Only full-length lowercase hexadecimal IDs are accepted; duplicate IDs and
-low-order X25519 public keys are rejected. These are internal data structures,
-not an enabled server configuration or a supported connection URI.
+3. Запустите сервер. Для локальной проверки оставьте привязку к loopback. Для удалённой установки задайте адрес своего сетевого интерфейса.
 
-The current upstream REALITY main branch requires Go 1.27; the VetroffProxy
-module declares Go 1.26.12. Do not silently bump the core toolchain or add an
-unreviewed upstream dependency. The handshake integration remains pending.
+   ```sh
+   ./vetroff server --listen 127.0.0.1:8443 --reality-config identity/server.json
+   ```
+
+4. Запустите клиент. В `--server` укажите фактический адрес узла. Имя SNI берётся из файла. Для XHTTP можно заменить `h2-connect` на один из трёх указанных выше режимов.
+
+   ```sh
+   ./vetroff client --listen 127.0.0.1:1080 --server https://127.0.0.1:8443 \
+     --transport h2-connect --reality-config identity/client.json
+   ```
+
+Клиент открывает SOCKS5 на `127.0.0.1:1080`. Не передавайте ключи в аргументах, ссылках или журналах. Файл REALITY задаётся отдельно от `--config`, ссылок, сертификатов, CA, SPKI и обычного параметра SNI. Смена идентификаторов требует перезапуска.
+
+## Конфигурация и SDK
+
+В обоих файлах обязательны `version` со значением 1 и `server_name`. Сервер хранит `private_key` и массив `short_ids`. Клиент хранит `public_key` и один `short_id`. Ключи X25519 кодируются как 32 байта в base64url без заполнения. Short ID состоит из 16 строчных шестнадцатеричных символов. Допускаются только обычные файлы с доступом владельца, например 0600, размером до 16 КиБ. Ссылки, повторы полей и неизвестные параметры отклоняются.
+
+В Go SDK укажите путь к клиентскому файлу в `ClientConfig.RealityFile`, к серверному в `ServerHTTPSConfig.RealityFile` для `ServeHTTPSContext`. Пустые значения сохраняют штатное поведение. Путь и ключи не экспортируются в профиль подключения. Клиент не отправляет HTTP-запросы до успешной проверки сервера и согласования h2.
+
+## Проверки и ограничения
+
+- Секрет REALITY вычисляется отдельно от ключей шифрования TLS. Для аутентификации используются X25519, HKDF-SHA-256 и AES-GCM. Поддерживаются сеансовые группы X25519MLKEM768 и X25519. Статический ключ ML-KEM не требуется.
+- Сервер проверяет имя, Short ID и время с допуском 60 секунд. Кэш повторов на один слушатель хранит до 8192 идентификаторов до конца допустимого интервала. При заполнении новые подключения отклоняются. Кэш не сохраняется при перезапуске и не синхронизируется между процессами.
+- Клиент проверяет HMAC-SHA-512 открытого ключа временного сертификата и подпись Ed25519 сообщения CertificateVerify по транскрипту NSS. Обычный сертификат сайта не принимается. Сохраняется отдельная авторизация VetroffProxy.
+- Локальные тесты SDK проверяют все пять режимов и повторные подключения. `scripts/smoke_mozilla_reality.py` передаёт данные в обе стороны через реальные процессы и SOCKS5. Негативные тесты охватывают ошибки ключей, подписи, времени, повтор, отмену и отказ обычного TLS.
+- Отдельный модуль `integration/reality` проверяет клиент NSS с [сервером XTLS/REALITY](https://github.com/XTLS/REALITY/tree/4bb46b2afd8b4f1f082fbaccae34fd3c7a3f8973) на loopback. У этой версии внешний сервер не согласовывает ALPN в проверенном сценарии. Низкоуровневый тест потока без ALPN отделён от транспорта HTTP/2. Производственный модуль не импортирует XTLS, Xray или uTLS.
+
+## Исходники и лицензии
+
+Патч `rust/patches/nss-3.135-reality.patch` для [NSS 3.135](https://github.com/mozilla/nss/tree/08b07f30e0c1263a68c4206a1d4a8480c77b6513) распространяется по MPL-2.0. В архиве сохранены патч в `build-inputs`, лицензия `licenses/nss.txt`, сведения о сборке и хеши. Версия [NSPR 4.41](https://github.com/mozilla/nspr/tree/4bd7005e86c9f19f92aef21d1b6118771065f31c) закреплена отдельно. Формат обмена сверялся с [клиентом Xray-core](https://github.com/XTLS/Xray-core/blob/8822721443495f2e03a5eb468924d522b87d6b7d/transport/internet/reality/reality.go). Экспериментальная сборка требует независимой проверки перед эксплуатацией.

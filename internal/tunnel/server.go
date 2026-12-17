@@ -24,6 +24,7 @@ import (
 	"github.com/SawaMEN/VetroffProxy/internal/egress"
 	"github.com/SawaMEN/VetroffProxy/internal/i18n"
 	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
+	"github.com/SawaMEN/VetroffProxy/internal/reality"
 	"github.com/SawaMEN/VetroffProxy/internal/stealth"
 	"github.com/SawaMEN/VetroffProxy/internal/xhttp"
 	"golang.org/x/net/http2"
@@ -472,6 +473,12 @@ type nativeTLSState interface {
 // The returned function takes ownership of listener; invoke it exactly once.
 // A preparation error leaves ownership of listener with the caller.
 func PrepareMozillaTCP(parent context.Context, server *http.Server, listener net.Listener, config *tls.Config, limit int) (func() error, error) {
+	return PrepareMozillaTCPWithReality(parent, server, listener, config, limit, nil)
+}
+
+// PrepareMozillaTCPWithReality selects explicit, mutually exclusive server
+// identities before accepting connections. A nil identity selects PKI.
+func PrepareMozillaTCPWithReality(parent context.Context, server *http.Server, listener net.Listener, config *tls.Config, limit int, cfg *reality.Server) (func() error, error) {
 	if !buildinfo.NSSAvailable {
 		return nil, errors.New("Mozilla NSS server backend is unavailable")
 	}
@@ -479,8 +486,26 @@ func PrepareMozillaTCP(parent context.Context, server *http.Server, listener net
 		return nil, errors.New("invalid Mozilla TCP server arguments")
 	}
 	if config.MinVersion != tls.VersionTLS13 || config.MaxVersion != tls.VersionTLS13 ||
-		config.GetCertificate == nil || config.GetConfigForClient != nil || config.ClientAuth != tls.NoClientCert {
+		(config.GetCertificate == nil) != (cfg != nil) || config.GetConfigForClient != nil || config.ClientAuth != tls.NoClientCert {
 		return nil, errors.New("unsupported NSS server TLS configuration")
+	}
+	if cfg != nil {
+		if !nsstls.RealityAvailable() {
+			return nil, reality.ErrUnavailable
+		}
+		if cfg.Name() == "" || len(config.Certificates) != 0 || len(config.NextProtos) != 1 || config.NextProtos[0] != "h2" {
+			return nil, reality.ErrConfig
+		}
+	}
+	accept := func(ctx context.Context, raw net.Conn) (net.Conn, error) {
+		if cfg != nil {
+			return nsstls.AcceptRealityContext(ctx, raw, cfg)
+		}
+		certificate, err := config.GetCertificate(nil)
+		if err != nil {
+			return nil, err
+		}
+		return nsstls.AcceptTLSContext(ctx, raw, certificate, config.NextProtos)
 	}
 	h2 := &http2.Server{}
 	if err := http2.ConfigureServer(server, h2); err != nil {
@@ -551,13 +576,7 @@ func PrepareMozillaTCP(parent context.Context, server *http.Server, listener net
 				defer tracked.Close()
 				stopForce := context.AfterFunc(force, func() { _ = tracked.Close() })
 				defer stopForce()
-				// The static store atomically selects the current validated
-				// pair. There is no Go TLS handshake or dynamic SNI selector.
-				certificate, err := config.GetCertificate(nil)
-				if err != nil {
-					return
-				}
-				secure, err := nsstls.AcceptTLSContext(ctx, tracked, certificate, config.NextProtos)
+				secure, err := accept(ctx, tracked)
 				if err != nil {
 					return
 				}

@@ -1,4 +1,4 @@
-// Package realityidentity manages key material for the planned REALITY
+// Package realityidentity manages key material for the REALITY
 // transport. It does not implement a handshake or establish a connection.
 package realityidentity
 

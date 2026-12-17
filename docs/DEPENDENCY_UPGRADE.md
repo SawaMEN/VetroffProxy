@@ -22,7 +22,7 @@ Review standard-library crypto/mldsa before replacing CIRCL. Review Neqo,
 NSS, Gecko, Rust, Android NDK and build actions independently, preserving
 compatible revisions and lockfiles. Do not merge before native and core CI.
 
-REALITY remains unimplemented; a toolchain upgrade alone is not interoperability.
+The separate [NSS REALITY build](REALITY.md) has its own interoperability tests.
 
 Sources: https://go.dev/dl/ and https://pkg.go.dev/ .
 
@@ -379,4 +379,4 @@ Promotion remains blocked on a new successful standalone CI result and
 Android source/TUN/integration CI. A device-level Android Necko check must
 still exercise real JNI loading, lifecycle, verified TLS and H2/H3 traffic;
 neither archive verification nor Java compile implies runtime qualification.
-No uTLS or REALITY transport integration is part of this change.
+The optional REALITY build and its limits are described in [REALITY.md](REALITY.md).

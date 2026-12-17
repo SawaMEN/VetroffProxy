@@ -48,6 +48,7 @@ type NodeStatus = nodeperf.Snapshot
 
 type Credentials struct{ Username, Password string }
 type ClientConfig struct {
+	RealityFile string // Experimental owner-only v1 client configuration.
 	NeckoBundle string // Verified Necko distribution; Engine may be necko or auto.
 	// RequireProtocolNegotiation opts into strict draft/capability confirmation.
 	// False preserves builtin interoperability. Configure both ends explicitly.
@@ -109,6 +110,9 @@ type Client struct {
 }
 
 func NewClient(config ClientConfig) (*Client, error) {
+	if config.RealityFile != "" && (config.Bond || config.BondDiscover || len(config.FallbackServers) != 0 || config.NodePinsFile != "" || config.CACertFile != "") {
+		return nil, errors.New("REALITY requires one origin without CA, node pins or Bond")
+	}
 	// Native distributions use the same fail-closed default engine as the
 	// CLI. Preserve the SDK's documented default H2 transport; automatic
 	// H3 discovery still requires an explicitly selected auto transport.
@@ -188,7 +192,7 @@ func NewClient(config ClientConfig) (*Client, error) {
 		}
 	}()
 	plan, err := transportengine.Resolve(transportengine.Config{
-		Engine: config.Engine, Transport: config.Transport, NeckoBundle: config.NeckoBundle,
+		RealityFile: config.RealityFile, Engine: config.Engine, Transport: config.Transport, NeckoBundle: config.NeckoBundle,
 		BrowserProfile:    config.BrowserProfile,
 		AutoNeckoExcluded: ((config.RequireProtocolNegotiation || config.Padding || config.AdaptivePadding) && !transportengine.NativeHTTPHeaders(config.Transport)),
 		TLSBackend:        config.TLSBackend, QUICBackend: config.QUICBackend,

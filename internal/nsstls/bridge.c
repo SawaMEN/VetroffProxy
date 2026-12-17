@@ -122,7 +122,7 @@ PRFileDesc *ft_new(uintptr_t handle,const char *name,const char *local,const cha
  if(!fd)return NULL;
  SSLVersionRange range={SSL_LIBRARY_VERSION_TLS_1_3,SSL_LIBRARY_VERSION_TLS_1_3};
  unsigned char alpn[10]; size_t protocol_len=strlen(protocol);
- if(protocol_len!=2 && protocol_len!=8){*error=PR_PROTOCOL_NOT_SUPPORTED_ERROR;PR_Close(fd);return NULL;}
+ if(protocol_len!=0 && protocol_len!=2 && protocol_len!=8){*error=PR_PROTOCOL_NOT_SUPPORTED_ERROR;PR_Close(fd);return NULL;}
  alpn[0]=(unsigned char)protocol_len;memcpy(alpn+1,protocol,protocol_len);
  if(SSL_OptionSet(fd,SSL_SECURITY,PR_TRUE)!=SECSuccess ||
     SSL_OptionSet(fd,SSL_HANDSHAKE_AS_CLIENT,PR_TRUE)!=SECSuccess ||
@@ -130,7 +130,7 @@ PRFileDesc *ft_new(uintptr_t handle,const char *name,const char *local,const cha
     SSL_OptionSet(fd,SSL_ENABLE_SESSION_TICKETS,PR_FALSE)!=SECSuccess ||
     SSL_VersionRangeSet(fd,&range)!=SECSuccess ||
     SSL_SetURL(fd,name)!=SECSuccess ||
-    SSL_SetNextProtoNego(fd,alpn,(unsigned int)protocol_len+1)!=SECSuccess ||
+    (protocol_len && SSL_SetNextProtoNego(fd,alpn,(unsigned int)protocol_len+1)!=SECSuccess) ||
     SSL_AuthCertificateHook(fd,authenticate,(void *)handle)!=SECSuccess ||
     (profile!=0 && (profile!=1 || firefox158(fd)!=SECSuccess)) ||
     SSL_ResetHandshake(fd,PR_FALSE)!=SECSuccess){*error=PR_GetError();PR_Close(fd);return NULL;}
@@ -284,7 +284,8 @@ PRFileDesc *ft_server_new(uintptr_t handle,const char *local,const char *remote,
     SSL_OptionSet(fd,SSL_ENABLE_0RTT_DATA,PR_FALSE)!=SECSuccess ||
     SSL_VersionRangeSet(fd,&range)!=SECSuccess ||
     SSL_SetNextProtoNego(fd,alpn,alpn_len)!=SECSuccess ||
-    configure_server_cert(fd,chain,chain_len,key,key_len)!=SECSuccess ||
+    (chain ? configure_server_cert(fd,chain,chain_len,key,key_len)!=SECSuccess
+           : (chain_len || key || key_len || !ft_reality_available())) ||
     SSL_SNISocketConfigHook(fd,server_name,(void *)handle)!=SECSuccess ||
     SSL_ResetHandshake(fd,PR_TRUE)!=SECSuccess){*error=PR_GetError();PR_Close(fd);return NULL;}
  return fd;
@@ -311,7 +312,8 @@ int ft_handshake(PRFileDesc *fd,const char *protocol,int *error){
  if(SSL_ForceHandshake(fd)!=SECSuccess){*error=PR_GetError();return -1;}
  SSLNextProtoState state;unsigned char proto[16];unsigned int length=0;
  if(SSL_GetNextProto(fd,&state,proto,&length,sizeof(proto))!=SECSuccess ||
-    state!=SSL_NEXT_PROTO_SELECTED || length!=strlen(protocol) || memcmp(proto,protocol,length)!=0){*error=PR_PROTOCOL_NOT_SUPPORTED_ERROR;return -1;}
+    (*protocol ? (state!=SSL_NEXT_PROTO_SELECTED || length!=strlen(protocol) || memcmp(proto,protocol,length)!=0)
+               : (state!=SSL_NEXT_PROTO_NO_SUPPORT || length!=0))){*error=PR_PROTOCOL_NOT_SUPPORTED_ERROR;return -1;}
  return 0;
 }
 static SECStatus ticket(PRFileDesc *fd,const PRUint8 *data,unsigned int length,void *arg){
@@ -344,3 +346,25 @@ int ft_read(PRFileDesc *fd,void *buffer,int length,int *error){int n=PR_Read(fd,
 int ft_write(PRFileDesc *fd,const void *buffer,int length,int *error){int n=PR_Write(fd,buffer,length);if(n<0)*error=PR_GetError();return n;}
 void ft_close(PRFileDesc *fd){PR_Close(fd);}
 const char *ft_version(void){return NSS_GetVersion();}
+
+/* Private v1 ABI supplied only by the pinned experimental NSS build. */
+typedef int (*reality_hook)(void *,int,const unsigned char *,unsigned int,unsigned char *,unsigned int);
+typedef SECStatus (*reality_install)(PRFileDesc *,reality_hook,void *,const unsigned char *);
+extern int ft_go_reality(uintptr_t,int,unsigned char *,unsigned int,unsigned char *,unsigned int);
+static int reality_step(void *arg,int op,const unsigned char *in,unsigned int size,unsigned char *out,unsigned int cap){
+ return ft_go_reality((uintptr_t)arg,op,(unsigned char *)in,size,out,cap);
+}
+int ft_reality_available(void){
+ return strcmp(NSS_GetVersion(),"3.135")==0 && SSL_GetExperimentalAPI("SSL_VetroffRealityV1")!=NULL;
+}
+int ft_reality_enable(PRFileDesc *fd,uintptr_t handle,const unsigned char *key){
+ if(!ft_reality_available())return 0;
+ reality_install install=(reality_install)SSL_GetExperimentalAPI("SSL_VetroffRealityV1");
+ const SSLNamedGroup groups[]={(SSLNamedGroup)4588,(SSLNamedGroup)29,(SSLNamedGroup)23,
+                                (SSLNamedGroup)24,(SSLNamedGroup)25};
+ if(SSL_OptionSet(fd,SSL_ENABLE_0RTT_DATA,PR_FALSE)!=SECSuccess ||
+    SSL_NamedGroupConfig(fd,groups,sizeof(groups)/sizeof(groups[0]))!=SECSuccess)return 0;
+ if(key && (SSL_SendAdditionalKeyShares(fd,2)!=SECSuccess ||
+            SSL_OptionSet(fd,SSL_ENABLE_TLS13_COMPAT_MODE,PR_TRUE)!=SECSuccess))return 0;
+ return install(fd,reality_step,(void *)handle,key)==SECSuccess;
+}

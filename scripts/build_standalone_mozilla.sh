@@ -85,6 +85,18 @@ done
 cd "$root/nss"
 ./build.sh --opt --gcc --disable-tests -j 2
 dist="$root/dist/Release"
+# Go 1.27 validates linker search directories. Ninja .so.TOC files are
+# incremental build metadata and cannot be passed to the Go linker.
+stage_link_libraries() {
+  local file
+  mkdir -p "$RUNNER_TEMP/ninja-metadata"
+  for file in "$dist"/lib/*.so.TOC; do
+    if [[ -f "$file" ]]; then
+      mv "$file" "$RUNNER_TEMP/ninja-metadata/"
+    fi
+  done
+}
+stage_link_libraries
 test -f "$dist/lib/pkgconfig/nss.pc"
 test -f "$dist/lib/pkgconfig/nspr.pc"
 export PKG_CONFIG_LIBDIR="$dist/lib/pkgconfig"
@@ -177,3 +189,28 @@ python3 scripts/package_mozilla_candidate.py --source "$RUNNER_TEMP/mozilla-sour
 python3 scripts/verify_mozilla_candidate.py --archive "$RUNNER_TEMP/mozilla-source-qualification.tar.gz" --checksum "$RUNNER_TEMP/mozilla-source-qualification.tar.gz.sha256" --commit "$GITHUB_SHA" --smoke --transport-report "$RUNNER_TEMP/mozilla-transport-smoke.json"
 
 printf '\nQualification archive: %s\n' "$RUNNER_TEMP/mozilla-source-qualification.tar.gz"
+
+# Preserve the stock qualification archive. Only the opt-in second bundle
+# receives the socket-local REALITY ABI and the corresponding MPL source patch.
+if [[ "${VETROFF_BUILD_REALITY:-0}" == 1 ]]; then
+  printf '\n== %s ==\n' 'Qualify experimental Mozilla NSS REALITY'
+  patch="$PWD/rust/patches/nss-3.135-reality.patch"
+  git -C "$root/nss" diff --exit-code
+  git -C "$root/nss" apply --check "$patch"
+  git -C "$root/nss" apply "$patch"
+  git -C "$root/nss" diff --check
+  (cd "$root/nss" && ./build.sh --opt --gcc --disable-tests -j 2)
+  stage_link_libraries
+  export VETROFF_REQUIRE_REALITY=1
+  report="$RUNNER_TEMP/mozilla-reality-tests.jsonl"
+  go test -mod=readonly -json -race -tags nss,neqo,mozilla -count=1 -timeout=120s \
+    -run 'Reality|TestMozillaServerNativeCarriers|TestHandshakeCancellation|TestALPNRequired' \
+    . ./cmd/vetroff ./internal/nsstls ./internal/reality ./internal/tunnel | tee "$report"
+  (cd integration/reality && go test -mod=readonly -json -tags nss -count=1 -timeout=45s .) | tee -a "$report"
+  python3 scripts/package_mozilla_candidate.py --reality --source "$root" --binary "$RUNNER_TEMP/vetroff-candidate" \
+    --out "$RUNNER_TEMP/mozilla-reality" --rust-inventory "$RUNNER_TEMP/candidate-rust-inventory" \
+    --commit "$GITHUB_SHA" --epoch "$epoch"
+  archive="$RUNNER_TEMP/mozilla-reality-experimental.tar.gz"
+  python3 scripts/verify_mozilla_candidate.py --archive "$archive" --checksum "$archive.sha256" --commit "$GITHUB_SHA" --smoke
+  python3 scripts/smoke_mozilla_reality.py "$RUNNER_TEMP/mozilla-reality/vetroff"
+fi

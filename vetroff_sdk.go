@@ -11,6 +11,7 @@ import (
 	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
 	"github.com/SawaMEN/VetroffProxy/internal/neqo"
 	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
+	"github.com/SawaMEN/VetroffProxy/internal/reality"
 	"github.com/SawaMEN/VetroffProxy/internal/tlsidentity"
 	"github.com/SawaMEN/VetroffProxy/internal/tunnel"
 )
@@ -117,6 +118,7 @@ func (c *Client) ServeSOCKSContext(ctx context.Context, listener net.Listener) e
 // loaded once per ServeHTTPSContext invocation. MaxConnections includes
 // incomplete handshakes and defaults to 256.
 type ServerHTTPSConfig struct {
+	RealityFile     string // Experimental v1 server file, exclusive with a PKI key pair.
 	CertificateFile string
 	PrivateKeyFile  string
 	MaxConnections  int
@@ -149,13 +151,24 @@ func (s *Server) ServeHTTPSContext(ctx context.Context, listener net.Listener, c
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	store, err := tlsidentity.NewCertificateStoreWithValidator(config.CertificateFile, config.PrivateKeyFile, nsstls.ValidateServerCertificate)
-	if err != nil {
-		return err
-	}
-	tlsConfig := &tls.Config{
-		MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13,
-		NextProtos: []string{"h2", "http/1.1"}, GetCertificate: store.Get,
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13, NextProtos: []string{"h2"}}
+	var cfg *reality.Server
+	if config.RealityFile != "" {
+		if config.CertificateFile != "" || config.PrivateKeyFile != "" {
+			return reality.ErrConfig
+		}
+		var err error
+		cfg, err = reality.LoadServer(config.RealityFile)
+		if err != nil {
+			return err
+		}
+	} else {
+		store, err := tlsidentity.NewCertificateStoreWithValidator(config.CertificateFile, config.PrivateKeyFile, nsstls.ValidateServerCertificate)
+		if err != nil {
+			return err
+		}
+		tlsConfig.NextProtos = append(tlsConfig.NextProtos, "http/1.1")
+		tlsConfig.GetCertificate = store.Get
 	}
 	server := &http.Server{
 		Handler:           s,
@@ -164,7 +177,7 @@ func (s *Server) ServeHTTPSContext(ctx context.Context, listener net.Listener, c
 		IdleTimeout:       90 * time.Second,
 		MaxHeaderBytes:    32 << 10,
 	}
-	serve, err := tunnel.PrepareMozillaTCP(ctx, server, listener, tlsConfig.Clone(), config.MaxConnections)
+	serve, err := tunnel.PrepareMozillaTCPWithReality(ctx, server, listener, tlsConfig.Clone(), config.MaxConnections, cfg)
 	if err != nil {
 		return err
 	}
@@ -190,6 +203,9 @@ func (s *Server) ServeHTTP3Context(ctx context.Context, socket net.PacketConn, c
 		return errors.New("SDK HTTP/3 socket is nil")
 	}
 	defer socket.Close()
+	if config.RealityFile != "" {
+		return reality.ErrConfig
+	}
 	if s == nil || s.core == nil || ctx == nil || config.MaxConnections < 0 {
 		return errors.New("invalid SDK HTTP/3 server configuration")
 	}

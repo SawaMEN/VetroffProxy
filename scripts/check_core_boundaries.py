@@ -29,6 +29,8 @@ HOST_MODULES = (
     "github.com/eycorsican/go-tun2socks",
     "github.com/sagernet/sing-box",
     "github.com/xtls/xray-core",
+    "github.com/xtls/reality",
+    "github.com/refraction-networking/utls",
 )
 # The reviewed Necko process API is now a supported runtime dependency.
 # Only this exact Go package is promoted; fingerprint tools, command-line lab

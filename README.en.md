@@ -31,6 +31,7 @@ Check for `build_flavor` set to `mozilla`, with only `nss` in `tls_backends` and
 - HTTP/2, HTTP/3, WebSocket and XHTTP. The Go client supports optional pre-request H2 fallback for H3.
 - UDP, multiple nodes, Bonding and SOCKS5 cascades.
 - The Mozilla client and server use NSS for TCP and Neqo for HTTP/3.
+- [Mozilla NSS + REALITY](docs/REALITY.md) is available in a separate experimental build for H2 and XHTTP.
 
 [Documentation](docs/README.md) · [Options](docs/FEATURES.md) · [Go SDK](docs/INTEGRATION.md)
 

@@ -7,6 +7,8 @@ on:
       - '.github/workflows/mozilla-build.yml'
       - 'rust/**'
       - 'internal/**'
+      - 'integration/reality/**'
+      - 'docs/REALITY.md'
       - 'cmd/**'
       - '*.go'
       - 'go.mod'
@@ -28,6 +30,8 @@ on:
       - '.github/workflows/mozilla-build.yml'
       - 'rust/**'
       - 'internal/**'
+      - 'integration/reality/**'
+      - 'docs/REALITY.md'
       - 'cmd/**'
       - '*.go'
       - 'go.mod'
@@ -68,7 +72,9 @@ jobs:
           python3 -m unittest discover -s scripts -p test_build_neqo.py -v
           python3 -m unittest discover -s scripts -p test_verify_mozilla_candidate.py -v
           bash -n scripts/build_standalone_mozilla.sh
-      - name: Build and verify standalone Mozilla qualification bundle
+      - name: Build and verify standalone Mozilla and experimental NSS REALITY bundles
+        env:
+          VETROFF_BUILD_REALITY: "1"
         shell: bash
         run: bash scripts/build_standalone_mozilla.sh "$RUNNER_TEMP/standalone-build"
       - uses: actions/upload-artifact@v7.0.2
@@ -79,6 +85,15 @@ jobs:
             ${{ runner.temp }}/standalone-build/mozilla-source-qualification.tar.gz.sha256
             ${{ runner.temp }}/standalone-build/mozilla-qualification/candidate-provenance.json
             ${{ runner.temp }}/standalone-build/mozilla-transport-smoke.json
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: mozilla-reality-experimental
+          path: |
+            ${{ runner.temp }}/standalone-build/mozilla-reality-experimental.tar.gz
+            ${{ runner.temp }}/standalone-build/mozilla-reality-experimental.tar.gz.sha256
+            ${{ runner.temp }}/standalone-build/mozilla-reality-tests.jsonl
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v7.0.2

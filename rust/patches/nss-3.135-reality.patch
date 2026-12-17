@@ -1,0 +1,304 @@
+diff --git a/lib/ssl/ssl3con.c b/lib/ssl/ssl3con.c
+index a4c64dc..206290b 100644
+--- a/lib/ssl/ssl3con.c
++++ b/lib/ssl/ssl3con.c
+@@ -1044,7 +1044,7 @@ ssl_CheckSignatureSchemes(sslSocket *ss)
+      *
+      * Note: Certificates for earlier TLS versions are checked along with the
+      * cipher suite in ssl3_config_match_init. */
+-    if (ss->sec.isServer && ss->vrange.max >= SSL_LIBRARY_VERSION_TLS_1_3) {
++    if (ss->sec.isServer && !ss->reality && ss->vrange.max >= SSL_LIBRARY_VERSION_TLS_1_3) {
+         PRBool foundCert = PR_FALSE;
+         for (unsigned int i = 0; i < ss->ssl3.signatureSchemeCount; ++i) {
+             SSLAuthType authType =
+@@ -5342,10 +5342,45 @@ ssl_ClientHelloTypeName(sslClientHelloType type)
+ #undef CHTYPE
+ #endif
+
++/* Derive a separate authentication secret with the static server key.
++ * The ephemeral private key and the TLS traffic secrets stay inside NSS. */
++static SECStatus
++ssl_VetroffSealHello(sslSocket *ss, sslBuffer *hello)
++{
++    TLS13KeyShareEntry share = { 0 };
++    PK11SymKey *secret = NULL;
++    SECStatus rv = SECFailure;
++    share.group = ssl_LookupNamedGroup(ssl_grp_ec_curve25519);
++    sslEphemeralKeyPair *pair = ssl_LookupEphemeralKeyPair(ss, share.group);
++    share.key_exchange.data = ss->realityPublic;
++    share.key_exchange.len = 32;
++    if (pair && hello->len >= 71 && hello->buf[38] == 32 &&
++        tls13_HandleKeyShare(ss, &share, pair->keys, ssl_hash_sha256, &secret) == SECSuccess &&
++        PK11_ExtractKeyValue(secret) == SECSuccess) {
++        SECItem *value = PK11_GetKeyData(secret);
++        if (value && value->len == 32 &&
++            ss->reality(ss->realityArg, 1, value->data, value->len, hello->buf, hello->len) == 1) {
++            PORT_Memcpy(ss->realitySid, hello->buf + 39, 32);
++            rv = SECSuccess;
++        }
++    }
++    if (secret) {
++        PK11_FreeSymKey(secret);
++    }
++    if (rv != SECSuccess) {
++        PORT_SetError(SEC_ERROR_LIBRARY_FAILURE);
++    }
++    return rv;
++}
++
+ PR_STATIC_ASSERT(SSL3_SESSIONID_BYTES == SSL3_RANDOM_LENGTH);
+ static void
+ ssl_MakeFakeSid(sslSocket *ss, PRUint8 *buf)
+ {
++    if (ss->reality) {
++        PORT_Memcpy(buf, ss->realitySid, 32);
++        return;
++    }
+     PRUint8 x = 0x5a;
+     int i;
+     for (i = 0; i < SSL3_SESSIONID_BYTES; ++i) {
+@@ -5910,6 +5945,11 @@ ssl3_SendClientHello(sslSocket *ss, sslClientHelloType type)
+         goto loser; /* err set by ssl3_CreateClientHelloPreamble. */
+     }
+
++    if (ss->reality && (type != client_hello_initial || ss->ssl3.hs.echHpkeCtx ||
++                        requestingResume || ssl3_ExtensionAdvertised(ss, ssl_tls13_pre_shared_key_xtn))) {
++        PORT_SetError(SEC_ERROR_INVALID_ARGS);
++        goto loser;
++    }
+     if (!ss->ssl3.hs.echHpkeCtx) {
+         if (extensionBuf.len) {
+             rv = tls13_MaybeGreaseEch(ss, &chBuf, &extensionBuf);
+@@ -5967,6 +6007,9 @@ ssl3_SendClientHello(sslSocket *ss, sslClientHelloType type)
+                 rv = sslBuffer_Append(&ss->ssl3.hs.dtls13ClientMessageBuffer, chBuf.buf, chBuf.len);
+             }
+         } else {
++            if (ss->reality && ssl_VetroffSealHello(ss, &chBuf) != SECSuccess) {
++                goto loser;
++            }
+             rv = ssl3_AppendHandshake(ss, chBuf.buf, chBuf.len);
+         }
+
+@@ -8163,6 +8206,10 @@ ssl_ParseSignatureSchemes(const sslSocket *ss, PLArenaPool *arena,
+             PORT_SetError(SEC_ERROR_LIBRARY_FAILURE);
+             return SECFailure;
+         }
++        if (ss->reality && ss->sec.isServer && tmp == ssl_sig_ed25519) {
++            schemes[numSupported++] = ssl_sig_ed25519;
++            continue;
++        }
+         if (ssl_SignatureSchemeValid((SSLSignatureScheme)tmp, SEC_OID_UNKNOWN,
+                                      (PRBool)ss->version >= SSL_LIBRARY_VERSION_TLS_1_3)) {
+             ;
+@@ -9390,6 +9437,12 @@ ssl3_HandleClientHello(sslSocket *ss, PRUint8 *b, PRUint32 length)
+     const PRUint8 *savedMsg = b;
+     const PRUint32 savedLen = length;
+
++    if (ss->reality && (!ss->sec.isServer || ss->firstHsDone || ss->ssl3.hs.helloRetry ||
++                        ss->reality(ss->realityArg, 4, b, length, NULL, 0) != 1)) {
++        PORT_SetError(SSL_ERROR_RX_MALFORMED_CLIENT_HELLO);
++        return SECFailure;
++    }
++
+     SSL_TRC(3, ("%d: SSL3[%d]: handle client_hello handshake",
+                 SSL_GETPID(), ss->fd));
+
+@@ -10637,6 +10690,15 @@ ssl3_EncodeSigAlgs(const sslSocket *ss, PRUint16 maxVersion, PRUint16 minVersion
+     if (rv != SECSuccess) {
+         return SECFailure;
+     }
++    /* The private verifier can authenticate an Ed25519 server proof.
++     * Advertise that capability only on sockets that installed it. */
++    if (ss->reality && !ss->sec.isServer) {
++        if (filteredCount >= PR_ARRAY_SIZE(filtered)) {
++            PORT_SetError(SEC_ERROR_LIBRARY_FAILURE);
++            return SECFailure;
++        }
++        filtered[filteredCount++] = ssl_sig_ed25519;
++    }
+     return ssl3_EncodeFilteredSigAlgs(ss, filtered, filteredCount, grease, buf);
+ }
+
+@@ -12817,7 +12879,7 @@ ssl3_FillInCachedSID(sslSocket *ss, sslSessionID *sid, PK11SymKey *secret)
+         CERT_DestroyCertificate(sid->localCert);
+     }
+     sid->localCert = CERT_DupCertificate(ss->sec.localCert);
+-    if (ss->sec.isServer) {
++    if (ss->sec.isServer && !ss->reality) {
+         sid->namedCurve = ss->sec.serverCert->namedCurve;
+     }
+
+diff --git a/lib/ssl/sslimpl.h b/lib/ssl/sslimpl.h
+index fb7c35c..2e49ff1 100644
+--- a/lib/ssl/sslimpl.h
++++ b/lib/ssl/sslimpl.h
+@@ -1065,8 +1065,16 @@ struct sslSecurityInfoStr {
+ **
+ ** Protection:  XXX
+ */
++/* Vetroff private ABI v1. The callback and context are socket-local,
++ * synchronous and deliberately not inherited by model sockets. */
++typedef int (*sslVetroffHook)(void *, int, const PRUint8 *, unsigned int,
++                              PRUint8 *, unsigned int);
+ struct sslSocketStr {
+     PRFileDesc *fd;
++    sslVetroffHook reality;
++    void *realityArg;
++    PRUint8 realityPublic[32];
++    PRUint8 realitySid[32];
+
+     /* Pointer to operations vector for this socket */
+     const sslSocketOps *ops;
+diff --git a/lib/ssl/sslsock.c b/lib/ssl/sslsock.c
+index 9b5fe2b..3f103ff 100644
+--- a/lib/ssl/sslsock.c
++++ b/lib/ssl/sslsock.c
+@@ -4384,6 +4384,27 @@ SSL_CanBypass(CERTCertificate *cert, SECKEYPrivateKey *srvPrivkey,
+     return SECSuccess;
+ }
+
++static SECStatus
++SSLExp_VetroffRealityV1(PRFileDesc *fd, sslVetroffHook callback, void *arg,
++                       const PRUint8 *publicKey)
++{
++    sslSocket *ss = ssl_FindSocket(fd);
++    if (!ss || !callback || !arg || ss->reality || IS_DTLS(ss) || ss->firstHsDone ||
++        ss->vrange.min != SSL_LIBRARY_VERSION_TLS_1_3 ||
++        ss->vrange.max != SSL_LIBRARY_VERSION_TLS_1_3 ||
++        !ss->opt.noCache || ss->opt.enableSessionTickets || ss->opt.enable0RttData ||
++        (ss->sec.isServer ? publicKey != NULL : publicKey == NULL)) {
++        PORT_SetError(SEC_ERROR_INVALID_ARGS);
++        return SECFailure;
++    }
++    if (publicKey) {
++        PORT_Memcpy(ss->realityPublic, publicKey, 32);
++    }
++    ss->realityArg = arg;
++    ss->reality = callback;
++    return SECSuccess;
++}
++
+ /* Functions that are truly experimental use EXP, functions that are no longer
+  * experimental use PUB.
+  *
+@@ -4409,6 +4430,7 @@ struct {
+     void *function;
+ } ssl_experimental_functions[] = {
+ #ifndef SSL_DISABLE_EXPERIMENTAL_API
++    EXP(VetroffRealityV1),
+     EXP(AddExternalPsk),
+     EXP(AddExternalPsk0Rtt),
+     EXP(AeadDecrypt),
+diff --git a/lib/ssl/tls13con.c b/lib/ssl/tls13con.c
+index 092ce14..475ed45 100644
+--- a/lib/ssl/tls13con.c
++++ b/lib/ssl/tls13con.c
+@@ -2198,6 +2198,24 @@ tls13_SelectServerCert(sslSocket *ss)
+         return SECFailure;
+     }
+
++    if (ss->reality) {
++        PRBool offered = PR_FALSE;
++        for (unsigned int i = 0; i < ss->xtnData.numSigSchemes; ++i) {
++            if (ss->xtnData.sigSchemes[i] == ssl_sig_ed25519) {
++                offered = PR_TRUE;
++                break;
++            }
++        }
++        if (!offered) {
++            FATAL_ERROR(ss, SSL_ERROR_UNSUPPORTED_SIGNATURE_ALGORITHM, handshake_failure);
++            return SECFailure;
++        }
++        ss->ssl3.hs.signatureScheme = ssl_sig_ed25519;
++        ss->sec.authType = ss->ssl3.hs.kea_def_mutable.authKeyType = ssl_auth_tls13_any;
++        ss->sec.authKeyBits = 256;
++        return SECSuccess;
++    }
++
+     /* This picks the first certificate that has:
+      * a) the right authentication method, and
+      * b) the right named curve (EC only)
+@@ -3465,6 +3483,31 @@ tls13_ShouldRequestClientAuth(sslSocket *ss)
+            ss->ssl3.hs.kea_def->authKeyType != ssl_auth_psk;
+ }
+
++/* One short-lived authenticated Ed25519 leaf, followed by a signature
++ * over the actual NSS transcript. NSS generates and verifies Finished. */
++static SECStatus
++tls13_VetroffServerProof(sslSocket *ss)
++{
++    PRUint8 cert[1024], signature[64];
++    SSL3Hashes hash;
++    int n = ss->reality(ss->realityArg, 5, NULL, 0, cert, sizeof(cert));
++    if (n <= 0 || (unsigned int)n > sizeof(cert) ||
++        ssl3_AppendHandshakeHeader(ss, ssl_hs_certificate, n + 9) != SECSuccess ||
++        ssl3_AppendHandshakeNumber(ss, 0, 1) != SECSuccess ||
++        ssl3_AppendHandshakeNumber(ss, n + 5, 3) != SECSuccess ||
++        ssl3_AppendHandshakeVariable(ss, cert, n, 3) != SECSuccess ||
++        ssl3_AppendHandshakeNumber(ss, 0, 2) != SECSuccess ||
++        tls13_ComputeHandshakeHashes(ss, &hash) != SECSuccess ||
++        ss->reality(ss->realityArg, 6, hash.u.raw, hash.len, signature, sizeof(signature)) != 64 ||
++        ssl3_AppendHandshakeHeader(ss, ssl_hs_certificate_verify, 68) != SECSuccess ||
++        ssl3_AppendHandshakeNumber(ss, ssl_sig_ed25519, 2) != SECSuccess ||
++        ssl3_AppendHandshakeVariable(ss, signature, 64, 2) != SECSuccess) {
++        FATAL_ERROR(ss, SEC_ERROR_LIBRARY_FAILURE, internal_error);
++        return SECFailure;
++    }
++    return SECSuccess;
++}
++
+ static SECStatus
+ tls13_SendEncryptedServerSequence(sslSocket *ss)
+ {
+@@ -3502,7 +3545,12 @@ tls13_SendEncryptedServerSequence(sslSocket *ss)
+             return SECFailure; /* error code is set. */
+         }
+     }
+-    if (ss->ssl3.hs.signatureScheme != ssl_sig_none) {
++    if (ss->reality) {
++        if (ss->ssl3.hs.signatureScheme != ssl_sig_ed25519 ||
++            tls13_VetroffServerProof(ss) != SECSuccess) {
++            return SECFailure;
++        }
++    } else if (ss->ssl3.hs.signatureScheme != ssl_sig_none) {
+         SECKEYPrivateKey *svrPrivKey;
+
+         rv = tls13_SendCertificate(ss);
+@@ -4487,6 +4535,16 @@ tls13_HandleCertificate(sslSocket *ss, PRUint8 *b, PRUint32 length, PRBool alrea
+             return SECFailure;
+         }
+
++        if (ss->reality && !ss->sec.isServer) {
++            if (!first || certList.len || ss->firstHsDone ||
++                ss->reality(ss->realityArg, 2, derCert.data, derCert.len, NULL, 0) != 1) {
++                FATAL_ERROR(ss, SEC_ERROR_UNTRUSTED_CERT, bad_certificate);
++                return SECFailure;
++            }
++            TLS13_SET_HS_STATE(ss, wait_cert_verify);
++            return SECSuccess;
++        }
++
+         if (first) {
+             /* This keeps the DER and the subjectPublicKeyInfo parsed out of
+              * it; nothing is added to any certificate database here. */
+@@ -5536,6 +5594,20 @@ tls13_HandleCertificateVerify(sslSocket *ss, PRUint8 *b, PRUint32 length)
+         return SECFailure;
+     }
+
++    if (ss->reality && !ss->sec.isServer) {
++        if (ss->firstHsDone || length != 68 || b[0] != 8 || b[1] != 7 ||
++            b[2] != 0 || b[3] != 64 ||
++            ss->reality(ss->realityArg, 3, hashes.u.raw, hashes.len, b + 4, 64) != 1) {
++            FATAL_ERROR(ss, SEC_ERROR_BAD_SIGNATURE, decrypt_error);
++            return SECFailure;
++        }
++        ss->sec.signatureScheme = ssl_sig_ed25519;
++        ss->sec.authType = ssl_auth_tls13_any;
++        ss->sec.authKeyBits = 256;
++        TLS13_SET_HS_STATE(ss, wait_finished);
++        return SECSuccess;
++    }
++
+     rv = ssl_ConsumeSignatureScheme(ss, &b, &length, &sigScheme);
+     if (rv != SECSuccess) {
+         FATAL_ERROR(ss, SSL_ERROR_RX_MALFORMED_CERT_VERIFY, illegal_parameter);

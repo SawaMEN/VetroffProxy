@@ -15,6 +15,7 @@ import (
 	"github.com/SawaMEN/VetroffProxy/internal/h2profile"
 	"github.com/SawaMEN/VetroffProxy/internal/neqo"
 	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
+	"github.com/SawaMEN/VetroffProxy/internal/reality"
 	"github.com/SawaMEN/VetroffProxy/internal/tlsidentity"
 	"github.com/SawaMEN/VetroffProxy/internal/tunnel"
 	"github.com/SawaMEN/VetroffProxy/internal/xhttp"
@@ -23,6 +24,7 @@ import (
 // Config is local client policy. It is not serialized into connection links.
 // Engine is builtin (default), auto, mozilla (NSS/Neqo) or necko (owned runtime).
 type Config struct {
+	RealityFile string
 	NeckoBundle string
 	// AutoNeckoExcluded prevents selecting Necko for features that its runtime cannot enforce.
 	// Explicit necko mode still rejects unsupported policy at its existing validation boundary.
@@ -69,6 +71,24 @@ func DefaultNeckoBundle() string {
 const BrowserFirefox158 = "firefox-158"
 
 func Resolve(cfg Config) (Plan, error) {
+	if cfg.RealityFile != "" {
+		if cfg.Transport == "" {
+			cfg.Transport = "h2-connect"
+		}
+		if (cfg.Transport != "h2-connect" && cfg.Transport != "h2-post" && !xhttp.IsMode(cfg.Transport)) ||
+			(cfg.Engine != "" && cfg.Engine != "auto" && cfg.Engine != "mozilla") ||
+			(cfg.TLSBackend != "" && cfg.TLSBackend != "auto" && cfg.TLSBackend != "nss") ||
+			(cfg.TLSClientProfile != "" && cfg.TLSClientProfile != "default") ||
+			(cfg.H3Fallback != "" && cfg.H3Fallback != "none") || cfg.QUICHandshakeTimeout != 0 || cfg.QUICBackend != "" ||
+			cfg.BrowserProfile != "" || cfg.NeckoBundle != "" || h2profile.Validate(cfg.HTTP2ReceiveProfile) != nil {
+			return Plan{}, errors.New("REALITY requires NSS H2 CONNECT, H2 POST or XHTTP without browser profiles, Necko or QUIC")
+		}
+		if !nsstls.RealityAvailable() {
+			return Plan{}, reality.ErrUnavailable
+		}
+		cfg.Engine, cfg.TLSBackend = "mozilla", "nss"
+		return Plan{cfg}, nil
+	}
 	if buildinfo.MozillaOnly && (cfg.TLSBackend == "go" || cfg.QUICBackend == "quic-go") {
 		return Plan{}, errors.New("Mozilla build only supports NSS and Neqo")
 	}
@@ -261,6 +281,16 @@ func resolveMozillaTCPProfiles(cfg Config, nssVersion string) (Config, error) {
 // is installed before the final transport is used. The NSS/Neqo adapters
 // continue to enforce CA, SNI, SPKI, ALPN and request-before-fallback rules.
 func (p Plan) Apply(c *tunnel.Client, serverName, pin string) error {
+	if p.RealityFile != "" {
+		if serverName != "" || pin != "" {
+			return errors.New("REALITY identity comes exclusively from its client config")
+		}
+		cfg, err := reality.LoadClient(p.RealityFile)
+		if err != nil {
+			return err
+		}
+		return c.ConfigureReality(cfg, p.Transport, p.HTTP2ReceiveProfile)
+	}
 	if p.Engine == "necko" {
 		identity, err := tlsidentity.Normalize(serverName, pin)
 		if err != nil {

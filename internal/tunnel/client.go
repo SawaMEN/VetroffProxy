@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/SawaMEN/VetroffProxy/internal/i18n"
 	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
+	"github.com/SawaMEN/VetroffProxy/internal/reality"
 	"io"
 	"net"
 	"net/http"
@@ -33,6 +34,7 @@ import (
 // Client exposes local SOCKS5 TCP over the selected native HTTPS transport.
 // Mozilla builds use NSS for TCP and Neqo for HTTP/3.
 type Client struct {
+	reality   *reality.Client
 	managed   *managedTransport
 	outerDial contextDial
 	// RequireProtocolNegotiation rejects peers without draft/capability confirmation.
@@ -175,6 +177,9 @@ func (c *Client) SetEngineStatus(engine, transport, tlsBackend, quicBackend, fal
 // SetTLSBackend selects a backend before Serve starts. Explicit "nss"
 // never silently falls back to Go. Mozilla-only builds refuse Go TLS.
 func (c *Client) SetTLSBackend(name string) error {
+	if c.reality != nil {
+		return c.installReality(name)
+	}
 	if c.fullManagedHTTP() {
 		if name != "auto" && name != "" {
 			return errors.New("Necko owns TLS settings")

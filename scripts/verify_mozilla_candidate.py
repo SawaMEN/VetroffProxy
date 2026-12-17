@@ -102,6 +102,15 @@ def verify(archive, checksum, expected_commit, *, smoke=False, transport_report=
                     *("build-inputs/" + name for name in
                       ("go.mod", "go.sum", "Cargo.toml", "Cargo.lock", "neqo.lock.json",
                        "neqo-source.patch", "bridge-compatibility.patch"))}
+        patch = "nss-3.135-reality.patch"
+        patched = "nss_reality_abi" in meta
+        if patched:
+            required.update({"build-inputs/" + patch, "REALITY.md"})
+            if (meta["nss_reality_abi"] != 1 or
+                    hashes.get("build-inputs/" + patch) != digest(ROOT / "rust/patches" / patch)):
+                raise ValueError("unexpected NSS REALITY patch or ABI")
+        elif "build-inputs/" + patch in seen:
+            raise ValueError("undeclared NSS REALITY patch")
         if not required <= seen:
             raise ValueError("candidate assets missing")
         if read_json(root / "build-inputs/neqo.lock.json") != PINS:
@@ -157,6 +166,9 @@ def verify(archive, checksum, expected_commit, *, smoke=False, transport_report=
                 or versions.get("build_flavor") != "mozilla"
                 or versions.get("dirty") is not True):
             raise ValueError("unexpected packaged executable version: " + str(versions))
+        actual = versions.get("feature_stability", {}).get("nss-reality")
+        if actual != ("experimental" if patched else None):
+            raise ValueError("loaded NSS REALITY capability differs from archive")
         result.update(binary_executed=True, version=versions,
                       packaged_library_versions=packaged_versions(root, env))
         if transport_report is not None:

@@ -147,6 +147,12 @@ def package(args):
               NSPR_REV + "; license: licenses/nspr.txt. "
               "Neqo and Cargo dependencies: rust-dependencies.json and licenses/rust/. "
               "Exact staged dependency inputs: build-inputs/.")
+    if args.reality:
+        copy_regular(root / "rust/patches/nss-3.135-reality.patch",
+                     out / "build-inputs/nss-3.135-reality.patch")
+        copy_regular(root / "docs/REALITY.md", out / "REALITY.md")
+        notice += (" Experimental REALITY. Modified NSS is licensed under MPL-2.0. "
+                   "Apply build-inputs/nss-3.135-reality.patch to the pinned NSS source above.")
     for name, content in release.licenses("go", env, tags="nss,neqo,mozilla",
                                            native_notice=notice).items():
         target = out / safe_name(name)
@@ -168,6 +174,8 @@ def package(args):
             "staged_source": True,
             "libraries": sorted(copied), "system_dependencies_allowlist": sorted(SYSTEM_LIBS),
             "asset_sha256": files}
+    if args.reality:
+        info["nss_reality_abi"] = 1
     (out / "candidate-provenance.json").write_text(json.dumps(info, indent=2, sort_keys=True) + "\n")
     clean = {k: v for k, v in os.environ.items() if k not in ("LD_PRELOAD", "LD_AUDIT", "LD_LIBRARY_PATH")}
     dynamic = subprocess.check_output(["readelf", "-d", str(exe)], text=True)
@@ -185,7 +193,8 @@ def package(args):
     # requires a signed Firefox archive and must not accept this candidate.
     manifest = json.dumps(info, indent=2, sort_keys=True)
     print(manifest)
-    archive = out.parent / "mozilla-source-qualification.tar.gz"
+    archive = out.parent / ("mozilla-reality-experimental.tar.gz" if args.reality
+                            else "mozilla-source-qualification.tar.gz")
     with archive.open("xb") as f:
         with gzip.GzipFile(fileobj=f, mode="wb", filename="", mtime=args.epoch) as gz:
             with tarfile.open(fileobj=gz, mode="w") as tar:
@@ -208,5 +217,6 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--rust-inventory", type=Path, required=True)
     parser.add_argument("--commit", required=True)
+    parser.add_argument("--reality", action="store_true")
     parser.add_argument("--epoch", type=int, required=True)
     package(parser.parse_args())

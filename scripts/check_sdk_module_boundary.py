@@ -11,7 +11,7 @@ DATA_MODULES = {
     'experiments/necko-bootstrap': MODULE + '/experiments/necko-bootstrap',
     'experiments/firefox-necko/validation': MODULE + '/experiments/firefox-necko/validation',
 }
-ALL_NESTED = tuple(DATA_MODULES) + ('host/tun', 'integration/external')
+ALL_NESTED = tuple(DATA_MODULES) + ('host/tun', 'integration/external', 'integration/reality')
 MAX_SDK_BYTES = 3 * 1024 * 1024
 
 
