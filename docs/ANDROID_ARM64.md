@@ -9,7 +9,8 @@ builds a standalone Android ARMv8 64-bit AAR via gomobile and attaches:
 
 CI additionally uploads the AAR as a workflow artifact for main and relevant
 pull requests. Prior Linux-only releases are **not** retroactively modified.
-Android uses the Go transport backend: Linux NSS/Necko libraries are not bundled.
+The standard AAR uses the Go transport backend. For NSS, Neqo, REALITY and the
+combined SDK/TUN bindings, see [Android Mozilla](ANDROID_MOZILLA.md).
 
 ## Kotlin
 
@@ -32,8 +33,8 @@ The share link contains secrets. Do not log it. The SOCKS5 listener is limited
 to localhost and does not require authentication, so the host should treat
 it as private to the process/device. The Android host is responsible for
 TUN capture, DNS/routing and excluding the **outer VetroffProxy sockets**
-from its own VPN tunnel. This standalone AAR does not configure Android
-VpnService or protect native sockets.
+from its own VPN tunnel. The host configures VpnService. Use `newProtectedSession(link, protector)` to
+pass Android's `protect(fd)` result to the SDK for every carrier socket.
 
 Other bindings: `statusJSON()` (aggregate local stats), `lastError()`
 (fixed diagnostic label), `notifyNetworkChange()`, `stop()`.

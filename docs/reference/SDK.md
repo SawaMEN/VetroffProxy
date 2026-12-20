@@ -23,9 +23,9 @@ The additive `feature_stability` map identifies supported XHTTP/TCP Bond modes;
 `experimental` still describes the overall SDK/release policy. See [mode guarantees](../FEATURES.md#стабильность-xhttp-и-tcp-bond).
 
 Android ARM64-v8a AAR builds and Java/JNI bindings are documented in
-[Android distribution](../ANDROID_ARM64.md). There are no APK, DMG, XCFramework,
-Swift/Dart bindings or public C ABI packages. Go builds support their Go targets;
-NSS/Neqo have separate restrictions.
+[Android distribution](../ANDROID_ARM64.md) and [the experimental Mozilla
+package](../ANDROID_MOZILLA.md). The optional diagnostic APK exercises
+VpnService locally. Swift/Dart bindings and a public C ABI are not provided.
 Do not load this NSS runtime into a process using an incompatible NSS version.
 
 ## Go client
@@ -190,22 +190,27 @@ VetroffProxy socket back into its own TUN. SOCKS5 alone does not capture device 
 its default listener has no authentication. Independent local credentials can be
 set through `VETROFF_SOCKS_USER` and `VETROFF_SOCKS_PASSWORD`.
 
-### Caller-provided TCP socket
+### Portable VPN profiles and carrier sockets
 
-`ClientConfig.OuterDialContext` delegates only carrier TCP socket creation.
-It supports `h2-connect` and `h2-post`; an empty transport selects H2 CONNECT.
-The default TLS backend for this callback is NSS; `Engine: "auto"` and
-`Engine: "mozilla"` both select the native NSS HTTP/2 path rather than Necko.
-If NSS is not compiled in, construction fails without selecting Go TLS.
-An explicit legacy builtin `TLSBackend: "go"` remains accepted during migration.
+`ClientConfigFromLink` parses both v1 and v2. V2 can carry a Firefox preset
+and an inline `RealityConfig` with ServerName, PublicKey and ShortID.
+Use either `ClientConfig.Reality` or `RealityFile`. Only the client identity
+is exported by `ClientConfigToLink`. Treat the returned string and
+`LinkQRCodePNG` output as credentials. `ValidateClientLink` and
+`ValidateClientConfig` check local compatibility without dialing.
 
-The callback receives the original carrier network and dial address, must honor
-its context, and returns a connected raw TCP socket with local and remote IP
-addresses. The SDK owns the returned socket, also on failure. TLS 1.3, ALPN,
-certificate verification, SNI, SPKI pinning and HTTP authority remain under
-SDK control. No implicit alternative socket dial is performed. Bond, managed
-Necko, XHTTP, WSS, HTTP/3 and QUIC-specific options are not supported with
-this callback.
+Set `ClientConfig.ProtectSocket` to an Android-style callback that borrows
+the descriptor synchronously before connecting. Return false to block a socket.
+Alternatively, `OuterDialContext` transfers ownership of a connected TCP or UDP
+socket to the SDK. It must honor cancellation and expose both local and remote
+addresses. The host owns bootstrap DNS. Native H2, XHTTP, WSS and HTTP/3
+pass their physical sockets through these hooks, including retries. REALITY
+supports H2, XHTTP and HTTP/3. Bond and managed Necko reject these callbacks.
+
+The default backend for `OuterDialContext` is NSS. A build without NSS
+rejects that default. An explicit legacy builtin Go backend remains supported
+in compatibility builds. Certificate verification, ALPN and HTTP authority
+remain under SDK control.
 
 Integrations with Hiddify/3x-ui are host-side work; no completed integration is
 implied. The API and wire extensions remain experimental.

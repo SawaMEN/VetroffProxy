@@ -1,0 +1,69 @@
+name: Android ARM64 Mozilla SDK and TUN
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/android-mozilla.yml'
+      - 'android/sdk/**'
+      - 'android/consumer-smoke/**'
+      - 'android/vpn-smoke/**'
+      - 'host/tun/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'vetroff*.go'
+      - 'internal/**'
+      - 'rust/**'
+      - 'scripts/*android*mozilla*'
+      - 'scripts/build_android_vpn_smoke.sh'
+      - 'scripts/build_neqo.py'
+      - 'scripts/standalone-native.lock.json'
+      - 'docs/ANDROID_MOZILLA.md'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            host/tun/go.sum
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Android and Mozilla build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y pkg-config libclang-dev gcc g++ binutils gyp ninja-build zlib1g-dev
+          rustup toolchain install 1.100.1 --profile minimal --target aarch64-linux-android
+          manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          set +o pipefail
+          yes | "$manager" --licenses >/dev/null
+          set -o pipefail
+          "$manager" --install "platforms;android-28" "ndk;30.0.16248370" "build-tools;37.0.0"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
+      - name: Build ARM64 SDK, TUN and loopback tests
+        run: bash scripts/build_android_mozilla.sh "$RUNNER_TEMP/mozilla-android"
+      - name: Build and verify local VpnService diagnostic APK
+        run: |
+          bash scripts/build_android_vpn_smoke.sh "$RUNNER_TEMP/mozilla-android/package"
+          cd "$RUNNER_TEMP/mozilla-android/package"
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: vetroff-android-mozilla-experimental
+          path: ${{ runner.temp }}/mozilla-android/package/
+          if-no-files-found: error
+          retention-days: 14

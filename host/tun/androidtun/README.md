@@ -6,8 +6,11 @@ and calls the VetroffProxy SDK directly without SOCKS or root.
 ## Host contract
 
 Obtain VPN consent via VpnService.prepare and run a properly declared
-foreground VpnService. Configure addresses, MTU, routes and DNS. Before
-establish, exclude the VPN application's own package with
+foreground VpnService. Configure addresses, MTU, routes and DNS. With `StartProtected`, supply a callback returning `VpnService.protect(fd)`
+and arrange bootstrap DNS outside the VPN. See [the combined NSS/Neqo
+AAR](../../../docs/ANDROID_MOZILLA.md) for a Kotlin example.
+
+When using legacy `Start`, before establishing the interface, exclude the VPN application's own package with
 Builder.addDisallowedApplication. Do not mix the allowed-app and
 disallowed-app APIs. This avoids recapturing the SDK's transport sockets,
 but also excludes all other traffic of that application. It is not

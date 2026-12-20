@@ -184,8 +184,8 @@ def source_headers(destination, commit):
     return destination
 
 
-def export_licenses(out, env):
-    metadata = json.loads(subprocess.check_output(['cargo', 'metadata', '--locked', '--format-version=1', '--filter-platform=x86_64-unknown-linux-gnu'], cwd=CRATE, env=env))
+def export_licenses(out, env, target_platform='x86_64-unknown-linux-gnu'):
+    metadata = json.loads(subprocess.check_output(['cargo', 'metadata', '--locked', '--format-version=1', '--filter-platform=' + target_platform], cwd=CRATE, env=env))
     selected = {node['id'] for node in metadata['resolve']['nodes']}
     packages = []
     for package in metadata['packages']:
