@@ -10,7 +10,7 @@ import check_android_aar
 
 
 def make_aar(path, machine=183, include_class=True, extra_abi=False,
-             include_module=True, truncated_elf=False, kind="sdk"):
+             include_module=True, truncated_elf=False, kind="sdk", abi="arm64-v8a"):
     elf = bytearray(64)
     elf[:4] = bytes([127, 69, 76, 70])
     elf[4:6] = bytes([2, 1])
@@ -25,7 +25,7 @@ def make_aar(path, machine=183, include_class=True, extra_abi=False,
             jar.writestr(prefix + "Session.class", b"dummy")
     with zipfile.ZipFile(path, "w") as aar:
         aar.writestr("classes.jar", java.getvalue())
-        aar.writestr("jni/arm64-v8a/libgojni.so", bytes(elf[:5] if truncated_elf else elf))
+        aar.writestr(f"jni/{abi}/libgojni.so", bytes(elf[:5] if truncated_elf else elf))
         if extra_abi:
             aar.writestr("jni/armeabi-v7a/libgojni.so", bytes(elf))
 
@@ -50,6 +50,17 @@ class AndroidAARTests(unittest.TestCase):
             self.assertGreater(report["classes_jar_bytes"], 0)
             with self.assertRaisesRegex(ValueError, "Session"):
                 check_android_aar.check(path)
+
+    def test_emulator_abi_must_be_explicit_and_match_elf(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "emulator.aar"
+            make_aar(path, machine=62, abi="x86_64")
+            self.assertEqual(check_android_aar.check(path, abi="x86_64")["abi"], "x86_64")
+            with self.assertRaisesRegex(ValueError, "only arm64"):
+                check_android_aar.check(path)
+            make_aar(path, machine=183, abi="x86_64")
+            with self.assertRaisesRegex(ValueError, "x86-64"):
+                check_android_aar.check(path, abi="x86_64")
 
     def test_rejects_wrong_elf_architecture(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -25,7 +25,17 @@ permissions:
 
 jobs:
   build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            triple: aarch64-linux-android
+          - arch: x86_64
+            triple: x86_64-linux-android
     runs-on: ubuntu-24.04
+    env:
+      VETROFF_ABI: ${{ matrix.arch }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
@@ -47,27 +57,29 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y pkg-config libclang-dev gcc g++ binutils gyp ninja-build zlib1g-dev
-          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --target aarch64-linux-android
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --target "${{ matrix.triple }}"
           manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           set +o pipefail
           yes | "$manager" --licenses >/dev/null
           set -o pipefail
           "$manager" --install "platforms;android-28" "ndk;30.0.16248370" "build-tools;37.0.0"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
-      - name: Build ARM64 SDK, TUN and loopback tests
-        run: bash scripts/build_android_mozilla.sh "$RUNNER_TEMP/mozilla-android"
+      - name: Build SDK, TUN and loopback tests
+        run: bash scripts/build_android_mozilla.sh "$RUNNER_TEMP/mozilla-android" "$VETROFF_ABI"
       - name: Build and verify local VpnService diagnostic APK
         run: |
-          bash scripts/build_android_vpn_smoke.sh "$RUNNER_TEMP/mozilla-android/package"
+          bash scripts/build_android_vpn_smoke.sh "$RUNNER_TEMP/mozilla-android/package" "$VETROFF_ABI"
           cd "$RUNNER_TEMP/mozilla-android/package"
           sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@v7.0.2
+        if: matrix.arch == 'arm64'
         with:
           name: vetroff-android-mozilla-experimental
           path: ${{ runner.temp }}/mozilla-android/package/
           if-no-files-found: error
           retention-days: 14
-      - name: Test VpnService and all seven transports on Android 15
+      - name: Test VpnService and all seven transports on Android 11
+        if: matrix.arch == 'x86_64'
         timeout-minutes: 12
         shell: bash
         run: |
@@ -78,11 +90,11 @@ jobs:
             sudo chmod g+rw /dev/kvm
           fi
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
-          image="system-images;android-35;google_apis;x86_64"
+          image="system-images;android-30;google_apis;x86_64"
           "$tools/sdkmanager" --install "emulator" "platform-tools" "$image"
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           adb version
           export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
           mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$tools/avdmanager" create avd -n vetroff_ci -k "$image" -d pixel_2
-          python3 -u android/vpn-smoke/check_emulator.py "$RUNNER_TEMP/mozilla-android/package/vetroff-vpn-check-arm64.apk"
+          python3 -u android/vpn-smoke/check_emulator.py "$RUNNER_TEMP/mozilla-android/package/vetroff-vpn-check-$VETROFF_ABI.apk"

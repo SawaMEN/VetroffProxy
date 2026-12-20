@@ -68,8 +68,8 @@ def run(apk):
         raise RuntimeError("Not the isolated CI emulator")
     abis = adb("shell", "getprop", "ro.product.cpu.abilist").split(",")
     print("Android ABIs", abis)
-    if "arm64-v8a" not in abis:
-        raise RuntimeError("ARM64 support required")
+    if abis[0] != "x86_64":
+        raise RuntimeError("Expected the native x86_64 test emulator")
     adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
     adb("shell", "wm", "dismiss-keyguard")
     print(adb("install", str(apk), timeout=90))
@@ -102,7 +102,10 @@ def main():
                                  "-no-boot-anim", "-gpu", "swiftshader", "-memory", "2048",
                                  "-cores", "2"], stdout=output, stderr=subprocess.STDOUT)
         try:
-            run(Path(sys.argv[1]).resolve(strict=True))
+            apk = Path(sys.argv[1]).resolve(strict=True)
+            run(apk)
+            subprocess.run(["bash", "scripts/test_android_mozilla_device.sh",
+                            SERIAL, str(apk.parent), "x86_64"], check=True, timeout=250)
         except Exception:
             output.seek(0)
             print(output.read()[-2500:])

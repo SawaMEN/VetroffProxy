@@ -14,7 +14,8 @@ MODULE_BINDINGS = {
 }
 
 
-def check(path, kind="sdk"):
+def check(path, kind="sdk", *, abi="arm64-v8a"):
+    machine, arch = {"arm64-v8a": (183, "AArch64"), "x86_64": (62, "x86-64")}[abi]
     package, module = MODULE_BINDINGS[kind]
     prefix = "com/vetroff/" + package + "/"
     with zipfile.ZipFile(path) as aar:
@@ -22,8 +23,8 @@ def check(path, kind="sdk"):
         if len(entries) != len(set(entries)):
             raise ValueError("duplicate AAR entry")
         libraries = [n for n in entries if n.startswith("jni/") and n.endswith(".so")]
-        if libraries != ["jni/arm64-v8a/libgojni.so"]:
-            raise ValueError("expected only arm64-v8a libgojni.so; got " + str(libraries))
+        if libraries != [f"jni/{abi}/libgojni.so"]:
+            raise ValueError(f"expected only {abi} libgojni.so; got " + str(libraries))
         if "classes.jar" not in entries:
             raise ValueError("missing Java API")
         native = aar.getinfo(libraries[0])
@@ -32,8 +33,8 @@ def check(path, kind="sdk"):
             elf = binary.read(64)
         if len(elf) < 64 or elf[:4] != bytes([127, 69, 76, 70]) or elf[4] != 2 or elf[5] != 1:
             raise ValueError("not ELF64 little-endian")
-        if struct.unpack_from("<H", elf, 18)[0] != 183:
-            raise ValueError("JNI binary is not AArch64")
+        if struct.unpack_from("<H", elf, 18)[0] != machine:
+            raise ValueError(f"JNI binary is not {arch}")
         java = aar.getinfo("classes.jar")
         with zipfile.ZipFile(io.BytesIO(aar.read(java))) as jar:
             classes = jar.namelist()
@@ -52,7 +53,7 @@ def check(path, kind="sdk"):
         return {
             "schema": 1,
             "component": kind,
-            "abi": "arm64-v8a",
+            "abi": abi,
             "aar_bytes": Path(path).stat().st_size,
             "native_bytes": native.file_size,
             "native_compressed_bytes": native.compress_size,

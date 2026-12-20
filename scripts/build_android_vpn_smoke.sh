@@ -2,26 +2,32 @@
 # Package the experimental, offline VpnService test with a throwaway signing key.
 set -euo pipefail
 umask 077
-if [[ $# != 1 ]]; then
-  echo "Usage: $0 PACKAGE_DIRECTORY" >&2
+if [[ $# -lt 1 || $# -gt 2 ]]; then
+  echo "Usage: $0 PACKAGE_DIRECTORY [arm64|x86_64]" >&2
   exit 2
 fi
+arch=${2:-arm64}
+case "$arch" in
+  arm64) abi=arm64-v8a ;;
+  x86_64) abi=x86_64 ;;
+  *) exit 2 ;;
+esac
 package=$(cd "$1" && pwd -P)
 src=$(cd "$(dirname "$0")/../android/vpn-smoke" && pwd -P)
 bt="${ANDROID_BUILD_TOOLS:-$ANDROID_HOME/build-tools/37.0.0}"
 platform="$ANDROID_HOME/platforms/android-28/android.jar"
-apk="$package/vetroff-vpn-check-arm64.apk"
+apk="$package/vetroff-vpn-check-$arch.apk"
 test ! -e "$apk"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 cd "$tmp"
-unzip -q "$package/vetroff-mozilla-arm64.aar" classes.jar 'jni/arm64-v8a/*.so'
+unzip -q "$package/vetroff-mozilla-$arch.aar" classes.jar "jni/$abi/*.so"
 mv jni lib
 mkdir classes
 javac -source 8 -target 8 -proc:none -cp "classes.jar:$platform" -d classes "$src"/*.java
 "$bt/d8" --min-api 24 --lib "$platform" --output . classes.jar classes/com/vetroff/vpnsmoke/*.class
 "$bt/aapt2" link -I "$platform" --manifest "$src/AndroidManifest.xml" -o base.apk
-zip -q base.apk classes.dex lib/arm64-v8a/*.so
+zip -q base.apk classes.dex lib/"$abi"/*.so
 "$bt/zipalign" -f -P 16 4 base.apk aligned.apk
 export SIGN_PASS
 SIGN_PASS=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
