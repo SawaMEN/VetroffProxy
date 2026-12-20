@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -51,10 +52,11 @@ func TestRealityRejectMixedPolicies(t *testing.T) {
 
 func TestRealityNativeCarriers(t *testing.T) {
 	for _, preset := range []string{"", ft.BrowserProfileFirefox162} {
-		t.Run("profile="+preset, func(t *testing.T) { testRealityNativeCarriers(t, preset) })
+		t.Run("profile="+preset, func(t *testing.T) { testRealityNativeCarriers(t, preset, false) })
+		t.Run("v2="+preset, func(t *testing.T) { testRealityNativeCarriers(t, preset, true) })
 	}
 }
-func testRealityNativeCarriers(t *testing.T, preset string) {
+func testRealityNativeCarriers(t *testing.T, preset string, viaLink bool) {
 	if !nsstls.RealityAvailable() {
 		if os.Getenv("VETROFF_REQUIRE_REALITY") == "1" {
 			t.Fatal("missing REALITY NSS hooks")
@@ -125,11 +127,32 @@ func testRealityNativeCarriers(t *testing.T, preset string) {
 				cfg.QUICBackend = "neqo"
 				cfg.QUICHandshakeTimeout = 3 * time.Second
 			}
+			var protected atomic.Int32
+			if viaLink {
+				link, err := ft.ClientConfigToLink(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = ft.ValidateClientLink(link); err != nil {
+					t.Fatal(err)
+				}
+				cfg, err = ft.ClientConfigFromLink(link)
+				if err != nil || cfg.Reality == nil || cfg.RealityFile != "" {
+					t.Fatal("missing inline identity", err)
+				}
+				cfg.ProtectSocket = func(fd int) bool { protected.Add(1); return fd >= 0 }
+			}
 			client, err := ft.NewClient(cfg)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer client.Close()
+			if status := client.Status(); status.Security != "reality" || status.BrowserProfile != preset {
+				t.Fatalf("profile status: %+v", status)
+			}
+			if protected.Load() != 0 {
+				t.Fatal("setup dialed early")
+			}
 			if strings.HasPrefix(mode, "h3-") {
 				status := client.Status()
 				if status.QUICBackend != "neqo" || status.TLSBackend != "nss" || status.H3Fallback != "none" {
@@ -153,6 +176,9 @@ func testRealityNativeCarriers(t *testing.T, preset string) {
 					t.Fatalf("echo %q %v", buf, err)
 				}
 				_ = c.Close()
+			}
+			if viaLink && protected.Load() == 0 {
+				t.Fatal("carrier bypassed socket protection")
 			}
 		})
 	}

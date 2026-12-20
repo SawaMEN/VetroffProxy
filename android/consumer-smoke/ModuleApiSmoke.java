@@ -10,6 +10,16 @@ import com.vetroff.androidsdk.Session;
 public final class ModuleApiSmoke {
     private ModuleApiSmoke() {}
 
+    public static byte[] protectedQr(String link, android.net.VpnService vpn) throws Exception {
+        Androidsdk.validateLink(link);
+        Session session = Androidsdk.newProtectedSession(link, fd -> vpn.protect(fd));
+        try {
+            return Androidsdk.linkQRCodePNG(link);
+        } finally {
+            session.stop();
+        }
+    }
+
     public static String legacy(String link) throws Exception {
         Session session = Androidsdk.newSession(link);
         try {

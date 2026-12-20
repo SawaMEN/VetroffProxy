@@ -27,20 +27,21 @@ type goH3Fallback struct {
 	h2 tlsTransport
 }
 
-func newGoH3Fallback(config *tls.Config, settings quicSettings) *goH3Fallback {
+func newGoH3Fallback(config *tls.Config, settings quicSettings, dial contextDial) *goH3Fallback {
 	timeout := settings.timeout
 	if timeout == 0 {
 		timeout = 2 * time.Second
 	}
 	cfg := config.Clone()
 	cfg.NextProtos = []string{http3.NextProtoH3}
-	t := &goH3Fallback{h2: newGoTransport(config)}
+	h2, _ := newGoTransportWithProfile(config, "", dial)
+	t := &goH3Fallback{h2: h2}
 	t.h3.newPool = func() h3Pool {
 		return &goH3Pool{
-			selector: h3Selector{status: settings.status},
-			config:   cfg,
-			timeout:  timeout,
-			clients:  make(map[string]*http3.ClientConn),
+			dial: dial, selector: h3Selector{status: settings.status},
+			config:  cfg,
+			timeout: timeout,
+			clients: make(map[string]*http3.ClientConn),
 		}
 	}
 	return t
@@ -78,6 +79,7 @@ func (t *goH3Fallback) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 type goH3Pool struct {
+	dial     contextDial
 	selector h3Selector
 	config   *tls.Config
 	timeout  time.Duration
@@ -124,7 +126,7 @@ func (p *goH3Pool) check(ctx context.Context, target *url.URL) (bool, error) {
 	}
 	dialCtx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
-	conn, err := quic.DialAddr(dialCtx, addr, cfg, quicConfig())
+	conn, err := dialQUIC(dialCtx, addr, cfg, quicConfig(), p.dial)
 	if err != nil {
 		if ctx.Err() == nil && unreachableQUIC(err) {
 			return true, nil

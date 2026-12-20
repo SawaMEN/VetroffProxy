@@ -15,7 +15,9 @@ import tempfile
 @contextlib.contextmanager
 def process(binary, env, role, identity, *args):
     cmd = [binary, role, "--events-json", "--shutdown-on-stdin-eof",
-           "--listen", "127.0.0.1:0", "--reality-config", identity, *args]
+           "--listen", "127.0.0.1:0", *args]
+    if identity is not None:
+        cmd.extend(["--reality-config", identity])
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env) as proc:
         try:
             if not select.select([proc.stdout], [], [], 10)[0]:
@@ -87,6 +89,24 @@ def main(binary):
                                  f"https://{address}", "--transport", mode, *extra) as client:
                         exchange(int(client["tcp_listen"].removeprefix("127.0.0.1:")), listener)
                     print("Verified", mode, *extra)
+                link, qr = d / (mode + ".link"), d / (mode + ".png")
+                cmd = [binary, "share", "--server", f"https://{address}", "--transport", mode,
+                       "--browser-profile", "firefox-162", "--reality-config", d / "client.json",
+                       "--out", link, "--qr-out", qr]
+                result = subprocess.run(cmd, env=env, capture_output=True, check=True, timeout=10)
+                if b"vetroff://" in result.stdout + result.stderr or not qr.read_bytes().startswith(b"\x89PNG"):
+                    raise ValueError("unexpected share output")
+                if any(f.stat().st_mode & 0o077 for f in (link, qr)):
+                    raise ValueError("permissive file permissions")
+                checked = subprocess.check_output([binary, "check-config", "--link-file", link, "--json"],
+                                                  env=env, timeout=10)
+                info = json.loads(checked)["settings"]
+                if (info["security"] != "reality" or info["browser_profile"] != "firefox-162" or
+                        env["VETROFF_PASSWORD"].encode() in checked or b"test.example" in checked):
+                    raise ValueError("unexpected validation output")
+                with process(binary, env, "client", None, "--link-file", link) as client:
+                    exchange(int(client["tcp_listen"].removeprefix("127.0.0.1:")), listener)
+                print("Verified", mode, "v2 link + QR")
 
 
 if __name__ == "__main__":

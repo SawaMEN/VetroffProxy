@@ -411,9 +411,9 @@ func main() {
 		protocolPolicy := fs.String("protocol-policy", "builtin", "protocol confirmation: builtin or strict; a connection profile owns this setting")
 		eventsJSON, stdinEOF := new(bool), new(bool)
 		var tun tunOptions
-		realityFile := new(string)
+		realityFile := realityFlag(fs)
+		var inlineReality *reality.ClientConfig
 		if os.Args[1] == "client" {
-			realityFile = realityFlag(fs)
 			fs.BoolVar(eventsJSON, "events-json", false, "emit process lifecycle JSON lines on stdout (schema 1)")
 			fs.BoolVar(stdinEOF, "shutdown-on-stdin-eof", false, "gracefully stop when the host closes stdin")
 			fs.StringVar(&tun.device, "tun-device", "", "optional Linux TUN device managed by tun2socks")
@@ -424,8 +424,9 @@ func main() {
 		xhttpHost := fs.String("xhttp-host", "", i18n.Text("outer XHTTP Host override (does not change TLS SNI)"))
 		link := fs.String("link", "", i18n.Text("vetroff connection link (prefer --link-file for secrets)"))
 		linkFile := fs.String("link-file", "", i18n.Text("read vetroff connection link from file or - for stdin"))
-		shareOut := new(string)
+		shareOut, qrOut := new(string), new(string)
 		if os.Args[1] == "share" {
+			fs.StringVar(qrOut, "qr-out", "", "create a private PNG containing the connection link")
 			fs.StringVar(shareOut, "out", "", i18n.Text("create private mode-0600 connection link file instead of printing credentials"))
 		}
 		enableUDP := new(bool)
@@ -466,10 +467,7 @@ func main() {
 		timingJitter := fs.Duration("timing-jitter", 0, "max delay for small adaptive uplink records (0..5ms)")
 		probeKey := os.Getenv("VETROFF_PROBE_KEY")
 		neckoBundle := fs.String("necko-bundle", "", "verified Necko bundle directory (with --engine necko)")
-		browserProfile := new(string)
-		if os.Args[1] == "client" {
-			fs.StringVar(browserProfile, "browser-profile", "", i18n.Text("Firefox 162.0.1 (firefox-162) or firefox-158 settings for H2, XHTTP or H3"))
-		}
+		browserProfile := fs.String("browser-profile", "", i18n.Text("Firefox 162.0.1 (firefox-162) or firefox-158 settings for H2, XHTTP or H3"))
 		engine := new(string)
 		if os.Args[1] == "client" {
 			fs.StringVar(engine, "engine", defaultClientEngine(), i18n.Text("local transport engine: auto (compatible Necko or NSS/Neqo; legacy Go on non-native builds), builtin, mozilla, necko"))
@@ -582,6 +580,18 @@ func main() {
 			if importErr != nil {
 				log.Fatal(importErr)
 			}
+			if imported.Reality != nil {
+				if *ca != "" || *nodePinsFile != "" || *localBundle != "" {
+					log.Fatal("REALITY cannot use CA or node pin overrides")
+				}
+				inlineReality = imported.Reality
+			}
+			if imported.BrowserProfile != "" {
+				if *browserProfile != "" && browserprofile.Canonical(*browserProfile) != imported.BrowserProfile {
+					log.Fatal("browser profile conflicts with link")
+				}
+				*browserProfile = imported.BrowserProfile
+			}
 			user, password = imported.Username, imported.Password
 			*server = imported.Servers[0]
 			fallbacks = serverURLs(imported.Servers[1:])
@@ -629,16 +639,37 @@ func main() {
 			if user == "" || password == "" {
 				log.Fatal(i18n.Text("set VETROFF_USER and VETROFF_PASSWORD (nonempty)"))
 			}
-			exported, err := profile.Encode(profile.Config{ProtocolPolicy: wirePolicy, Version: 1, Servers: append([]string{*server}, fallbacks...), Username: user, Password: password, TLSBackend: *tlsBackend, Transport: *nativeTransport, XHTTPPath: *xhttpPath, XHTTPHost: *xhttpHost, SNI: *sni, PinSHA256: *pin, Encryption: *encryption, Balance: *balance, Bond: *bonded, Discover: *discover, Pipeline: *bondPipeline, Padding: *padding, AdaptivePadding: *adaptivePadding, ProbeKey: probeKey, AdaptiveFragmentation: *adaptiveFragmentation, TrafficShaping: *trafficShaping, TimingJitter: stealth.FormatTimingJitter(*timingJitter), ConnectTimeout: connectTimeout.String(), AttemptTimeout: attemptTimeout.String()})
+			if *realityFile != "" {
+				identity, err := reality.ReadClientConfig(*realityFile)
+				if err != nil {
+					log.Fatal(reality.ErrConfig)
+				}
+				inlineReality = identity
+			}
+			if *browserProfile == "none" {
+				*browserProfile = ""
+			}
+			shared := profile.Config{ProtocolPolicy: wirePolicy, Reality: inlineReality, BrowserProfile: *browserProfile, Servers: append([]string{*server}, fallbacks...), Username: user, Password: password, TLSBackend: *tlsBackend, Transport: *nativeTransport, XHTTPPath: *xhttpPath, XHTTPHost: *xhttpHost, SNI: *sni, PinSHA256: *pin, Encryption: *encryption, Balance: *balance, Bond: *bonded, Discover: *discover, Pipeline: *bondPipeline, Padding: *padding, AdaptivePadding: *adaptivePadding, ProbeKey: probeKey, AdaptiveFragmentation: *adaptiveFragmentation, TrafficShaping: *trafficShaping, TimingJitter: stealth.FormatTimingJitter(*timingJitter), ConnectTimeout: connectTimeout.String(), AttemptTimeout: attemptTimeout.String()}
+			shared.SelectVersion()
+			exported, err := profile.Encode(shared)
 			if err != nil {
 				log.Fatal(err)
+			}
+			if *qrOut != "" {
+				if *qrOut == *shareOut {
+					log.Fatal("QR and link destinations must differ")
+				}
+				if err := profile.WriteQRCode(*qrOut, exported); err != nil {
+					log.Fatal(err)
+				}
+				fmt.Println("private connection QR saved")
 			}
 			if *shareOut != "" {
 				if err := profile.WriteSecretFile(*shareOut, exported); err != nil {
 					log.Fatal(err)
 				}
 				fmt.Println("private connection link saved")
-			} else {
+			} else if *qrOut == "" {
 				fmt.Println(exported)
 			}
 			return
@@ -719,8 +750,8 @@ func main() {
 		client.RequireProtocolNegotiation = wirePolicy == contract.ProtocolStrict
 		failClient := func(v ...any) { client.Close(); log.Fatal(v...) }
 		intent := transportengine.Config{
-			RealityFile: *realityFile,
-			Engine:      *engine, Transport: *nativeTransport, NeckoBundle: *neckoBundle,
+			Reality: inlineReality, RealityFile: *realityFile,
+			Engine: *engine, Transport: *nativeTransport, NeckoBundle: *neckoBundle,
 			BrowserProfile:    *browserProfile,
 			AutoNeckoExcluded: ((wirePolicy == contract.ProtocolStrict || *padding || *adaptivePadding) && !transportengine.NativeHTTPHeaders(*nativeTransport)),
 			TLSBackend:        *tlsBackend, QUICBackend: *quicBackend,
@@ -741,7 +772,7 @@ func main() {
 				intent.NeckoBundle = filepath.Dir(exe)
 			}
 		}
-		if *engine == "mozilla" || *engine == "auto" || browserprofile.IsFirefox(*browserProfile) {
+		if inlineReality != nil || *engine == "mozilla" || *engine == "auto" || browserprofile.IsFirefox(*browserProfile) {
 			explicit := map[string]bool{}
 			fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 			// A connection link pins a server-selected carrier; do not

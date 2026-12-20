@@ -5,6 +5,8 @@ import (
 	"io"
 	"os"
 	"runtime"
+
+	"github.com/skip2/go-qrcode"
 )
 
 // ReadSecretFile rejects symlinks, non-regular inputs and group/world
@@ -40,11 +42,35 @@ func WriteSecretFile(path, link string) error {
 	if _, err := Decode(link); err != nil {
 		return err
 	}
+	return writeSecret(path, []byte(link+"\n"))
+}
+
+// QRCodePNG returns a confidential local representation of a valid link.
+func QRCodePNG(link string) ([]byte, error) {
+	if _, err := Decode(link); err != nil {
+		return nil, err
+	}
+	png, err := qrcode.Encode(link, qrcode.Medium, -6)
+	if err != nil {
+		return nil, errors.New("connection link exceeds single QR capacity")
+	}
+	return png, nil
+}
+
+func WriteQRCode(path, link string) error {
+	data, err := QRCodePNG(link)
+	if err != nil {
+		return err
+	}
+	return writeSecret(path, data)
+}
+
+func writeSecret(path string, data []byte) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return errors.New("cannot create private connection link file")
 	}
-	_, err = io.WriteString(f, link+"\n")
+	_, err = f.Write(data)
 	if err == nil {
 		err = f.Sync()
 	}

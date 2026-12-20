@@ -1,9 +1,10 @@
-//go:build neqo && cgo && linux && amd64
+//go:build neqo && cgo && linux && (amd64 || (android && arm64))
 
 package neqo
 
 /*
-#cgo LDFLAGS: -L${SRCDIR}/../../rust/neqo-bridge/target/cgo -lvetroff_neqo -lssl3 -lsmime3 -lnss3 -lnssutil3 -lplds4 -lplc4 -lnspr4 -ldl -lm -lpthread
+#cgo android LDFLAGS: -L${SRCDIR}/../../rust/neqo-bridge/target/android -lvetroff_neqo -lssl3 -lsmime3 -lnss3 -lnssutil3 -lplds4 -lplc4 -lnspr4 -ldl -lm -llog
+#cgo !android LDFLAGS: -L${SRCDIR}/../../rust/neqo-bridge/target/cgo -lvetroff_neqo -lssl3 -lsmime3 -lnss3 -lnssutil3 -lplds4 -lplc4 -lnspr4 -ldl -lm -lpthread
 #include "bridge.h"
 #include "build_stamp.h"
 */

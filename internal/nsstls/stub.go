@@ -91,3 +91,7 @@ func BeginRealityQUIC(*reality.Client, *reality.Server) (*QUICScope, error) {
 }
 func (*QUICScope) Verified() bool { return false }
 func (*QUICScope) Close()         {}
+
+func DialTLSContextWithDialer(ctx context.Context, network, addr string, config *tls.Config, profile string, _ func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
+	return DialTLSContextWithProfile(ctx, network, addr, config, profile)
+}

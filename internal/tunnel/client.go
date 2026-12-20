@@ -165,6 +165,10 @@ func (c *Client) NodeStatus() []nodeperf.Snapshot {
 }
 
 // TransportStatus returns aggregate, privacy-safe engine observations.
+func (c *Client) SetProfileStatus(isReality bool, browser, tls, h2 string) {
+	c.status.SetProfiles(isReality, browser, tls, h2)
+}
+
 func (c *Client) TransportStatus() enginestatus.Snapshot {
 	return c.status.Snapshot()
 }
@@ -229,11 +233,11 @@ func (c *Client) SetTLSBackend(name string) error {
 	return nil
 }
 
-// SetOuterDialer configures a restricted NSS or legacy Go HTTP/2 carrier before Prepare.
+// SetOuterDialer installs the host TCP/UDP carrier dialer before Prepare.
 // It is not safe to change during concurrent use.
 func (c *Client) SetOuterDialer(dial contextDial) error {
-	if dial == nil || c.managed != nil || (c.backend != "nss" && c.backend != "go") || (c.nativeTransport != "" && c.nativeTransport != "h2-connect" && c.nativeTransport != "h2-post") || c.bondClient != nil || c.bondDiscovery != nil {
-		return errors.New("outer dialer requires NSS or legacy Go HTTP/2 without Bond")
+	if dial == nil || c.managed != nil || (c.backend != "nss" && c.backend != "go") || c.bondClient != nil || c.bondDiscovery != nil {
+		return errors.New("outer dialer requires a native carrier without Bond")
 	}
 	old := c.outerDial
 	c.outerDial = dial

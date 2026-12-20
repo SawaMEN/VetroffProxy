@@ -45,6 +45,22 @@ func duplicateFD(fd int32) (int, error) {
 // The caller must establish VpnService with a matching MTU and exclude
 // the VPN application's own UID before calling Start.
 func Start(link string, fd int32, mtu int32, dns4, dns6 string, tcpOnly bool) (*Session, error) {
+	return start(link, fd, mtu, dns4, dns6, tcpOnly, nil)
+}
+
+// SocketProtector borrows an outer socket for VpnService.protect(int).
+type SocketProtector interface{ Protect(fd int32) bool }
+
+// StartProtected requires protection of every physical carrier connection.
+// The host still owns bootstrap DNS and the original TUN descriptor.
+func StartProtected(link string, fd, mtu int32, dns4, dns6 string, tcpOnly bool, protector SocketProtector) (*Session, error) {
+	if protector == nil {
+		return nil, errors.New("socket protector required")
+	}
+	return start(link, fd, mtu, dns4, dns6, tcpOnly, protector)
+}
+
+func start(link string, fd, mtu int32, dns4, dns6 string, tcpOnly bool, protector SocketProtector) (*Session, error) {
 	if mtu < 1280 || mtu > 9000 {
 		return nil, errors.New("MTU must be 1280..9000")
 	}
@@ -55,6 +71,9 @@ func Start(link string, fd int32, mtu int32, dns4, dns6 string, tcpOnly bool) (*
 	cfg, err := vetroff.ClientConfigFromLink(link)
 	if err != nil {
 		return nil, errors.New("invalid connection profile")
+	}
+	if protector != nil {
+		cfg.ProtectSocket = func(fd int) bool { return protector.Protect(int32(fd)) }
 	}
 	if tcpOnly {
 		cfg.EnableUDP = false

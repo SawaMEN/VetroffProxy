@@ -18,7 +18,7 @@ import (
 // These optional entry points remain nil in Mozilla-only binaries.
 var compatibility struct {
 	h2    func(*tls.Config, string, ...contextDial) (*http.Transport, error)
-	h3    func(string, *tls.Config, quicSettings) tlsTransport
+	h3    func(string, *tls.Config, quicSettings, contextDial) tlsTransport
 	serve func(*Server, context.Context, net.PacketConn, *tls.Config, int) error
 	retry func(error) bool
 }

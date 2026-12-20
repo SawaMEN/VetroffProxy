@@ -30,12 +30,12 @@ func init() {
 	}
 }
 
-func legacyH3(mode string, config *tls.Config, quic quicSettings) tlsTransport {
+func legacyH3(mode string, config *tls.Config, quic quicSettings, dial contextDial) tlsTransport {
 	var selected tlsTransport
 	if quic.fallback {
-		selected = newGoH3Fallback(config, quic)
+		selected = newGoH3Fallback(config, quic, dial)
 	} else {
-		selected = newH3ConnectTransport(config, quic.timeout)
+		selected = newH3ConnectTransport(config, quic.timeout, dial)
 		if quic.status != nil {
 			selected = observedTransport{tlsTransport: selected, status: quic.status, route: "h3"}
 		}
@@ -56,7 +56,56 @@ func quicConfig() *quic.Config {
 	}
 }
 
-func newH3ConnectTransport(config *tls.Config, timeout time.Duration) tlsTransport {
+// Adapt the host's connected UDP socket to the single-peer packet transport.
+type connectedPackets struct{ net.Conn }
+
+func (c connectedPackets) ReadFrom(buf []byte) (int, net.Addr, error) {
+	n, err := c.Read(buf)
+	return n, c.RemoteAddr(), err
+}
+func (c connectedPackets) WriteTo(buf []byte, addr net.Addr) (int, error) {
+	if addr == nil || addr.String() != c.RemoteAddr().String() {
+		return 0, errors.New("connected UDP peer changed")
+	}
+	return c.Write(buf)
+}
+
+func dialQUIC(ctx context.Context, addr string, cfg *tls.Config, qcfg *quic.Config, dial contextDial) (*quic.Conn, error) {
+	if dial == nil {
+		return quic.DialAddr(ctx, addr, cfg, qcfg)
+	}
+	if cfg.ServerName == "" {
+		host, _, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		cfg = cfg.Clone()
+		cfg.ServerName = host
+	}
+	udp, err := dial(ctx, "udp", addr)
+	if err != nil {
+		if udp != nil {
+			_ = udp.Close()
+		}
+		return nil, err
+	}
+	if udp == nil {
+		return nil, errors.New("UDP dialer returned no socket")
+	}
+	if udp.RemoteAddr() == nil || udp.RemoteAddr().Network() != "udp" || udp.LocalAddr() == nil {
+		_ = udp.Close()
+		return nil, errors.New("expected a connected UDP carrier")
+	}
+	conn, err := quic.Dial(ctx, connectedPackets{udp}, udp.RemoteAddr(), cfg, qcfg)
+	if err != nil {
+		_ = udp.Close()
+		return nil, err
+	}
+	context.AfterFunc(conn.Context(), func() { _ = udp.Close() })
+	return conn, nil
+}
+
+func newH3ConnectTransport(config *tls.Config, timeout time.Duration, dial contextDial) tlsTransport {
 	cfg := config.Clone()
 	cfg.NextProtos = []string{http3.NextProtoH3}
 	recovery := &h3RecoveryTransport{newPool: func() h3Pool {
@@ -68,7 +117,7 @@ func newH3ConnectTransport(config *tls.Config, timeout time.Duration) tlsTranspo
 				ctx, cancel = context.WithTimeout(ctx, timeout)
 				defer cancel()
 			}
-			return quic.DialAddr(ctx, addr, tlsCfg, qCfg)
+			return dialQUIC(ctx, addr, tlsCfg, qCfg, dial)
 		}
 		return t
 	}}

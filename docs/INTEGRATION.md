@@ -70,6 +70,33 @@ return server.ServeHTTP3Context(ctx, socket, vetroff.ServerHTTPSConfig{
 `nil`. Для ключа нужен доступный процессу tmpfs в `/dev/shm`. SDK загружает
 сертификат при запуске. Для смены ключа перезапустите обработчик.
 
+### Импорт профиля VPN
+
+Входом служит строка `vetroff://`, полученная из защищённого хранилища или локального сканера QR. Не меняйте регистр и не передавайте строку в журнал. [Экспорт из CLI](REALITY.md#одна-ссылка-и-qr-для-vpn) создаёт такой же профиль, как SDK.
+
+```go
+func openVPN(link string, protect func(int) bool) (*vetroff.Client, error) {
+    cfg, err := vetroff.ClientConfigFromLink(link)
+    if err != nil {
+        return nil, err
+    }
+    if protect == nil {
+        return nil, errors.New("socket protector required")
+    }
+    cfg.ProtectSocket = protect
+    if err := vetroff.ValidateClientConfig(cfg); err != nil {
+        return nil, err
+    }
+    return vetroff.NewClient(cfg)
+}
+```
+
+Для проверки исходной ссылки достаточно `ValidateClientLink`. Проверка учитывает возможности установленной сборки и локальные настройки. Сетевой обмен начинается при использовании клиента. `Status()` сообщает `security`, `browser_profile`, `tls_backend`, `quic_backend` и применимые параметры TLS и H2. На H3 пресет задаёт только поддерживаемые лимиты Neqo. Состояние настроенного клиента само по себе не подтверждает доступность сервера.
+
+Для экспорта используйте `ClientConfigToLink(cfg)`, затем `LinkQRCodePNG(link)`. Ссылка переносит параметры подключения и данные клиента REALITY. Локальные функции, ограничения ресурсов и настройки резервного QUIC остаются у приложения. Для файловых CA и набора закреплённых ключей узлов экспорт вернёт ошибку.
+
+`ProtectSocket` получает заимствованный дескриптор перед подключением каждого TCP- или UDP-сокета. Возвращайте результат `VpnService.protect(fd)` и не закрывайте дескриптор. При отказе этот сокет не подключается. Хост отвечает за разрешение адреса сервера до установления туннеля. Для собственного разрешения имён и маршрутизации можно задать `OuterDialContext` вместо `ProtectSocket`. Функция должна передавать SDK открытое соединение с указанным узлом, включая подключённый UDP-сокет для H3. Bond и управляемый Necko не поддерживают эти функции.
+
 ### Резервный HTTP/2 в Go SDK
 
 Для сервера с TCP и UDP на одном порту включите [переход с HTTP/3](FEATURES.md#резервный-http2-для-http3)

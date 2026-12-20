@@ -1,4 +1,4 @@
-//go:build neqo && cgo && linux && amd64
+//go:build neqo && cgo && linux && (amd64 || (android && arm64))
 
 package neqo
 

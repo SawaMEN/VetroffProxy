@@ -33,6 +33,42 @@ type Session struct {
 	onStopped func(vetroff.ClientSnapshot)
 }
 
+// SocketProtector is implemented by Android VpnService.protect(int).
+// The descriptor is borrowed only for this call and must never be closed.
+type SocketProtector interface{ Protect(fd int32) bool }
+
+// ValidateLink checks the profile against the installed SDK without dialing.
+func ValidateLink(link string) error { return vetroff.ValidateClientLink(link) }
+
+// LinkQRCodePNG returns a confidential local QR image.
+func LinkQRCodePNG(link string) ([]byte, error) { return vetroff.LinkQRCodePNG(link) }
+
+// CreateRealityLink builds a single-server v2 link entirely in memory.
+func CreateRealityLink(serverURL, username, password, transport, serverName, publicKey, shortID, browserProfile string) (string, error) {
+	return vetroff.ClientConfigToLink(vetroff.ClientConfig{
+		ServerURL: serverURL, Credentials: vetroff.Credentials{Username: username, Password: password},
+		Transport: transport, BrowserProfile: browserProfile, TLSBackend: "nss",
+		Reality: &vetroff.RealityConfig{ServerName: serverName, PublicKey: publicKey, ShortID: shortID},
+	})
+}
+
+// NewProtectedSession applies the VPN bypass before each carrier connect.
+func NewProtectedSession(link string, protector SocketProtector) (*Session, error) {
+	if protector == nil {
+		return nil, errors.New("socket protector required")
+	}
+	cfg, err := vetroff.ClientConfigFromLink(link)
+	if err != nil {
+		return nil, err
+	}
+	cfg.ProtectSocket = func(fd int) bool { return protector.Protect(int32(fd)) }
+	c, err := vetroff.NewClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &Session{client: c}, nil
+}
+
 // NewSession validates a canonical vetroff:// link, including its credentials.
 // Keep the link confidential; never write it to logs.
 func NewSession(link string) (*Session, error) {

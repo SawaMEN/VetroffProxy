@@ -25,6 +25,18 @@ type serverFile struct {
 	Private string   `json:"private_key"`
 	IDs     []string `json:"short_ids"`
 }
+
+// ClientConfig is the portable, client-only REALITY identity.
+type ClientConfig struct {
+	ServerName string `json:"server_name"`
+	PublicKey  string `json:"public_key"`
+	ShortID    string `json:"short_id"`
+}
+
+func (cfg ClientConfig) Client() (*Client, error) {
+	return NewClient(cfg.ServerName, id.ClientIdentity{PublicKey: cfg.PublicKey, ShortID: cfg.ShortID})
+}
+
 type clientFile struct {
 	Version int    `json:"version"`
 	Name    string `json:"server_name"`
@@ -44,6 +56,14 @@ func LoadServer(path string) (*Server, error) {
 }
 
 func LoadClient(path string) (*Client, error) {
+	cfg, err := ReadClientConfig(path)
+	if err != nil {
+		return nil, err
+	}
+	return cfg.Client()
+}
+
+func ReadClientConfig(path string) (*ClientConfig, error) {
 	var f clientFile
 	if err := readFile(path, &f); err != nil {
 		return nil, err
@@ -51,7 +71,11 @@ func LoadClient(path string) (*Client, error) {
 	if f.Version != 1 {
 		return nil, ErrConfig
 	}
-	return NewClient(f.Name, id.ClientIdentity{PublicKey: f.Public, ShortID: f.ID})
+	cfg := &ClientConfig{ServerName: f.Name, PublicKey: f.Public, ShortID: f.ID}
+	if _, err := cfg.Client(); err != nil {
+		return nil, ErrConfig
+	}
+	return cfg, nil
 }
 
 func readFile(path string, dst any) error {

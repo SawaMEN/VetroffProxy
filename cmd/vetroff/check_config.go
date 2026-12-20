@@ -222,7 +222,11 @@ func checkClientConfig(path, ca, engine string, r *configReport) {
 	if err != nil {
 		return
 	}
-	plan, err := transportengine.Resolve(transportengine.Config{Engine: engine, Transport: c.Transport, TLSBackend: c.TLSBackend,
+	if ca != "" && c.Reality != nil {
+		r.add("client_trust", "REALITY cannot use custom CA", errCheckConfig)
+		return
+	}
+	plan, err := transportengine.Resolve(transportengine.Config{Engine: engine, Transport: c.Transport, TLSBackend: c.TLSBackend, Reality: c.Reality, BrowserProfile: c.BrowserProfile,
 		AutoNeckoExcluded: (c.ProtocolPolicy == contract.ProtocolStrict || c.Padding || c.AdaptivePadding) && !transportengine.NativeHTTPHeaders(c.Transport)})
 	r.add("engine", "requested engine is compatible with this build and profile", err)
 	if err != nil {
@@ -266,7 +270,7 @@ func checkClientConfig(path, ca, engine string, r *configReport) {
 	r.add("client_transport", "selected transport, profiles and configured nodes can be initialized", err)
 	if r.OK {
 		status := client.TransportStatus()
-		r.Settings = map[string]any{"engine": status.Engine, "transport": status.Transport, "tls_backend": status.TLSBackend, "quic_backend": status.QUICBackend, "servers": len(c.Servers), "bond": c.Bond, "discover": c.Discover, "padding": c.Padding, "balance": c.Balance, "connect_timeout": c.ConnectTimeout, "attempt_timeout": c.AttemptTimeout, "nss_available": buildinfo.NSSAvailable}
+		r.Settings = map[string]any{"profile_version": c.Version, "security": status.Security, "browser_profile": status.BrowserProfile, "engine": status.Engine, "transport": status.Transport, "tls_backend": status.TLSBackend, "quic_backend": status.QUICBackend, "servers": len(c.Servers), "bond": c.Bond, "discover": c.Discover, "padding": c.Padding, "balance": c.Balance, "connect_timeout": c.ConnectTimeout, "attempt_timeout": c.AttemptTimeout, "nss_available": buildinfo.NSSAvailable}
 		r.Settings["protocol_policy"] = c.ProtocolPolicy.Effective()
 		r.Settings["probe_guard"] = c.ProbeKey != ""
 	}

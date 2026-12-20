@@ -1,4 +1,4 @@
-//go:build neqo && cgo && linux && amd64
+//go:build neqo && cgo && linux && (amd64 || (android && arm64))
 
 package neqo
 
@@ -34,6 +34,7 @@ const (
 )
 
 type transport struct {
+	dial           DialFunc
 	browserProfile string
 	reality        *reality.Client
 	config         *tls.Config
@@ -91,14 +92,14 @@ type stream struct {
 	headerSeen               bool
 }
 
-func NewRealityTransport(identity *reality.Client, timeout time.Duration, browserProfile string) (Transport, error) {
+func NewRealityTransport(identity *reality.Client, timeout time.Duration, browserProfile string, dial DialFunc) (Transport, error) {
 	if identity == nil || identity.Name() == "" {
 		return nil, reality.ErrConfig
 	}
 	if !nsstls.RealityQUICAvailable() {
 		return nil, reality.ErrUnavailable
 	}
-	cfg := Config{TLS: &tls.Config{ServerName: identity.Name(), SessionTicketsDisabled: true}, HandshakeTimeout: timeout, BrowserProfile: browserProfile}
+	cfg := Config{DialContext: dial, TLS: &tls.Config{ServerName: identity.Name(), SessionTicketsDisabled: true}, HandshakeTimeout: timeout, BrowserProfile: browserProfile}
 	return newTransport(cfg, identity)
 }
 
@@ -133,7 +134,7 @@ func newTransport(config Config, identity *reality.Client) (Transport, error) {
 	if err := <-checked; err != nil {
 		return nil, err
 	}
-	return &transport{browserProfile: browserprofile.Canonical(config.BrowserProfile), reality: identity, config: config.TLS.Clone(), timeout: timeout, origins: make(map[string]*connection), live: make(map[*connection]struct{})}, nil
+	return &transport{dial: config.DialContext, browserProfile: browserprofile.Canonical(config.BrowserProfile), reality: identity, config: config.TLS.Clone(), timeout: timeout, origins: make(map[string]*connection), live: make(map[*connection]struct{})}, nil
 }
 
 // acquire never reuses a draining or expired native engine. A retired engine

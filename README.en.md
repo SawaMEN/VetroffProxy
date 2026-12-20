@@ -31,6 +31,7 @@ Check for `build_flavor` set to `mozilla`, with only `nss` in `tls_backends` and
 - HTTP/2, HTTP/3, WebSocket and XHTTP. The Go client supports optional pre-request H2 fallback for H3.
 - UDP, multiple nodes, Bonding and SOCKS5 cascades.
 - The Mozilla client and server use NSS for TCP and Neqo for HTTP/3.
+- [VPN links and QR codes](docs/REALITY.md#одна-ссылка-и-qr-для-vpn) can carry client REALITY settings and the Firefox preset in v2. Existing v1 links remain readable.
 - The [Firefox 162.0.1 preset](docs/FEATURES.md#профиль-firefox-16201) is available with `--browser-profile firefox-162` for HTTP/2, XHTTP and HTTP/3 with PKI or REALITY.
 - [Mozilla NSS + REALITY](docs/REALITY.md) is available in a separate experimental build for H2, XHTTP and HTTP/3. REALITY QUIC v1 requires VetroffProxy on both ends.
 

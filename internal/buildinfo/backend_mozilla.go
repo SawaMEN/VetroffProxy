@@ -1,10 +1,10 @@
-//go:build nss && neqo && mozilla && cgo && linux && amd64
+//go:build nss && neqo && mozilla && cgo && linux && (amd64 || (android && arm64))
 
 package buildinfo
 
 import "github.com/SawaMEN/VetroffProxy/internal/nsstls"
 
-// Mozilla is a dedicated Linux/amd64 distribution flavor that links both
+// Mozilla is a dedicated Linux/amd64 or Android distribution flavor that links both
 // pinned NSS/NSPR and the pinned Neqo Rust static bridge. Ordinary NSS builds
 // keep their existing flavor and code paths.
 const Flavor = "mozilla"

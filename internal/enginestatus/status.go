@@ -10,25 +10,29 @@ import (
 // Snapshot is a thread-safe copy. A selected route does not mean an HTTP
 // request succeeded, and the last route may differ from concurrent requests.
 type Snapshot struct {
-	Operations      Operations `json:"operations"`
-	Schema          int        `json:"schema"`
-	Engine          string     `json:"engine"`
-	Transport       string     `json:"transport"`
-	TLSBackend      string     `json:"tls_backend"`
-	QUICBackend     string     `json:"quic_backend"`
-	H3Fallback      string     `json:"h3_fallback"`
-	State           string     `json:"state"`
-	LastRoute       string     `json:"last_route,omitempty"`
-	LastReason      string     `json:"last_reason,omitempty"`
-	UpdatedAt       time.Time  `json:"updated_at"`
-	NetworkChanges  uint64     `json:"network_changes"`
-	H3Probes        uint64     `json:"h3_probes"`
-	H3Reachable     uint64     `json:"h3_reachable"`
-	H3Unreachable   uint64     `json:"h3_unreachable"`
-	H3ProbeRejected uint64     `json:"h3_probe_rejected"`
-	H3Selected      uint64     `json:"h3_selected"`
-	H2Selected      uint64     `json:"h2_selected"`
-	ActiveProbes    int        `json:"active_probes"`
+	Security            string     `json:"security"`
+	BrowserProfile      string     `json:"browser_profile,omitempty"`
+	TLSClientProfile    string     `json:"tls_client_profile,omitempty"`
+	HTTP2ReceiveProfile string     `json:"h2_receive_profile,omitempty"`
+	Operations          Operations `json:"operations"`
+	Schema              int        `json:"schema"`
+	Engine              string     `json:"engine"`
+	Transport           string     `json:"transport"`
+	TLSBackend          string     `json:"tls_backend"`
+	QUICBackend         string     `json:"quic_backend"`
+	H3Fallback          string     `json:"h3_fallback"`
+	State               string     `json:"state"`
+	LastRoute           string     `json:"last_route,omitempty"`
+	LastReason          string     `json:"last_reason,omitempty"`
+	UpdatedAt           time.Time  `json:"updated_at"`
+	NetworkChanges      uint64     `json:"network_changes"`
+	H3Probes            uint64     `json:"h3_probes"`
+	H3Reachable         uint64     `json:"h3_reachable"`
+	H3Unreachable       uint64     `json:"h3_unreachable"`
+	H3ProbeRejected     uint64     `json:"h3_probe_rejected"`
+	H3Selected          uint64     `json:"h3_selected"`
+	H2Selected          uint64     `json:"h2_selected"`
+	ActiveProbes        int        `json:"active_probes"`
 }
 
 type Recorder struct {
@@ -40,10 +44,30 @@ type Recorder struct {
 
 func New() *Recorder {
 	return &Recorder{s: Snapshot{
-		Schema: 1, Engine: "builtin", Transport: "h2-connect",
+		Security: "tls", Schema: 1, Engine: "builtin", Transport: "h2-connect",
 		TLSBackend: "auto", QUICBackend: "quic-go",
 		H3Fallback: "none", State: "configured",
 	}}
+}
+
+// SetProfiles records only approved identifiers. Never copy a path or a key.
+func (r *Recorder) SetProfiles(isReality bool, browser, tls, h2 string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.s.Security = "tls"
+	if isReality {
+		r.s.Security = "reality"
+	}
+	name := func(s string) string {
+		switch s {
+		case "firefox-162", "firefox-158":
+			return s
+		}
+		return ""
+	}
+	r.s.BrowserProfile = name(browser)
+	r.s.TLSClientProfile = name(tls)
+	r.s.HTTP2ReceiveProfile = name(h2)
 }
 
 func (r *Recorder) Configure(engine, transport, tlsBackend, quicBackend, fallback string) {

@@ -51,11 +51,11 @@ func (c *Client) installReality(backend string) error {
 	var err error
 	route := "h2"
 	if isH3Transport(mode) {
-		if c.quic.backend != "neqo" || c.outerDial != nil || c.h2ReceiveProfile != "" || c.tlsClientProfile != "" {
+		if c.quic.backend != "neqo" || c.h2ReceiveProfile != "" || c.tlsClientProfile != "" {
 			return reality.ErrConfig
 		}
 		route = "h3"
-		outer, err = neqo.NewRealityTransport(c.reality, c.quic.timeout, c.quic.profile)
+		outer, err = neqo.NewRealityTransport(c.reality, c.quic.timeout, c.quic.profile, c.outerDial)
 	} else {
 		if c.quic.backend != "" || c.quic.timeout != 0 || (mode != "h2-connect" && mode != "h2-post" && !xhttp.IsMode(mode)) {
 			return reality.ErrConfig

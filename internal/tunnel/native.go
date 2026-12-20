@@ -149,10 +149,9 @@ func makeNativeTransport(mode, backend string, config *tls.Config, auth string, 
 		return nil, i18n.Error("TLS client profile requires NSS")
 	}
 
-	if len(custom) != 0 && custom[0] != nil {
-		if (backend != "go" && backend != "nss") || (mode != "" && mode != "h2-connect" && mode != "h2-post") || quic.backend == "neqo" || settings != (xhttp.Settings{}) {
-			return nil, errors.New("custom outer dialer requires NSS or legacy Go HTTP/2")
-		}
+	var dial contextDial
+	if len(custom) > 0 {
+		dial = custom[0]
 	}
 	if (quic.fallback || quic.timeout != 0) && !isH3Transport(mode) {
 		return nil, errors.New("QUIC options require an HTTP/3 transport")
@@ -161,7 +160,7 @@ func makeNativeTransport(mode, backend string, config *tls.Config, auth string, 
 		return nil, errors.New("Neqo requires h3-post or h3-connect")
 	}
 	if mode == "xhttp-stream-one" || mode == "xhttp-stream-up" || mode == "xhttp-packet-up" {
-		return newXHTTPTransport(mode, backend, config, auth, settings, receiveProfile, clientProfile)
+		return newXHTTPTransport(mode, backend, config, auth, settings, receiveProfile, clientProfile, dial)
 	}
 	if receiveProfile != "" && (mode == "wss" || isH3Transport(mode)) {
 		return nil, i18n.Error("HTTP/2 receive profile requires an H2 or XHTTP transport")
@@ -178,7 +177,7 @@ func makeNativeTransport(mode, backend string, config *tls.Config, auth string, 
 			if timeout == 0 {
 				timeout = 2 * time.Second
 			}
-			transport, err := neqo.NewTransport(neqo.Config{TLS: config, HandshakeTimeout: timeout, BrowserProfile: quic.profile})
+			transport, err := neqo.NewTransport(neqo.Config{DialContext: dial, TLS: config, HandshakeTimeout: timeout, BrowserProfile: quic.profile})
 			if err != nil {
 				return nil, err
 			}
@@ -191,7 +190,7 @@ func makeNativeTransport(mode, backend string, config *tls.Config, auth string, 
 				if quic.profile != "" {
 					receive, client = quic.profile, quic.profile
 				}
-				h2, err := makeTLStransport("nss", config, receive, client)
+				h2, err := makeTLStransport("nss", config, receive, client, dial)
 				if err != nil {
 					transport.CloseIdleConnections()
 					return nil, err
@@ -206,10 +205,10 @@ func makeNativeTransport(mode, backend string, config *tls.Config, auth string, 
 		if backend != "go" || compatibility.h3 == nil {
 			return nil, i18n.Error("HTTP/3 requires a compiled QUIC backend matching the TLS policy")
 		}
-		return compatibility.h3(mode, config, quic), nil
+		return compatibility.h3(mode, config, quic, dial), nil
 	}
 	if mode == "wss" {
-		return newWSSTransport(backend, config, auth, clientProfile)
+		return newWSSTransport(backend, config, auth, clientProfile, dial)
 	}
 	t, err := makeTLStransport(backend, config, receiveProfile, clientProfile, custom...)
 	if err != nil {
@@ -294,7 +293,7 @@ func (t *wssTransport) CloseIdleConnections() {
 	t.outer.CloseIdleConnections()
 }
 
-func newWSSTransport(backend string, config *tls.Config, auth, clientProfile string) (tlsTransport, error) {
+func newWSSTransport(backend string, config *tls.Config, auth, clientProfile string, dial contextDial) (tlsTransport, error) {
 	if backend != "nss" && (backend != "go" || compatibility.h2 == nil) {
 		return nil, errors.New("unsupported WebSocket TLS backend")
 	}
@@ -310,10 +309,10 @@ func newWSSTransport(backend string, config *tls.Config, auth, clientProfile str
 	cfg.NextProtos = []string{"http/1.1"}
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
-	outer := &http.Transport{Protocols: protocols, TLSClientConfig: cfg, DisableCompression: true, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 10 * time.Second, IdleConnTimeout: 90 * time.Second}
+	outer := &http.Transport{DialContext: dial, Protocols: protocols, TLSClientConfig: cfg, DisableCompression: true, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 10 * time.Second, IdleConnTimeout: 90 * time.Second}
 	if backend == "nss" {
 		outer.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return nsstls.DialTLSContextWithProfile(ctx, network, addr, cfg, clientProfile)
+			return nsstls.DialTLSContextWithDialer(ctx, network, addr, cfg, clientProfile, dial)
 		}
 	}
 	client := &http.Client{Transport: outer, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -405,8 +404,8 @@ func basicAuth(user, password string) string {
 
 // Mozilla NSS supplies the outer TLS handshake; Go supplies the HTTP/2 framing.
 // The inner connection is plaintext HTTP/2 inside the verified HTTPS carrier.
-func newXHTTPTransport(mode, backend string, config *tls.Config, auth string, settings xhttp.Settings, receiveProfile, clientProfile string) (tlsTransport, error) {
-	outer, err := makeTLStransport(backend, config, receiveProfile, clientProfile)
+func newXHTTPTransport(mode, backend string, config *tls.Config, auth string, settings xhttp.Settings, receiveProfile, clientProfile string, dial ...contextDial) (tlsTransport, error) {
+	outer, err := makeTLStransport(backend, config, receiveProfile, clientProfile, dial...)
 	if err != nil {
 		return nil, err
 	}

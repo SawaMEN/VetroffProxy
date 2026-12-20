@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"net"
 	"net/http"
 	"net/url"
 	"time"
@@ -40,7 +41,10 @@ func RetryableReset(err error) bool {
 	return false
 }
 
+type DialFunc = func(context.Context, string, string) (net.Conn, error)
+
 type Config struct {
+	DialContext      DialFunc
 	TLS              *tls.Config
 	HandshakeTimeout time.Duration
 	BrowserProfile   string // Measured receive limits only. Neqo retains ownership of QUIC TLS.

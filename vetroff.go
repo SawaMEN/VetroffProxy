@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/SawaMEN/VetroffProxy/internal/authheader"
@@ -19,11 +20,18 @@ import (
 	"github.com/SawaMEN/VetroffProxy/internal/h2profile"
 	"github.com/SawaMEN/VetroffProxy/internal/nodeperf"
 	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
+	"github.com/SawaMEN/VetroffProxy/internal/reality"
 	"github.com/SawaMEN/VetroffProxy/internal/stealth"
 	"github.com/SawaMEN/VetroffProxy/internal/transportengine"
 	"github.com/SawaMEN/VetroffProxy/internal/tunnel"
 	"github.com/SawaMEN/VetroffProxy/internal/xhttp"
 )
+
+// ErrSocketProtection indicates a host refused to exempt a carrier from VPN routing.
+var ErrSocketProtection = errors.New("carrier socket protection failed")
+
+// RealityConfig contains the client-side identity only.
+type RealityConfig = reality.ClientConfig
 
 const ProtocolDraft = buildinfo.ProtocolDraft
 
@@ -54,8 +62,9 @@ type NodeStatus = nodeperf.Snapshot
 
 type Credentials struct{ Username, Password string }
 type ClientConfig struct {
-	RealityFile string // Experimental owner-only v1 client configuration.
-	NeckoBundle string // Verified Necko distribution; Engine may be necko or auto.
+	Reality     *RealityConfig // In-memory client identity, mutually exclusive with RealityFile.
+	RealityFile string         // Experimental owner-only v1 client configuration.
+	NeckoBundle string         // Verified Necko distribution; Engine may be necko or auto.
 	// RequireProtocolNegotiation opts into strict draft/capability confirmation.
 	// False preserves builtin interoperability. Configure both ends explicitly.
 	RequireProtocolNegotiation bool
@@ -93,11 +102,11 @@ type ClientConfig struct {
 	BondDiscover           bool   // Discover lanes from the primary server.
 	BondPipeline           int    // 0 (auto), 4 or 8.
 
-	// OuterDialContext opens only the physical HTTPS carrier socket. Optional;
-	// requires h2-connect or h2-post without Bond. Defaults to NSS; explicit
-	// builtin Go TLS is retained for legacy callers. Return a connected raw TCP
-	// socket with IP endpoints and honor the context. The SDK owns TLS, trust,
-	// original HTTP authority and closing any returned socket.
+	// ProtectSocket runs synchronously before connecting a physical TCP or
+	// UDP socket. The descriptor is borrowed. Return false to block the dial.
+	ProtectSocket func(fd int) bool
+	// OuterDialContext transfers ownership of a connected TCP or UDP socket
+	// to the SDK. Mutually exclusive with ProtectSocket. The host owns DNS.
 	OuterDialContext func(context.Context, string, string) (net.Conn, error)
 }
 
@@ -116,7 +125,11 @@ type Client struct {
 }
 
 func NewClient(config ClientConfig) (*Client, error) {
-	if config.RealityFile != "" && (config.Bond || config.BondDiscover || len(config.FallbackServers) != 0 || config.NodePinsFile != "" || config.CACertFile != "") {
+	return newClient(config, false)
+}
+
+func newClient(config ClientConfig, validateOnly bool) (*Client, error) {
+	if (config.Reality != nil || config.RealityFile != "") && (config.Bond || config.BondDiscover || len(config.FallbackServers) != 0 || config.NodePinsFile != "" || config.CACertFile != "") {
 		return nil, errors.New("REALITY requires one origin without CA, node pins or Bond")
 	}
 	// Native distributions use the same fail-closed default engine as the
@@ -129,32 +142,45 @@ func NewClient(config ClientConfig) (*Client, error) {
 			config.Transport = "h2-connect"
 		}
 	}
+	if config.ProtectSocket != nil {
+		if config.OuterDialContext != nil {
+			return nil, errors.New("only one carrier socket owner is allowed")
+		}
+		protect := config.ProtectSocket
+		d := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second, Control: func(_, _ string, raw syscall.RawConn) error {
+			ok := false
+			if err := raw.Control(func(fd uintptr) { ok = protect(int(fd)) }); err != nil {
+				return err
+			}
+			if !ok {
+				return ErrSocketProtection
+			}
+			return nil
+		}}
+		config.OuterDialContext = d.DialContext
+		if !buildinfo.NSSAvailable && config.Engine == "" && (config.TLSBackend == "" || config.TLSBackend == "auto") && config.BrowserProfile == "" && config.RealityFile == "" && config.Reality == nil {
+			config.TLSBackend = "go"
+		}
+	}
 	if config.OuterDialContext != nil {
-		if config.Bond || config.BondDiscover || config.NeckoBundle != "" || config.BrowserProfile != "" || config.QUICBackend != "" || config.H3Fallback != "" || config.QUICHandshakeTimeout != 0 ||
-			(config.Transport != "" && config.Transport != "h2-connect" && config.Transport != "h2-post") {
-			return nil, errors.New("custom outer dialer requires HTTP/2 without Bond, Necko bundle or QUIC options")
+		if config.Bond || config.BondDiscover || config.NeckoBundle != "" || config.Engine == "necko" {
+			return nil, errors.New("outer dialer cannot be used with Bond or Necko")
 		}
 		if config.Transport == "" {
 			config.Transport = "h2-connect"
 		}
 		switch config.Engine {
-		case "", "builtin":
-			if config.TLSBackend == "" || config.TLSBackend == "auto" {
-				config.TLSBackend = "nss"
+		case "", "builtin", "auto", "mozilla":
+			if config.TLSBackend == "go" && !buildinfo.MozillaOnly && config.Engine != "mozilla" {
+				config.Engine = "builtin"
+			} else {
+				if config.TLSBackend != "" && config.TLSBackend != "auto" && config.TLSBackend != "nss" {
+					return nil, errors.New("requested outer dialer TLS backend is unavailable")
+				}
+				config.Engine, config.TLSBackend = "mozilla", "nss"
 			}
-			if config.TLSBackend != "nss" && (buildinfo.MozillaOnly || config.TLSBackend != "go") {
-				return nil, errors.New("requested outer dialer TLS backend is unavailable")
-			}
-		case "auto", "mozilla":
-			if config.TLSBackend != "" && config.TLSBackend != "auto" && config.TLSBackend != "nss" {
-				return nil, errors.New("custom Mozilla outer dialer requires NSS TLS")
-			}
-			// Necko owns its sockets. A supplied socket dialer must select
-			// the NSS HTTP/2 backend instead of the managed Necko runtime.
-			config.Engine = "mozilla"
-			config.TLSBackend = "nss"
 		default:
-			return nil, errors.New("custom outer dialer requires NSS or explicit legacy builtin Go TLS")
+			return nil, errors.New("unknown outer dialer engine")
 		}
 	}
 	if err := stealth.ValidateTimingJitter(config.TimingJitter, config.AdaptivePadding); err != nil {
@@ -198,7 +224,7 @@ func NewClient(config ClientConfig) (*Client, error) {
 		}
 	}()
 	plan, err := transportengine.Resolve(transportengine.Config{
-		RealityFile: config.RealityFile, Engine: config.Engine, Transport: config.Transport, NeckoBundle: config.NeckoBundle,
+		Reality: config.Reality, RealityFile: config.RealityFile, Engine: config.Engine, Transport: config.Transport, NeckoBundle: config.NeckoBundle,
 		BrowserProfile:    config.BrowserProfile,
 		AutoNeckoExcluded: ((config.RequireProtocolNegotiation || config.Padding || config.AdaptivePadding) && !transportengine.NativeHTTPHeaders(config.Transport)),
 		TLSBackend:        config.TLSBackend, QUICBackend: config.QUICBackend,
@@ -251,6 +277,11 @@ func NewClient(config ClientConfig) (*Client, error) {
 	core.EnableUDP = config.EnableUDP
 	core.UDPStreaming = config.UDPStreaming
 	core.UDPMultiNode = config.UDPMultiNode
+	// Stop before discovery or managed backend startup. Deferred cleanup
+	// releases any local transport created by preflight.
+	if validateOnly {
+		return nil, nil
+	}
 	if config.Bond {
 		if config.BondDiscover {
 			err = core.EnableBondDiscovery(context.Background())

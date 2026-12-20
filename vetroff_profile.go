@@ -1,10 +1,13 @@
 package vetroff
 
 import (
+	"errors"
+	"strconv"
 	"time"
 
 	"github.com/SawaMEN/VetroffProxy/internal/contract"
 	"github.com/SawaMEN/VetroffProxy/internal/profile"
+	"github.com/SawaMEN/VetroffProxy/internal/reality"
 	"github.com/SawaMEN/VetroffProxy/internal/stealth"
 )
 
@@ -36,6 +39,7 @@ func ClientConfigFromLink(link string) (ClientConfig, error) {
 		pipeline = 8
 	}
 	return ClientConfig{
+		Reality: imported.Reality, BrowserProfile: imported.BrowserProfile,
 		RequireProtocolNegotiation: imported.ProtocolPolicy == contract.ProtocolStrict,
 		ServerURL:                  imported.Servers[0],
 		FallbackServers:            append([]string(nil), imported.Servers[1:]...),
@@ -73,4 +77,58 @@ func NewClientFromLink(link string) (*Client, error) {
 		return nil, err
 	}
 	return NewClient(config)
+}
+
+// ClientConfigToLink exports portable settings, excluding local resources and callbacks.
+func ClientConfigToLink(c ClientConfig) (string, error) {
+	if c.CACertFile != "" || c.NodePinsFile != "" || c.RealityFile != "" && c.Reality != nil {
+		return "", errors.New("conflicting or local trust settings cannot be exported")
+	}
+	if c.RealityFile != "" {
+		var err error
+		c.Reality, err = reality.ReadClientConfig(c.RealityFile)
+		if err != nil {
+			return "", reality.ErrConfig
+		}
+	}
+	if c.Reality != nil && (c.H3Fallback != "" && c.H3Fallback != "none" || c.NeckoBundle != "" || c.Engine != "" && c.Engine != "auto" && c.Engine != "mozilla" || c.QUICBackend == "quic-go") {
+		return "", reality.ErrConfig
+	}
+	cfg := profile.Config{
+		Servers: append([]string{c.ServerURL}, c.FallbackServers...), Username: c.Credentials.Username, Password: c.Credentials.Password,
+		Reality: c.Reality, BrowserProfile: c.BrowserProfile, Transport: c.Transport, TLSBackend: c.TLSBackend, SNI: c.ServerName, PinSHA256: c.SPKIPin, XHTTPPath: c.XHTTPPath, XHTTPHost: c.XHTTPHost,
+		Balance: c.Balance, Padding: c.Padding, AdaptivePadding: c.AdaptivePadding, ProbeKey: c.ProbeKey, AdaptiveFragmentation: c.AdaptiveFragmentation, TrafficShaping: c.TrafficShaping,
+		TimingJitter: stealth.FormatTimingJitter(c.TimingJitter), Bond: c.Bond, Discover: c.BondDiscover}
+	if cfg.BrowserProfile == "none" {
+		cfg.BrowserProfile = ""
+	}
+	if c.RequireProtocolNegotiation {
+		cfg.ProtocolPolicy = contract.ProtocolStrict
+	}
+	if c.BondPipeline != 0 {
+		cfg.Pipeline = strconv.Itoa(c.BondPipeline)
+	}
+	if c.ConnectTimeout != 0 {
+		cfg.ConnectTimeout = c.ConnectTimeout.String()
+	}
+	if c.FallbackAttemptTimeout != 0 {
+		cfg.AttemptTimeout = c.FallbackAttemptTimeout.String()
+	}
+	cfg.SelectVersion()
+	return profile.Encode(cfg)
+}
+
+// LinkQRCodePNG renders a validated link for a trusted local display.
+func LinkQRCodePNG(link string) ([]byte, error) { return profile.QRCodePNG(link) }
+
+// ValidateClientConfig checks local policy and the selected build without dialing.
+func ValidateClientConfig(cfg ClientConfig) error { _, err := newClient(cfg, true); return err }
+
+// ValidateClientLink checks the portable syntax and the local runtime.
+func ValidateClientLink(link string) error {
+	cfg, err := ClientConfigFromLink(link)
+	if err != nil {
+		return err
+	}
+	return ValidateClientConfig(cfg)
 }

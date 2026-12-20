@@ -13,13 +13,9 @@ import (
 func TestOuterDialerRejectsUnsupportedCarriers(t *testing.T) {
 	dial := (&net.Dialer{}).DialContext
 	for _, config := range []vetroff.ClientConfig{
-		{TLSBackend: "nss", Transport: "h3-connect"},
-		{TLSBackend: "nss", Transport: "xhttp-stream-one"},
 		{TLSBackend: "nss", Engine: "necko"},
 		{TLSBackend: "nss", Engine: "auto", NeckoBundle: "/explicit-bundle"},
 		{TLSBackend: "go", Engine: "mozilla"},
-		{TLSBackend: "go", Transport: "h3-post"},
-		{TLSBackend: "go", Transport: "wss"},
 		{TLSBackend: "go", Engine: "necko"},
 		{TLSBackend: "go", Bond: true},
 	} {

@@ -1,4 +1,4 @@
-//go:build !neqo || !cgo || !linux || !amd64
+//go:build !neqo || !cgo || !linux || (!amd64 && (!android || !arm64))
 
 package neqo
 
@@ -20,7 +20,7 @@ func ServeHTTP3(context.Context, net.PacketConn, *tls.Config, int, http.Handler)
 	return ErrUnavailable
 }
 
-func NewRealityTransport(*reality.Client, time.Duration, string) (Transport, error) {
+func NewRealityTransport(*reality.Client, time.Duration, string, DialFunc) (Transport, error) {
 	return nil, reality.ErrUnavailable
 }
 func ServeRealityHTTP3(context.Context, net.PacketConn, *reality.Server, int, http.Handler) error {

@@ -72,7 +72,7 @@ Bond, XHTTP, strict-policy и другие неподдерживаемые со
 В клиенте с поддержкой Mozilla укажите `--browser-profile firefox-162`.
 Полное имя `firefox-162.0.1` даёт те же настройки. В Go SDK задайте
 `ClientConfig.BrowserProfile = vetroff.BrowserProfileFirefox162`.
-Профиль выбирается локально и не записывается в ссылку `vetroff://`.
+Профиль можно выбрать локально или сохранить в [ссылке v2](REALITY.md#одна-ссылка-и-qr-для-vpn) через `share --browser-profile firefox-162`.
 Старое имя `firefox-158` по-прежнему поддерживается.
 
 | Транспорт | Что применяет клиент |

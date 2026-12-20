@@ -860,6 +860,10 @@ func DialTLSContext(ctx context.Context, network, addr string, config *tls.Confi
 	return DialTLSContextWithProfile(ctx, network, addr, config, "")
 }
 func DialTLSContextWithProfile(ctx context.Context, network, addr string, config *tls.Config, profile string) (net.Conn, error) {
+	return DialTLSContextWithDialer(ctx, network, addr, config, profile, nil)
+}
+
+func DialTLSContextWithDialer(ctx context.Context, network, addr string, config *tls.Config, profile string, dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
 	if config == nil {
 		return nil, errors.New("NSS TLS config is nil")
 	}
@@ -881,9 +885,18 @@ func DialTLSContextWithProfile(ctx context.Context, network, addr string, config
 	}
 	setup, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	raw, err := (&net.Dialer{KeepAlive: 30 * time.Second}).DialContext(setup, network, addr)
+	if dial == nil {
+		dial = (&net.Dialer{KeepAlive: 30 * time.Second}).DialContext
+	}
+	raw, err := dial(setup, network, addr)
 	if err != nil {
+		if raw != nil {
+			_ = raw.Close()
+		}
 		return nil, err
+	}
+	if raw == nil {
+		return nil, errors.New("NSS outer dialer returned a nil connection")
 	}
 	name := config.ServerName
 	if name == "" {

@@ -1,4 +1,4 @@
-//go:build neqo && cgo && linux && amd64
+//go:build neqo && cgo && linux && (amd64 || (android && arm64))
 
 package neqo
 
@@ -96,7 +96,15 @@ func (c *connection) run() {
 	setup, cancel := context.WithTimeout(c.ctx, c.owner.timeout)
 	defer cancel()
 	var err error
-	socket, err = (&net.Dialer{}).DialContext(setup, "udp", c.addr)
+	dial := c.owner.dial
+	if dial == nil {
+		dial = (&net.Dialer{}).DialContext
+	}
+	socket, err = dial(setup, "udp", c.addr)
+	if err == nil && (socket == nil || socket.LocalAddr() == nil || socket.RemoteAddr() == nil || socket.RemoteAddr().Network() != "udp") {
+		fatal = errors.New("Neqo requires a connected UDP socket")
+		return
+	}
 	if err != nil {
 		if c.ctx.Err() != nil {
 			fatal = c.ctx.Err()

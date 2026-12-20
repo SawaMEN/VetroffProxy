@@ -25,6 +25,7 @@ import (
 // Config is local client policy. It is not serialized into connection links.
 // Engine is builtin (default), auto, mozilla (NSS/Neqo) or necko (owned runtime).
 type Config struct {
+	Reality     *reality.ClientConfig
 	RealityFile string
 	NeckoBundle string
 	// AutoNeckoExcluded prevents selecting Necko for features that its runtime cannot enforce.
@@ -124,7 +125,10 @@ func Resolve(cfg Config) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	if cfg.RealityFile != "" {
+	if cfg.Reality != nil && cfg.RealityFile != "" {
+		return Plan{}, reality.ErrConfig
+	}
+	if cfg.Reality != nil || cfg.RealityFile != "" {
 		if cfg.Transport == "" {
 			cfg.Transport = "h2-connect"
 		}
@@ -328,11 +332,18 @@ func resolveMozillaTCPProfiles(cfg Config, nssVersion string) (Config, error) {
 // is installed before the final transport is used. The NSS/Neqo adapters
 // continue to enforce CA, SNI, SPKI, ALPN and request-before-fallback rules.
 func (p Plan) Apply(c *tunnel.Client, serverName, pin string) error {
-	if p.RealityFile != "" {
+	c.SetProfileStatus(p.Reality != nil || p.RealityFile != "", p.BrowserProfile, p.TLSClientProfile, p.HTTP2ReceiveProfile)
+	if p.Reality != nil || p.RealityFile != "" {
 		if serverName != "" || pin != "" {
 			return errors.New("REALITY identity comes exclusively from its client config")
 		}
-		cfg, err := reality.LoadClient(p.RealityFile)
+		var cfg *reality.Client
+		var err error
+		if p.Reality != nil {
+			cfg, err = p.Reality.Client()
+		} else {
+			cfg, err = reality.LoadClient(p.RealityFile)
+		}
 		if err != nil {
 			return err
 		}

@@ -51,6 +51,9 @@ type neckoProfileReport struct {
 // downgrade to the manual diagnostic configuration.
 func neckoProfileBlockers(cfg profile.Config) []string {
 	blockers := []string{"tls13-policy-unqualified", "android-vpn-unqualified"}
+	if cfg.Reality != nil || cfg.BrowserProfile != "" {
+		blockers = append(blockers, "native-profile-not-supported")
+	}
 	if cfg.SNI != "" {
 		blockers = append(blockers, "sni-not-supported-by-bridge")
 	}

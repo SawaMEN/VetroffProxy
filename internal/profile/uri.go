@@ -14,11 +14,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/SawaMEN/VetroffProxy/internal/authheader"
+	"github.com/SawaMEN/VetroffProxy/internal/browserprofile"
 	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
 	"github.com/SawaMEN/VetroffProxy/internal/cluster"
 	"github.com/SawaMEN/VetroffProxy/internal/contract"
 	"github.com/SawaMEN/VetroffProxy/internal/i18n"
 	"github.com/SawaMEN/VetroffProxy/internal/neqo"
+	"github.com/SawaMEN/VetroffProxy/internal/reality"
+	"github.com/SawaMEN/VetroffProxy/internal/safejson"
 	"github.com/SawaMEN/VetroffProxy/internal/stealth"
 	"github.com/SawaMEN/VetroffProxy/internal/tlsidentity"
 	"github.com/SawaMEN/VetroffProxy/internal/xhttp"
@@ -28,6 +31,9 @@ const Scheme = "vetroff"
 const MaxLinkBytes = 16 << 10
 
 type Config struct {
+	Security              string                  `json:"security,omitempty"`
+	Reality               *reality.ClientConfig   `json:"reality,omitempty"`
+	BrowserProfile        string                  `json:"browser_profile,omitempty"`
 	ProtocolPolicy        contract.ProtocolPolicy `json:"protocol_policy,omitempty"`
 	XHTTPPath             string                  `json:"xhttp_path,omitempty"`
 	XHTTPHost             string                  `json:"xhttp_host,omitempty"`
@@ -65,7 +71,7 @@ func (c *Config) normalize() error {
 	if c.ProtocolPolicy == contract.ProtocolDirect {
 		c.ProtocolPolicy = ""
 	}
-	if c.Version != 1 || len(c.Servers) < 1 || len(c.Servers) > 8 {
+	if (c.Version != 1 && c.Version != 2) || len(c.Servers) < 1 || len(c.Servers) > 8 {
 		return invalid()
 	}
 	if !authheader.ValidCredentials(c.Username, c.Password) || !utf8.ValidString(c.Password) {
@@ -110,10 +116,37 @@ func (c *Config) normalize() error {
 	if c.Encryption != "tls13" {
 		return invalid()
 	}
+	if c.Version == 1 {
+		if c.Security != "" || c.Reality != nil || c.BrowserProfile != "" {
+			return invalid()
+		}
+	} else {
+		switch c.Security {
+		case "tls":
+			if c.Reality != nil {
+				return invalid()
+			}
+		case "reality":
+			if c.Reality == nil || len(c.Servers) != 1 || c.Bond || c.Discover || c.SNI != "" || c.PinSHA256 != "" || c.Transport == "wss" || c.TLSBackend == "go" {
+				return invalid()
+			}
+			if _, err := c.Reality.Client(); err != nil {
+				return invalid()
+			}
+		default:
+			return invalid()
+		}
+		if c.BrowserProfile != "" {
+			if !browserprofile.IsFirefox(c.BrowserProfile) || c.Transport == "wss" || c.TLSBackend == "go" {
+				return invalid()
+			}
+			c.BrowserProfile = browserprofile.Canonical(c.BrowserProfile)
+		}
+	}
 	if buildinfo.MozillaOnly && c.TLSBackend == "go" {
 		return invalid()
 	}
-	if (c.Transport == "h3-post" || c.Transport == "h3-connect") && c.TLSBackend == "nss" && (!neqo.Available || !buildinfo.NSSAvailable) {
+	if c.Version == 1 && (c.Transport == "h3-post" || c.Transport == "h3-connect") && c.TLSBackend == "nss" && (!neqo.Available || !buildinfo.NSSAvailable) {
 		return invalid()
 	}
 	if c.TLSBackend != "auto" && c.TLSBackend != "go" && c.TLSBackend != "nss" {
@@ -168,6 +201,17 @@ func (c *Config) normalize() error {
 	}
 	return nil
 }
+
+// SelectVersion preserves v1 when a v2-only setting is not requested.
+func (c *Config) SelectVersion() {
+	c.Version, c.Security = 1, ""
+	if c.Reality != nil {
+		c.Version, c.Security = 2, "reality"
+	} else if c.BrowserProfile != "" {
+		c.Version, c.Security = 2, "tls"
+	}
+}
+
 func Encode(config Config) (string, error) {
 	if err := config.normalize(); err != nil {
 		return "", err
@@ -198,50 +242,25 @@ func Decode(link string) (Config, error) {
 	if err != nil || !utf8.Valid(data) {
 		return config, invalid()
 	}
-	if !uniqueFields(data) {
-		return config, invalid()
-	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&config); err != nil {
+	// Strict object parsing also checks duplicates inside the identity.
+	if safejson.Decode(bytes.NewReader(data), MaxLinkBytes, &config) != nil {
 		return Config{}, invalid()
 	}
-	if err := config.normalize(); err != nil {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(data, &fields) != nil {
+		return Config{}, invalid()
+	}
+	for _, k := range []string{"security", "reality", "browser_profile"} {
+		if v, ok := fields[k]; ok && (config.Version != 2 || bytes.Equal(v, []byte("null"))) {
+			return Config{}, invalid()
+		}
+	}
+	if config.normalize() != nil {
 		return Config{}, invalid()
 	}
 	return config, nil
 }
-func uniqueFields(data []byte) bool {
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	token, err := decoder.Token()
-	if err != nil || token != json.Delim('{') {
-		return false
-	}
-	seen := make(map[string]bool)
-	allowed := map[string]bool{"v": true, "servers": true, "username": true, "password": true, "tls": true, "transport": true, "xhttp_path": true, "xhttp_host": true, "sni": true, "pin_sha256": true, "encryption": true, "balance": true, "bond": true, "discover": true, "pipeline": true, "padding": true, "adaptive_padding": true, "adaptive_fragmentation": true, "traffic_shaping": true, "timing_jitter": true, "probe_key": true, "connect_timeout": true, "attempt_timeout": true}
-	allowed["protocol_policy"] = true
-	for decoder.More() {
-		token, err := decoder.Token()
-		if err != nil {
-			return false
-		}
-		key, ok := token.(string)
-		if !ok || seen[key] || !allowed[key] {
-			return false
-		}
-		seen[key] = true
-		var value json.RawMessage
-		if decoder.Decode(&value) != nil {
-			return false
-		}
-	}
-	token, err = decoder.Token()
-	if err != nil || token != json.Delim('}') {
-		return false
-	}
-	var extra any
-	return decoder.Decode(&extra) == io.EOF
-}
+
 func Read(reader io.Reader) (Config, error) {
 	data, err := io.ReadAll(io.LimitReader(reader, MaxLinkBytes+1))
 	if err != nil || len(data) > MaxLinkBytes {
