@@ -10,7 +10,6 @@ import (
 	"github.com/SawaMEN/VetroffProxy/internal/cluster"
 	"github.com/SawaMEN/VetroffProxy/internal/i18n"
 	"github.com/SawaMEN/VetroffProxy/internal/nodeperf"
-	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
 	"github.com/SawaMEN/VetroffProxy/internal/tlsidentity"
 	"github.com/SawaMEN/VetroffProxy/internal/xhttp"
 )
@@ -42,25 +41,6 @@ type identityPool struct {
 	// Set before Serve, immutable for the lifetime of the transport.
 	nodePolicies map[string]tlsidentity.Policy
 	entries      map[string]identityEntry
-}
-
-func makeTLStransport(backend string, config *tls.Config, receiveProfile, clientProfile string, custom ...contextDial) (tlsTransport, error) {
-	if backend == "nss" {
-		if len(custom) != 0 && custom[0] != nil {
-			return nsstls.NewTransportWithDialer(config, receiveProfile, clientProfile, custom[0])
-		}
-		return nsstls.NewTransportWithProfiles(config, receiveProfile, clientProfile)
-	}
-	if backend != "go" || compatibility.h2 == nil {
-		return nil, errors.New("unknown TLS backend")
-	}
-	goTransport, err := compatibility.h2(config, receiveProfile, custom...)
-	if err != nil {
-		// Preserve nil interface semantics on an invalid H2 profile:
-		// returning a typed nil *http.Transport as tlsTransport is non-nil.
-		return nil, err
-	}
-	return goTransport, nil
 }
 
 // SetServerIdentity applies only to the primary origin. Other origins keep

@@ -164,11 +164,12 @@ func (c *Client) NodeStatus() []nodeperf.Snapshot {
 	return c.nodeMetrics.Snapshot()
 }
 
-// TransportStatus returns aggregate, privacy-safe engine observations.
+// SetProfileStatus records the selected preset without connection secrets.
 func (c *Client) SetProfileStatus(isReality bool, browser, tls, h2 string) {
 	c.status.SetProfiles(isReality, browser, tls, h2)
 }
 
+// TransportStatus returns aggregate, privacy-safe engine observations.
 func (c *Client) TransportStatus() enginestatus.Snapshot {
 	return c.status.Snapshot()
 }
@@ -338,7 +339,6 @@ func (c *Client) ServeContext(ctx context.Context, listener net.Listener) error 
 	}
 }
 
-func (c *Client) handle(conn net.Conn) { c.handleContext(context.Background(), conn) }
 func (c *Client) handleContext(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
@@ -350,7 +350,7 @@ func (c *Client) handleContext(ctx context.Context, conn net.Conn) {
 	}
 	_ = conn.SetDeadline(time.Time{})
 	if command == 3 {
-		_ = target // RFC 1928 client association hint; source is verified using control peer.
+		// RFC 1928 supplies a hint. Verify the source using the control peer.
 		c.handleUDPAssociate(ctx, conn)
 		return
 	}
@@ -410,22 +410,6 @@ func (c *Client) handleContext(ctx context.Context, conn net.Conn) {
 	_ = conn.Close()
 	_ = writer.Close()
 	<-uploadDone
-}
-
-func socks5Handshake(conn net.Conn) (string, error) {
-	command, target, err := socks5Request(conn)
-	if err != nil {
-		return "", err
-	}
-	if command != 1 {
-		_ = socks5Reply(conn, 7)
-		return "", errors.New("only SOCKS CONNECT is supported")
-	}
-	return target, nil
-}
-
-func socks5Request(conn net.Conn) (byte, string, error) {
-	return socks5RequestAuth(conn, "", "")
 }
 
 func socks5RequestAuth(conn net.Conn, user, password string) (byte, string, error) {

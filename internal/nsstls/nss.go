@@ -43,11 +43,6 @@ import (
 	"unsafe"
 )
 
-type Transport interface {
-	http.RoundTripper
-	CloseIdleConnections()
-}
-
 var initOnce sync.Once
 var initError error
 
@@ -55,16 +50,6 @@ func initNSS() {
 	if code := C.ft_init(); code != 0 {
 		initError = fmt.Errorf(i18n.Text("NSS initialization failed: %d"), code)
 	}
-}
-
-func NewTransport(config *tls.Config) (Transport, error) {
-	return NewTransportWithProfile(config, "")
-}
-func NewTransportWithProfile(config *tls.Config, profile string) (Transport, error) {
-	return NewTransportWithProfiles(config, profile, "")
-}
-func NewTransportWithProfiles(config *tls.Config, profile, clientProfile string) (Transport, error) {
-	return NewTransportWithDialer(config, profile, clientProfile, nil)
 }
 
 // NewTransportWithDialer accepts a caller-owned TCP dial implementation.
@@ -854,15 +839,7 @@ func checkClientProfile(name string) error {
 	return nil
 }
 
-// DialTLSContext verifies TLS 1.3 and exactly the requested h2 or http/1.1 ALPN.
-// It is used by native WSS; it does not emulate the Firefox HTTP stack.
-func DialTLSContext(ctx context.Context, network, addr string, config *tls.Config) (net.Conn, error) {
-	return DialTLSContextWithProfile(ctx, network, addr, config, "")
-}
-func DialTLSContextWithProfile(ctx context.Context, network, addr string, config *tls.Config, profile string) (net.Conn, error) {
-	return DialTLSContextWithDialer(ctx, network, addr, config, profile, nil)
-}
-
+// DialTLSContextWithDialer verifies TLS 1.3 and the requested ALPN for WSS.
 func DialTLSContextWithDialer(ctx context.Context, network, addr string, config *tls.Config, profile string, dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
 	if config == nil {
 		return nil, errors.New("NSS TLS config is nil")

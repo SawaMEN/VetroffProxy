@@ -20,12 +20,7 @@ import (
 // serveListeners owns both listeners and treats an unexpected carrier failure
 // as a server failure. Cancellation interrupts active tunnels, then allows a
 // bounded period for handlers and accounting to finish before forcing close.
-func serveListeners(parent context.Context, server *http.Server, handler *tunnel.Server,
-	listener net.Listener, udp net.PacketConn, limit int) error {
-	return serveWithIdentity(parent, server, handler, listener, udp, limit, nil)
-}
-
-func serveWithIdentity(parent context.Context, server *http.Server, handler *tunnel.Server, listener net.Listener, udp net.PacketConn, limit int, cfg *reality.Server) error {
+func serveListeners(parent context.Context, server *http.Server, handler *tunnel.Server, listener net.Listener, udp net.PacketConn, limit int, cfg *reality.Server) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	defer listener.Close()
@@ -43,7 +38,7 @@ func serveWithIdentity(parent context.Context, server *http.Server, handler *tun
 	count := 1
 	config := server.TLSConfig.Clone()
 	if buildinfo.NSSAvailable {
-		serve, err := tunnel.PrepareMozillaTCPWithReality(ctx, server, listener, config, limit, cfg)
+		serve, err := tunnel.PrepareMozillaTCP(ctx, server, listener, config, limit, cfg)
 		if err != nil {
 			return err
 		}

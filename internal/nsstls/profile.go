@@ -1,6 +1,9 @@
 package nsstls
 
 import (
+	"crypto/tls"
+	"net/http"
+
 	"github.com/SawaMEN/VetroffProxy/internal/browserprofile"
 	"github.com/SawaMEN/VetroffProxy/internal/i18n"
 )
@@ -23,4 +26,17 @@ func ValidateClientProfile(name string) error {
 // preferences. Only the original runtime selects them implicitly.
 func SupportsFirefoxProfile(version string) bool {
 	return version == DefaultProfileNSSVersion || version == "3.135"
+}
+
+type Transport interface {
+	http.RoundTripper
+	CloseIdleConnections()
+}
+
+func NewTransport(config *tls.Config) (Transport, error) {
+	return NewTransportWithDialer(config, "", "", nil)
+}
+
+func NewTransportWithProfiles(config *tls.Config, profile, clientProfile string) (Transport, error) {
+	return NewTransportWithDialer(config, profile, clientProfile, nil)
 }

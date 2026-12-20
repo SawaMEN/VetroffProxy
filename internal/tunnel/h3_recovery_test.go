@@ -1,3 +1,5 @@
+//go:build !mozilla
+
 package tunnel
 
 import (

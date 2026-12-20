@@ -5,48 +5,30 @@ package nsstls
 import (
 	"context"
 	"crypto/tls"
-	"errors"
+	"net"
+
 	"github.com/SawaMEN/VetroffProxy/internal/h2profile"
 	"github.com/SawaMEN/VetroffProxy/internal/i18n"
 	"github.com/SawaMEN/VetroffProxy/internal/reality"
-	"net"
-	"net/http"
 )
 
-type Transport interface {
-	http.RoundTripper
-	CloseIdleConnections()
-}
+var errUnavailable = i18n.Error("NSS backend unavailable: build on Linux with CGO_ENABLED=1 and -tags nss (NSS/NSPR development packages required)")
 
-func NewTransport(*tls.Config) (Transport, error) {
-	return nil, errors.New(i18n.Text("NSS backend unavailable: build on Linux with CGO_ENABLED=1 and -tags nss (NSS/NSPR development packages required)"))
-}
-
-func DialTLSContext(context.Context, string, string, *tls.Config) (net.Conn, error) {
-	return nil, i18n.Error("NSS backend unavailable: build on Linux with CGO_ENABLED=1 and -tags nss (NSS/NSPR development packages required)")
-}
-
-func NewTransportWithProfile(config *tls.Config, profile string) (Transport, error) {
-	return NewTransportWithProfiles(config, profile, "")
-}
-func NewTransportWithProfiles(config *tls.Config, profile, clientProfile string) (Transport, error) {
-	return NewTransportWithDialer(config, profile, clientProfile, nil)
-}
-func NewTransportWithDialer(config *tls.Config, profile, clientProfile string, _ func(context.Context, string, string) (net.Conn, error)) (Transport, error) {
+func NewTransportWithDialer(_ *tls.Config, profile, clientProfile string, _ func(context.Context, string, string) (net.Conn, error)) (Transport, error) {
 	if err := h2profile.Validate(profile); err != nil {
 		return nil, err
 	}
 	if err := ValidateClientProfile(clientProfile); err != nil {
 		return nil, err
 	}
-	return NewTransport(config)
+	return nil, errUnavailable
 }
 
-func DialTLSContextWithProfile(ctx context.Context, network, addr string, config *tls.Config, profile string) (net.Conn, error) {
+func DialTLSContextWithDialer(_ context.Context, _, _ string, _ *tls.Config, profile string, _ func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
 	if err := ValidateClientProfile(profile); err != nil {
 		return nil, err
 	}
-	return DialTLSContext(ctx, network, addr, config)
+	return nil, errUnavailable
 }
 
 // AcceptTLSContext owns and closes raw when NSS is not available. Never fall
@@ -55,11 +37,11 @@ func AcceptTLSContext(_ context.Context, raw net.Conn, _ *tls.Certificate, _ []s
 	if raw != nil {
 		_ = raw.Close()
 	}
-	return nil, i18n.Error("NSS backend unavailable: build on Linux with CGO_ENABLED=1 and -tags nss (NSS/NSPR development packages required)")
+	return nil, errUnavailable
 }
 
 func ValidateServerCertificate(*tls.Certificate) error {
-	return i18n.Error("NSS backend unavailable: build on Linux with CGO_ENABLED=1 and -tags nss (NSS/NSPR development packages required)")
+	return errUnavailable
 }
 
 // ServerIdentity exists on non-native builds only to reject registration;
@@ -91,7 +73,3 @@ func BeginRealityQUIC(*reality.Client, *reality.Server) (*QUICScope, error) {
 }
 func (*QUICScope) Verified() bool { return false }
 func (*QUICScope) Close()         {}
-
-func DialTLSContextWithDialer(ctx context.Context, network, addr string, config *tls.Config, profile string, _ func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
-	return DialTLSContextWithProfile(ctx, network, addr, config, profile)
-}

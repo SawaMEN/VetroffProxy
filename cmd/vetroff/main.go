@@ -41,9 +41,9 @@ func defaultClientEngine() string {
 
 func tlsBackendHelp() string {
 	if buildinfo.MozillaOnly {
-		return "TLS backend: auto or nss"
+		return i18n.Text("TLS backend: auto or nss")
 	}
-	return i18n.Text("TLS backend: auto, go (legacy), or nss (native H3 requires Neqo or Necko)")
+	return i18n.Text("TLS backend: auto, go or nss")
 }
 
 func main() {
@@ -393,7 +393,7 @@ func main() {
 		if err := emitProcessEvent(*eventsJSON, ready); err != nil {
 			log.Fatal("process event output failed")
 		}
-		serveErr := serveWithIdentity(ctx, server, handler, listener, udp, *maxConnections, realityServer)
+		serveErr := serveListeners(ctx, server, handler, listener, udp, *maxConnections, realityServer)
 		outcome := "shutdown"
 		if serveErr != nil {
 			outcome = "serve_failed"
@@ -470,7 +470,7 @@ func main() {
 		browserProfile := fs.String("browser-profile", "", i18n.Text("Firefox 162.0.1 (firefox-162) or firefox-158 settings for H2, XHTTP or H3"))
 		engine := new(string)
 		if os.Args[1] == "client" {
-			fs.StringVar(engine, "engine", defaultClientEngine(), i18n.Text("local transport engine: auto (compatible Necko or NSS/Neqo; legacy Go on non-native builds), builtin, mozilla, necko"))
+			fs.StringVar(engine, "engine", defaultClientEngine(), i18n.Text("local transport engine: auto, builtin, mozilla or necko"))
 		}
 		nativeTransport := fs.String("transport", "h2-connect", i18n.Text("native transport: h2-connect, h2-post, h3-post, h3-connect, wss, xhttp-stream-one, xhttp-stream-up, xhttp-packet-up, or auto with --engine mozilla"))
 		tlsBackend := fs.String("tls-backend", "auto", tlsBackendHelp())
@@ -487,7 +487,7 @@ func main() {
 		quicDefault := "quic-go"
 		quicHelp := i18n.Text("QUIC client: quic-go or experimental neqo (h3-post or h3-connect only)")
 		if buildinfo.MozillaOnly {
-			quicDefault, quicHelp = "auto", "QUIC client: auto or neqo (h3-post or h3-connect only)"
+			quicDefault, quicHelp = "auto", i18n.Text("QUIC client: auto or neqo (h3-post or h3-connect only)")
 		}
 		*quicBackend = quicDefault
 		*h3Fallback = "none"

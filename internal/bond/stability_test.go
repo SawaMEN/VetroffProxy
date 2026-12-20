@@ -24,13 +24,13 @@ func TestStableAdaptiveExplorationSurvivesDuplexInterleaving(t *testing.T) {
 		for range 2 * adaptiveExploreEvery {
 			// Arrange that all old shared-counter multiples land on reads.
 			if c.next%2 == 1 {
-				_, done := c.reserveFor([]bool{false, false}, opRead, 0)
+				_, done := c.reserveForClass([]bool{false, false}, opRead, 0, trafficUnspecified)
 				done(time.Millisecond, false, 0)
 			}
-			index, done := c.reserveFor([]bool{false, false}, opWrite, chunkSize)
+			index, done := c.reserveForClass([]bool{false, false}, opWrite, chunkSize, trafficUnspecified)
 			explored = explored || index == 1
 			done(time.Millisecond, false, 0)
-			_, done = c.reserveFor([]bool{false, false}, opRead, 0)
+			_, done = c.reserveForClass([]bool{false, false}, opRead, 0, trafficUnspecified)
 			done(time.Millisecond, false, 0)
 		}
 		if !explored {

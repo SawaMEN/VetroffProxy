@@ -25,6 +25,8 @@ import (
 	"golang.org/x/net/http/httpguts"
 )
 
+var errDraining = errors.New("Neqo HTTP/3 connection draining before request creation")
+
 const (
 	maxOrigins  = 8
 	maxStreams  = 32

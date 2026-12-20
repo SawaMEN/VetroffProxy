@@ -47,11 +47,6 @@ func VerifyBundle(directory string) (string, error) {
 	return verifyBundlePlatform(directory, runtime.GOOS+"-"+runtime.GOARCH)
 }
 
-// Integrity validation is independent of the host's ability to execute Gecko.
-func verifyBundle(directory string) (string, error) {
-	return verifyBundlePlatform(directory, "linux-amd64")
-}
-
 func verifyBundlePlatform(directory, platform string) (string, error) {
 	invalid := errors.New("incompatible or damaged Firefox bundle")
 	absolute, e := filepath.Abs(directory)

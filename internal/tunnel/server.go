@@ -470,15 +470,10 @@ type nativeTLSState interface {
 // PrepareMozillaTCP configures the one shared HTTP/2 server before starting
 // goroutines. NSS alone performs TCP TLS handshakes; authenticated ALPN
 // dispatches to H2 ServeConn or the H1 server on an already secure connection.
-// The returned function takes ownership of listener; invoke it exactly once.
+// Pass a nil REALITY identity for PKI. The returned function owns the listener.
+// Invoke it exactly once.
 // A preparation error leaves ownership of listener with the caller.
-func PrepareMozillaTCP(parent context.Context, server *http.Server, listener net.Listener, config *tls.Config, limit int) (func() error, error) {
-	return PrepareMozillaTCPWithReality(parent, server, listener, config, limit, nil)
-}
-
-// PrepareMozillaTCPWithReality selects explicit, mutually exclusive server
-// identities before accepting connections. A nil identity selects PKI.
-func PrepareMozillaTCPWithReality(parent context.Context, server *http.Server, listener net.Listener, config *tls.Config, limit int, cfg *reality.Server) (func() error, error) {
+func PrepareMozillaTCP(parent context.Context, server *http.Server, listener net.Listener, config *tls.Config, limit int, cfg *reality.Server) (func() error, error) {
 	if !buildinfo.NSSAvailable {
 		return nil, errors.New("Mozilla NSS server backend is unavailable")
 	}

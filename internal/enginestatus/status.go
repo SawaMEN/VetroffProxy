@@ -5,6 +5,8 @@ package enginestatus
 import (
 	"sync"
 	"time"
+
+	"github.com/SawaMEN/VetroffProxy/internal/browserprofile"
 )
 
 // Snapshot is a thread-safe copy. A selected route does not mean an HTTP
@@ -45,7 +47,7 @@ type Recorder struct {
 func New() *Recorder {
 	return &Recorder{s: Snapshot{
 		Security: "tls", Schema: 1, Engine: "builtin", Transport: "h2-connect",
-		TLSBackend: "auto", QUICBackend: "quic-go",
+		TLSBackend: "auto", QUICBackend: "none",
 		H3Fallback: "none", State: "configured",
 	}}
 }
@@ -59,9 +61,8 @@ func (r *Recorder) SetProfiles(isReality bool, browser, tls, h2 string) {
 		r.s.Security = "reality"
 	}
 	name := func(s string) string {
-		switch s {
-		case "firefox-162", "firefox-158":
-			return s
+		if browserprofile.IsFirefox(s) {
+			return browserprofile.Canonical(s)
 		}
 		return ""
 	}
@@ -82,7 +83,11 @@ func (r *Recorder) Configure(engine, transport, tlsBackend, quicBackend, fallbac
 	if tlsBackend == "" {
 		tlsBackend = "auto"
 	}
-	if quicBackend == "" {
+	// A default QUIC option on a TCP carrier does not select a QUIC stack.
+	// Necko reports ownership of the entire runtime separately.
+	if transport != "h3-connect" && transport != "h3-post" && quicBackend != "necko" {
+		quicBackend = "none"
+	} else if quicBackend == "" {
 		quicBackend = "quic-go"
 	}
 	if fallback == "" {

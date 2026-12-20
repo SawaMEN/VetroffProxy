@@ -40,7 +40,7 @@ func BenchmarkBondPathSelection(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				_, finish := c.reserveFor([]bool{false, false}, opWrite, chunkSize)
+				_, finish := c.reserveForClass([]bool{false, false}, opWrite, chunkSize, trafficUnspecified)
 				finish(40*time.Millisecond, false, chunkSize)
 			}
 		})
@@ -69,7 +69,7 @@ func BenchmarkBondSkewAndQueue(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				_, done := c.reserveFor([]bool{false, false}, opWrite, chunkSize)
+				_, done := c.reserveForClass([]bool{false, false}, opWrite, chunkSize, trafficUnspecified)
 				done(20*time.Millisecond, false, chunkSize)
 			}
 		})

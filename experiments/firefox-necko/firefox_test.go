@@ -241,10 +241,12 @@ func TestGeckoTrustBeforeCredentials(t *testing.T) {
 			t.Run(mode+"/"+fault, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
-				certificate, ca := testCertificate(t)
+				var certificate tls.Certificate
+				var ca []byte
 				if fault == "wrong-hostname" {
 					certificate, ca = testCertificate(t, "other.invalid")
 				} else {
+					certificate, _ = testCertificate(t)
 					_, ca = testCertificate(t)
 				}
 				var requests atomic.Int32

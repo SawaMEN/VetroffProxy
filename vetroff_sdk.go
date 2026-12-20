@@ -177,7 +177,7 @@ func (s *Server) ServeHTTPSContext(ctx context.Context, listener net.Listener, c
 		IdleTimeout:       90 * time.Second,
 		MaxHeaderBytes:    32 << 10,
 	}
-	serve, err := tunnel.PrepareMozillaTCPWithReality(ctx, server, listener, tlsConfig.Clone(), config.MaxConnections, cfg)
+	serve, err := tunnel.PrepareMozillaTCP(ctx, server, listener, tlsConfig.Clone(), config.MaxConnections, cfg)
 	if err != nil {
 		return err
 	}

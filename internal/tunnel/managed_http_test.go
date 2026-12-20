@@ -28,7 +28,7 @@ func (f *managedHTTPFixture) RoundTrip(r *http.Request) (*http.Response, error) 
 }
 func installManagedHTTPFixture(t *testing.T, c *Client, mode string) *managedHTTPFixture {
 	t.Helper()
-	base, err := makeTLStransport("go", c.tlsConfig, "", "")
+	base, err := makeTLStransport("go", c.tlsConfig, "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

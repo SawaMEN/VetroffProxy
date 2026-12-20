@@ -353,9 +353,6 @@ func sendPacketsWindow(c *carrier, ctx context.Context, rt http.RoundTripper, u 
 	}
 }
 
-// Hide the concrete bytes.Reader type from NewRequest so GetBody stays nil.
-type packetBody struct{ *bytes.Reader }
-
 // Close synchronizes with any outstanding body read, including a transport
 // which returns an early response. No stale writer may read a reused buffer.
 type ownedPacketBody struct {

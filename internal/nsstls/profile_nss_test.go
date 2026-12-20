@@ -67,7 +67,7 @@ func TestClientProfileActualClientHelloAndSocketIsolation(t *testing.T) {
 		defer cancel()
 		// Capture only the outgoing ClientHello; the fixture intentionally
 		// closes before the server handshake. No application bytes are sent.
-		c, e := DialTLSContextWithProfile(ctx, "tcp", l.Addr().String(), &tls.Config{ServerName: "fixture.invalid", NextProtos: []string{protocol}}, profile)
+		c, e := DialTLSContextWithDialer(ctx, "tcp", l.Addr().String(), &tls.Config{ServerName: "fixture.invalid", NextProtos: []string{protocol}}, profile, nil)
 		if e == nil {
 			c.Close()
 			t.Fatal("capture-only listener completed handshake")

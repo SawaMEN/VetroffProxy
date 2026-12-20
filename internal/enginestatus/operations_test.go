@@ -98,3 +98,28 @@ func TestStatusNeverRetainsArbitraryLabels(t *testing.T) {
 	absent.FinishOperation(absent.BeginOperation(TCPSetup), Success)
 	absent.Reject(SDKCapacity)
 }
+
+func TestTransportStatusReportsSelectedBackend(t *testing.T) {
+	r := New()
+	if r.Snapshot().QUICBackend != "none" {
+		t.Fatal("initial H2 status reports a QUIC backend")
+	}
+	for _, tc := range []struct{ engine, mode, backend, want string }{
+		{"mozilla", "h3-connect", "neqo", "neqo"},
+		{"mozilla", "h2-connect", "", "none"},
+		{"builtin", "h3-post", "", "quic-go"},
+		{"builtin", "h2-post", "quic-go", "none"},
+		{"mozilla", "xhttp-stream-up", "auto", "none"},
+		{"necko", "h2-connect", "necko", "necko"},
+	} {
+		r.Configure(tc.engine, tc.mode, "", tc.backend, "")
+		if got := r.Snapshot().QUICBackend; got != tc.want {
+			t.Errorf("%s %s reported %q, want %q", tc.engine, tc.mode, got, tc.want)
+		}
+	}
+	r.SetProfiles(true, "firefox-162.0.1", "untrusted", "firefox-158")
+	s := r.Snapshot()
+	if s.BrowserProfile != "firefox-162" || s.TLSClientProfile != "" || s.HTTP2ReceiveProfile != "firefox-158" {
+		t.Fatal("profile identifiers were not sanitized")
+	}
+}

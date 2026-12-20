@@ -83,10 +83,6 @@ func (c *Client) EnableBond() error {
 	c.bondClient = &bond.Client{RetryableH3: retryableBondH3, Endpoints: append([]*url.URL{c.ServerURL}, c.fallbackServers...), Transport: c.transport, Username: c.Username, Password: c.Password, AttemptTimeout: c.FallbackAttemptTimeout, SetupTimeout: c.ConnectTimeout, Pipeline: c.BondPipeline, PersistentLanes: c.BondLanes, Adaptive: c.BondAdaptive, AutoTune: c.BondAutoTune, TrafficMode: c.BondTraffic}
 	return nil
 }
-func (c *Client) handleBond(conn net.Conn, target string) {
-	c.handleBondContext(context.Background(), conn, target)
-}
-
 func (c *Client) handleBondContext(ctx context.Context, conn net.Conn, target string) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

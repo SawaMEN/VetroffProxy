@@ -171,7 +171,7 @@ func TestConfigureMozillaTransportAtomic(t *testing.T) {
 }
 
 func TestUnknownTLSBackendDoesNotSelectGo(t *testing.T) {
-	transport, err := makeTLStransport("unknown", &tls.Config{}, "", "")
+	transport, err := makeTLStransport("unknown", &tls.Config{}, "", "", nil)
 	if err == nil || transport != nil {
 		t.Fatal("unknown backend selected a TLS transport")
 	}

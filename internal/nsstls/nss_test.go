@@ -119,7 +119,7 @@ func TestNilTLSConfigRejectsWithoutPanic(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	conn, err := DialTLSContextWithProfile(ctx, "tcp", "127.0.0.1:1", nil, "")
+	conn, err := DialTLSContextWithDialer(ctx, "tcp", "127.0.0.1:1", nil, "", nil)
 	if err == nil || conn != nil {
 		t.Fatalf("nil NSS dial TLS config accepted: %v", err)
 	}
@@ -149,8 +149,8 @@ func TestNSSHTTP2RejectsIncompatibleALPNAndTLSVersions(t *testing.T) {
 func TestNSSDialRejectsTLS12OnlyBeforeNetworkIO(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	conn, err := DialTLSContextWithProfile(ctx, "tcp", "127.0.0.1:1",
-		&tls.Config{MaxVersion: tls.VersionTLS12}, "")
+	conn, err := DialTLSContextWithDialer(ctx, "tcp", "127.0.0.1:1",
+		&tls.Config{MaxVersion: tls.VersionTLS12}, "", nil)
 	if err == nil || conn != nil {
 		t.Fatalf("unsupported NSS 1.2-only connection accepted: %v", err)
 	}
@@ -172,7 +172,7 @@ func TestNSSRejectsUnsupportedMutualTLSConfiguration(t *testing.T) {
 			t.Fatal("NSS accepted ignored client certificate policy")
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		conn, err := DialTLSContextWithProfile(ctx, "tcp", "127.0.0.1:1", config, "")
+		conn, err := DialTLSContextWithDialer(ctx, "tcp", "127.0.0.1:1", config, "", nil)
 		cancel()
 		if err == nil || conn != nil {
 			t.Fatal("NSS direct dial accepted unsupported mTLS client certificate")
@@ -193,7 +193,7 @@ func TestNSSVerifierHonorsTLSConfigTime(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	conn, err := DialTLSContextWithProfile(ctx, "tcp", server.Listener.Addr().String(), config, "")
+	conn, err := DialTLSContextWithDialer(ctx, "tcp", server.Listener.Addr().String(), config, "", nil)
 	if err == nil || conn != nil {
 		if err == nil && conn != nil {
 			conn.Close()

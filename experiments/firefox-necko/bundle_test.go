@@ -56,14 +56,14 @@ func testBundlePlatform(t *testing.T, platform string) string {
 }
 func TestBundleRejectsCorruptionLinksAndIncompatibleHelper(t *testing.T) {
 	root := testBundle(t)
-	if _, e := verifyBundle(root); e != nil {
+	if _, e := verifyBundlePlatform(root, "linux-amd64"); e != nil {
 		t.Fatal(e)
 	}
 	for _, name := range []string{"runtime/xpcshell", "runtime/libxul.so", "source-lock.json"} {
 		t.Run(name, func(t *testing.T) {
 			root := testBundle(t)
 			os.WriteFile(filepath.Join(root, name), []byte("tampered"), 0600)
-			if _, e := verifyBundle(root); e == nil {
+			if _, e := verifyBundlePlatform(root, "linux-amd64"); e == nil {
 				t.Fatal("accepted tampered bundle")
 			}
 		})
@@ -97,7 +97,7 @@ func TestBundleRejectsCorruptionLinksAndIncompatibleHelper(t *testing.T) {
 				data, _ = json.Marshal(m)
 				os.WriteFile(filepath.Join(root, "manifest.json"), data, 0600)
 			}
-			if _, e := verifyBundle(root); e == nil {
+			if _, e := verifyBundlePlatform(root, "linux-amd64"); e == nil {
 				t.Fatal("accepted incompatible bundle")
 			}
 		})
@@ -121,7 +121,7 @@ func TestBundleResolvesVersionPointerBeforeExecution(t *testing.T) {
 	if e := os.Symlink(first, pointer); e != nil {
 		t.Fatal(e)
 	}
-	verified, e := verifyBundle(pointer)
+	verified, e := verifyBundlePlatform(pointer, "linux-amd64")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -225,7 +225,7 @@ func TestBundleRejectsAmbiguousManifestAndRehashedSource(t *testing.T) {
 			if err := os.WriteFile(manifest, data, 0600); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := verifyBundle(root); err == nil {
+			if _, err := verifyBundlePlatform(root, "linux-amd64"); err == nil {
 				t.Fatal("accepted ambiguous or source-mismatched bundle")
 			}
 		})
@@ -256,7 +256,7 @@ func TestBundlePreservesCaseSensitiveFileNames(t *testing.T) {
 	if err := os.WriteFile(manifest, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := verifyBundle(root); err != nil {
+	if _, err := verifyBundlePlatform(root, "linux-amd64"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -330,7 +330,7 @@ func TestBundleRejectsRehashedProvenanceAndPrivilegedModes(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err := verifyBundle(root); err == nil {
+			if _, err := verifyBundlePlatform(root, "linux-amd64"); err == nil {
 				t.Fatal("accepted invalid provenance or privileged mode")
 			}
 		})

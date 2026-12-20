@@ -47,9 +47,6 @@ type Config struct {
 // A Mozilla plan requires native NSS and uses Neqo only when compiled in.
 type Plan struct{ Config }
 
-// Resolve keeps the historical CLI/SDK defaults for builtin mode. Mozilla
-// mode selects Neqo/H3 when available, otherwise NSS/H2 for an automatic
-// transport. It never substitutes Go TLS or quic-go for Mozilla explicitly.
 // DefaultNeckoBundle discovers a colocated runtime without trusting its contents.
 // The full manifest and hashes are verified by Apply before using the runtime.
 func DefaultNeckoBundle() string {
@@ -78,11 +75,10 @@ func isH3(mode string) bool { return mode == "h3-connect" || mode == "h3-post" }
 // preferences apply to PKI and REALITY without changing either trust model.
 func resolveBrowserProfile(cfg Config) (Config, error) {
 	cfg.BrowserProfile = browserprofile.Canonical(cfg.BrowserProfile)
-	switch cfg.BrowserProfile {
-	case "", "none":
+	if cfg.BrowserProfile == "" || cfg.BrowserProfile == "none" {
 		return cfg, nil
-	case BrowserFirefox162, BrowserFirefox158:
-	default:
+	}
+	if !browserprofile.IsFirefox(cfg.BrowserProfile) {
 		return Config{}, errors.New("unknown browser profile; supported: firefox-162, firefox-158")
 	}
 	if cfg.NeckoBundle != "" || (cfg.Engine != "" && cfg.Engine != "builtin" && cfg.Engine != "auto" && cfg.Engine != "mozilla") ||
@@ -120,6 +116,7 @@ func (p Plan) profiles() tunnel.MozillaProfiles {
 	return profiles
 }
 
+// Resolve selects a transport supported by the build and the requested policy.
 func Resolve(cfg Config) (Plan, error) {
 	cfg, err := resolveBrowserProfile(cfg)
 	if err != nil {
@@ -177,7 +174,7 @@ func Resolve(cfg Config) (Plan, error) {
 				return Plan{}, errors.New("builtin transport requires NSS")
 			}
 			cfg.TLSBackend = "nss"
-			if cfg.Transport == "h3-post" || cfg.Transport == "h3-connect" {
+			if isH3(cfg.Transport) {
 				if cfg.QUICBackend != "" && cfg.QUICBackend != "auto" && cfg.QUICBackend != "neqo" {
 					return Plan{}, errors.New("builtin HTTP/3 requires Neqo")
 				}
@@ -192,7 +189,7 @@ func Resolve(cfg Config) (Plan, error) {
 			cfg.NeckoBundle = DefaultNeckoBundle()
 		}
 		compatible := !cfg.AutoNeckoExcluded &&
-			(cfg.Transport == "" || cfg.Transport == "auto" || cfg.Transport == "h2-connect" || cfg.Transport == "h3-connect" || cfg.Transport == "h2-post" || cfg.Transport == "h3-post" || xhttp.IsMode(cfg.Transport)) &&
+			(cfg.Transport == "" || cfg.Transport == "auto" || cfg.Transport == "h2-connect" || cfg.Transport == "h2-post" || isH3(cfg.Transport) || xhttp.IsMode(cfg.Transport)) &&
 			(cfg.TLSBackend == "" || cfg.TLSBackend == "auto") &&
 			(cfg.QUICBackend == "" || cfg.QUICBackend == "auto") &&
 			(cfg.H3Fallback == "" || cfg.H3Fallback == "none") &&
@@ -205,10 +202,8 @@ func Resolve(cfg Config) (Plan, error) {
 			return Resolve(cfg)
 		}
 		cfg.NeckoBundle = ""
-		// Do not silently substitute Go QUIC when the native Mozilla H3
-		// bridge is unavailable. Explicit legacy selection and non-native
-		// builds remain supported during migration.
-		h3 := cfg.Transport == "h3-post" || cfg.Transport == "h3-connect"
+		// Native selection must fail closed when Neqo is unavailable.
+		h3 := isH3(cfg.Transport)
 		if buildinfo.MozillaOnly || buildinfo.NSSAvailable && cfg.TLSBackend != "go" &&
 			(!h3 || cfg.QUICBackend == "" || cfg.QUICBackend == "auto" || cfg.QUICBackend == "neqo") {
 			cfg.Engine = "mozilla"
@@ -223,7 +218,7 @@ func Resolve(cfg Config) (Plan, error) {
 		if cfg.Transport == "" || cfg.Transport == "auto" {
 			cfg.Transport = "h2-connect"
 		}
-		if cfg.Transport != "h2-connect" && cfg.Transport != "h3-connect" && cfg.Transport != "h2-post" && cfg.Transport != "h3-post" && !xhttp.IsMode(cfg.Transport) {
+		if cfg.Transport != "h2-connect" && cfg.Transport != "h2-post" && !isH3(cfg.Transport) && !xhttp.IsMode(cfg.Transport) {
 			return Plan{}, errors.New("Necko requires H2/H3 CONNECT, H2/H3 POST or an XHTTP transport")
 		}
 		if (cfg.TLSBackend != "" && cfg.TLSBackend != "auto") || (cfg.QUICBackend != "" && cfg.QUICBackend != "auto") || (cfg.H3Fallback != "" && cfg.H3Fallback != "none") || cfg.QUICHandshakeTimeout != 0 {
@@ -258,7 +253,7 @@ func resolveMozilla(cfg Config) (Plan, error) {
 		}
 	}
 
-	if cfg.Transport == "h3-post" || cfg.Transport == "h3-connect" {
+	if isH3(cfg.Transport) {
 		if !neqo.Available {
 			return Plan{}, fmt.Errorf("Mozilla HTTP/3 requires the experimental Neqo build (Linux amd64, -tags nss,neqo): %w", neqo.ErrUnavailable)
 		}
@@ -384,7 +379,7 @@ func (p Plan) Apply(c *tunnel.Client, serverName, pin string) error {
 		if p.TLSBackend != "" && p.TLSBackend != "auto" && p.TLSBackend != "nss" {
 			return errors.New("Mozilla transport requires NSS TLS")
 		}
-		if p.QUICBackend == "neqo" && p.Transport != "h3-connect" && p.Transport != "h3-post" {
+		if p.QUICBackend == "neqo" && !isH3(p.Transport) {
 			return errors.New("Neqo requires h3-post or h3-connect")
 		}
 		if err := c.ConfigureMozillaProfiles(p.Transport, serverName, pin, p.profiles(), p.H3Fallback == "h2", p.QUICHandshakeTimeout); err != nil {

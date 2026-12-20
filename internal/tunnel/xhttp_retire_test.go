@@ -35,7 +35,7 @@ func TestXHTTPIdleCloseRetiresPendingDial(t *testing.T) {
 			defer s.Close()
 			roots := x509.NewCertPool()
 			roots.AddCert(s.Certificate())
-			transport, err := newXHTTPTransport(mode, "go", &tls.Config{RootCAs: roots}, "", xhttp.Settings{}, "", "")
+			transport, err := newXHTTPTransport(mode, "go", &tls.Config{RootCAs: roots}, "", xhttp.Settings{}, "", "", nil)
 			if err != nil {
 				t.Fatal(err)
 			}

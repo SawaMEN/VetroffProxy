@@ -2,9 +2,7 @@ package tunnel
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
-	"net"
 	"net/http"
 	"net/url"
 	"sync"
@@ -15,32 +13,7 @@ import (
 	"github.com/SawaMEN/VetroffProxy/internal/neqo"
 )
 
-// These optional entry points remain nil in Mozilla-only binaries.
-var compatibility struct {
-	h2    func(*tls.Config, string, ...contextDial) (*http.Transport, error)
-	h3    func(string, *tls.Config, quicSettings, contextDial) tlsTransport
-	serve func(*Server, context.Context, net.PacketConn, *tls.Config, int) error
-	retry func(error) bool
-}
-
-func retryableBondH3(err error) bool {
-	return neqo.RetryableReset(err) || (compatibility.retry != nil && compatibility.retry(err))
-}
-
 func isH3Transport(mode string) bool { return mode == "h3-post" || mode == "h3-connect" }
-
-// ServeHTTP3 uses the same authorization, destination policy and tunnel limits
-// as TCP. A native failure never selects a different TLS implementation.
-// The caller owns packetConn and must keep it open until cancellation.
-func (s *Server) ServeHTTP3(ctx context.Context, packetConn net.PacketConn, config *tls.Config, maxConnections int) error {
-	if neqo.Available {
-		return neqo.ServeHTTP3(ctx, packetConn, config, maxConnections, s)
-	}
-	if compatibility.serve == nil {
-		return neqo.ErrUnavailable
-	}
-	return compatibility.serve(s, ctx, packetConn, config, maxConnections)
-}
 
 type quicSettings struct {
 	profile  string

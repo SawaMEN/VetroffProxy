@@ -100,7 +100,7 @@ func TestServerCertificateReloadAndShutdownH2H3(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- serveListeners(ctx, server, handler, tcp, udp, 16) }()
+	go func() { done <- serveListeners(ctx, server, handler, tcp, udp, 16, nil) }()
 	h1Protocols := new(http.Protocols)
 	h1Protocols.SetHTTP1(true)
 	// Each request uses a fresh transport, disabling resumption and connection
@@ -246,7 +246,7 @@ func TestMozillaServerNativeCarriers(t *testing.T) {
 		}
 		modes = append(modes, "h3-post", "h3-connect")
 	}
-	go func() { done <- serveListeners(ctx, server, handler, listener, udp, 32) }()
+	go func() { done <- serveListeners(ctx, server, handler, listener, udp, 32, nil) }()
 	defer func() {
 		cancel()
 		select {
@@ -368,7 +368,7 @@ func TestMozillaServerLimitsIncompleteHandshakes(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- serveListeners(ctx, server, handler, observed, nil, 1) }()
+	go func() { done <- serveListeners(ctx, server, handler, observed, nil, 1, nil) }()
 	open := func() net.Conn {
 		t.Helper()
 		c, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second)

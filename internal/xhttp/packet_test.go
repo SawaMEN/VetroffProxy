@@ -230,7 +230,7 @@ func TestPacketLengthWithoutAutomaticReplay(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(""))}, nil
 	})
-	resp, err := sendRequestAt(context.Background(), transport, dest, "POST", packetBody{bytes.NewReader([]byte("abc"))}, "token", "", false, Path)
+	resp, err := sendRequestAt(context.Background(), transport, dest, "POST", &ownedPacketBody{reader: bytes.NewReader([]byte("abc"))}, "token", "", false, Path)
 	if err != nil {
 		t.Fatal(err)
 	}

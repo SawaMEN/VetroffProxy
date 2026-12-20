@@ -71,17 +71,6 @@ type Client struct {
 	adaptiveNext [2]uint64 // Independent upload/download exploration clocks.
 }
 
-func (c *Client) reserve(tried []bool) (int, func(time.Duration, bool)) {
-	index, complete := c.reserveFor(tried, opOpen, 0)
-	return index, func(elapsed time.Duration, failed bool) { complete(elapsed, failed, 0) }
-}
-
-// reserveFor schedules the specific Bond data operation; the builtin wrapper
-// above preserves control-plane callers and existing tests.
-func (c *Client) reserveFor(tried []bool, op byte, payloadBytes int) (int, func(time.Duration, bool, int)) {
-	return c.reserveForClass(tried, op, payloadBytes, trafficUnspecified)
-}
-
 func (c *Client) reserveForClass(tried []bool, op byte, payloadBytes int, priority trafficClass) (int, func(time.Duration, bool, int)) {
 	c.mu.Lock()
 	if len(c.paths) != len(c.Endpoints) {

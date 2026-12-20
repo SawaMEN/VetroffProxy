@@ -45,7 +45,7 @@ func TestH3ClassicCONNECTWire(t *testing.T) {
 	go func() { _ = server.Serve(udp) }()
 	roots := x509.NewCertPool()
 	roots.AddCert(tcp.Certificate())
-	transport, err := makeNativeTransport("h3-connect", "go", &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13}, "", xhttp.Settings{}, "", "", quicSettings{})
+	transport, err := makeNativeTransport("h3-connect", "go", &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13}, "", xhttp.Settings{}, "", "", quicSettings{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

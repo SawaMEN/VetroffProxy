@@ -138,7 +138,7 @@ func (c *Client) ConfigureMozillaProfiles(mode, serverName, pin string, profiles
 	return nil
 }
 
-func makeNativeTransport(mode, backend string, config *tls.Config, auth string, settings xhttp.Settings, receiveProfile, clientProfile string, quic quicSettings, custom ...contextDial) (tlsTransport, error) {
+func makeNativeTransport(mode, backend string, config *tls.Config, auth string, settings xhttp.Settings, receiveProfile, clientProfile string, quic quicSettings, dial contextDial) (tlsTransport, error) {
 	if buildinfo.MozillaOnly && backend != "nss" {
 		return nil, errors.New("Mozilla build requires NSS")
 	}
@@ -149,17 +149,13 @@ func makeNativeTransport(mode, backend string, config *tls.Config, auth string, 
 		return nil, i18n.Error("TLS client profile requires NSS")
 	}
 
-	var dial contextDial
-	if len(custom) > 0 {
-		dial = custom[0]
-	}
 	if (quic.fallback || quic.timeout != 0) && !isH3Transport(mode) {
 		return nil, errors.New("QUIC options require an HTTP/3 transport")
 	}
 	if quic.backend == "neqo" && !isH3Transport(mode) {
 		return nil, errors.New("Neqo requires h3-post or h3-connect")
 	}
-	if mode == "xhttp-stream-one" || mode == "xhttp-stream-up" || mode == "xhttp-packet-up" {
+	if xhttp.IsMode(mode) {
 		return newXHTTPTransport(mode, backend, config, auth, settings, receiveProfile, clientProfile, dial)
 	}
 	if receiveProfile != "" && (mode == "wss" || isH3Transport(mode)) {
@@ -169,48 +165,12 @@ func makeNativeTransport(mode, backend string, config *tls.Config, auth string, 
 		return nil, xhttp.ErrSettings
 	}
 	if isH3Transport(mode) {
-		if quic.backend == "neqo" {
-			if backend != "nss" || clientProfile != "" {
-				return nil, errors.New("Neqo requires NSS and cannot use the TCP Firefox TLS profile")
-			}
-			timeout := quic.timeout
-			if timeout == 0 {
-				timeout = 2 * time.Second
-			}
-			transport, err := neqo.NewTransport(neqo.Config{DialContext: dial, TLS: config, HandshakeTimeout: timeout, BrowserProfile: quic.profile})
-			if err != nil {
-				return nil, err
-			}
-			var selected tlsTransport = transport
-			if !quic.fallback && quic.status != nil {
-				selected = observedTransport{tlsTransport: transport, status: quic.status, route: "h3"}
-			}
-			if quic.fallback {
-				receive, client := nativeH2FallbackProfiles(buildinfo.Current().NSSVersion)
-				if quic.profile != "" {
-					receive, client = quic.profile, quic.profile
-				}
-				h2, err := makeTLStransport("nss", config, receive, client, dial)
-				if err != nil {
-					transport.CloseIdleConnections()
-					return nil, err
-				}
-				selected = &neqoFallbackTransport{h3: transport, h2: h2, h3Selector: h3Selector{status: quic.status}}
-			}
-			if mode == "h3-connect" {
-				return selected, nil
-			}
-			return postTransport{tlsTransport: selected, host: config.ServerName}, nil
-		}
-		if backend != "go" || compatibility.h3 == nil {
-			return nil, i18n.Error("HTTP/3 requires a compiled QUIC backend matching the TLS policy")
-		}
-		return compatibility.h3(mode, config, quic, dial), nil
+		return makeH3Transport(mode, backend, config, clientProfile, quic, dial)
 	}
 	if mode == "wss" {
 		return newWSSTransport(backend, config, auth, clientProfile, dial)
 	}
-	t, err := makeTLStransport(backend, config, receiveProfile, clientProfile, custom...)
+	t, err := makeTLStransport(backend, config, receiveProfile, clientProfile, dial)
 	if err != nil {
 		return nil, err
 	}
@@ -221,6 +181,40 @@ func makeNativeTransport(mode, backend string, config *tls.Config, auth string, 
 		return postTransport{tlsTransport: t, host: config.ServerName}, nil
 	}
 	return t, nil
+}
+
+func newNeqoTransport(mode, backend string, config *tls.Config, clientProfile string, quic quicSettings, dial contextDial) (tlsTransport, error) {
+	if backend != "nss" || quic.backend != "neqo" || clientProfile != "" {
+		return nil, errors.New("Neqo requires NSS and cannot use the TCP Firefox TLS profile")
+	}
+	timeout := quic.timeout
+	if timeout == 0 {
+		timeout = 2 * time.Second
+	}
+	transport, err := neqo.NewTransport(neqo.Config{DialContext: dial, TLS: config, HandshakeTimeout: timeout, BrowserProfile: quic.profile})
+	if err != nil {
+		return nil, err
+	}
+	var selected tlsTransport = transport
+	if !quic.fallback && quic.status != nil {
+		selected = observedTransport{tlsTransport: transport, status: quic.status, route: "h3"}
+	}
+	if quic.fallback {
+		receive, client := nativeH2FallbackProfiles(buildinfo.Current().NSSVersion)
+		if quic.profile != "" {
+			receive, client = quic.profile, quic.profile
+		}
+		h2, err := makeTLStransport("nss", config, receive, client, dial)
+		if err != nil {
+			transport.CloseIdleConnections()
+			return nil, err
+		}
+		selected = &neqoFallbackTransport{h3: transport, h2: h2, h3Selector: h3Selector{status: quic.status}}
+	}
+	if mode == "h3-connect" {
+		return selected, nil
+	}
+	return postTransport{tlsTransport: selected, host: config.ServerName}, nil
 }
 
 // nativeH2FallbackProfiles keeps the measured preset tied to its exact NSS
@@ -294,7 +288,7 @@ func (t *wssTransport) CloseIdleConnections() {
 }
 
 func newWSSTransport(backend string, config *tls.Config, auth, clientProfile string, dial contextDial) (tlsTransport, error) {
-	if backend != "nss" && (backend != "go" || compatibility.h2 == nil) {
+	if backend != "nss" && (backend != "go" || buildinfo.MozillaOnly) {
 		return nil, errors.New("unsupported WebSocket TLS backend")
 	}
 	// Validate the build now, rather than silently switching away from NSS later.
@@ -404,8 +398,8 @@ func basicAuth(user, password string) string {
 
 // Mozilla NSS supplies the outer TLS handshake; Go supplies the HTTP/2 framing.
 // The inner connection is plaintext HTTP/2 inside the verified HTTPS carrier.
-func newXHTTPTransport(mode, backend string, config *tls.Config, auth string, settings xhttp.Settings, receiveProfile, clientProfile string, dial ...contextDial) (tlsTransport, error) {
-	outer, err := makeTLStransport(backend, config, receiveProfile, clientProfile, dial...)
+func newXHTTPTransport(mode, backend string, config *tls.Config, auth string, settings xhttp.Settings, receiveProfile, clientProfile string, dial contextDial) (tlsTransport, error) {
+	outer, err := makeTLStransport(backend, config, receiveProfile, clientProfile, dial)
 	if err != nil {
 		return nil, err
 	}

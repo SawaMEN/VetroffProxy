@@ -12,25 +12,39 @@ import (
 	"time"
 
 	"github.com/SawaMEN/VetroffProxy/internal/h2profile"
+	"github.com/SawaMEN/VetroffProxy/internal/i18n"
+	"github.com/SawaMEN/VetroffProxy/internal/neqo"
+	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 )
 
-// Only compatibility builds register these transports. The Mozilla target
-// excludes this file and h3_fallback.go from its Go dependency graph.
-func init() {
-	compatibility.h2 = newGoTransportWithProfile
-	compatibility.h3 = legacyH3
-	compatibility.serve = (*Server).serveLegacyHTTP3
-	compatibility.retry = func(err error) bool {
-		var h3 *http3.Error
-		return errors.As(err, &h3) && (h3.ErrorCode == http3.ErrCodeInternalError ||
-			h3.ErrorCode == http3.ErrCodeRequestCanceled || h3.ErrorCode == http3.ErrCodeRequestRejected ||
-			h3.ErrorCode == http3.ErrCodeRequestIncomplete)
+// Portable builds can also link NSS and Neqo. A native failure is final.
+func retryableBondH3(err error) bool {
+	var h3 *http3.Error
+	return neqo.RetryableReset(err) || errors.As(err, &h3) && (h3.ErrorCode == http3.ErrCodeInternalError ||
+		h3.ErrorCode == http3.ErrCodeRequestCanceled || h3.ErrorCode == http3.ErrCodeRequestRejected ||
+		h3.ErrorCode == http3.ErrCodeRequestIncomplete)
+}
+
+func makeTLStransport(backend string, config *tls.Config, receiveProfile, clientProfile string, dial contextDial) (tlsTransport, error) {
+	switch backend {
+	case "nss":
+		return nsstls.NewTransportWithDialer(config, receiveProfile, clientProfile, dial)
+	case "go":
+		return newGoTransportWithProfile(config, receiveProfile, dial)
+	default:
+		return nil, errors.New("unknown TLS backend")
 	}
 }
 
-func legacyH3(mode string, config *tls.Config, quic quicSettings, dial contextDial) tlsTransport {
+func makeH3Transport(mode, backend string, config *tls.Config, clientProfile string, quic quicSettings, dial contextDial) (tlsTransport, error) {
+	if quic.backend == "neqo" {
+		return newNeqoTransport(mode, backend, config, clientProfile, quic, dial)
+	}
+	if backend != "go" {
+		return nil, i18n.Error("HTTP/3 requires a compiled QUIC backend matching the TLS policy")
+	}
 	var selected tlsTransport
 	if quic.fallback {
 		selected = newGoH3Fallback(config, quic, dial)
@@ -43,7 +57,7 @@ func legacyH3(mode string, config *tls.Config, quic quicSettings, dial contextDi
 	if mode == "h3-post" {
 		selected = postTransport{tlsTransport: selected, host: config.ServerName}
 	}
-	return selected
+	return selected, nil
 }
 
 func quicConfig() *quic.Config {
@@ -124,7 +138,10 @@ func newH3ConnectTransport(config *tls.Config, timeout time.Duration, dial conte
 	return recovery
 }
 
-func (s *Server) serveLegacyHTTP3(ctx context.Context, packetConn net.PacketConn, config *tls.Config, maxConnections int) error {
+func (s *Server) ServeHTTP3(ctx context.Context, packetConn net.PacketConn, config *tls.Config, maxConnections int) error {
+	if neqo.Available {
+		return neqo.ServeHTTP3(ctx, packetConn, config, maxConnections, s)
+	}
 	if maxConnections < 1 {
 		return errors.New("invalid HTTP/3 connection limit")
 	}
@@ -161,14 +178,9 @@ func (s *Server) serveLegacyHTTP3(ctx context.Context, packetConn net.PacketConn
 	return err
 }
 
-func newGoTransport(config *tls.Config) *http.Transport {
-	t, _ := newGoTransportWithProfile(config, "")
-	return t
-}
-func newGoTransportWithProfile(config *tls.Config, profile string, custom ...contextDial) (*http.Transport, error) {
-	dial := (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
-	if len(custom) != 0 && custom[0] != nil {
-		dial = custom[0]
+func newGoTransportWithProfile(config *tls.Config, profile string, dial contextDial) (tlsTransport, error) {
+	if dial == nil {
+		dial = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
 	}
 	protocols := new(http.Protocols)
 	protocols.SetHTTP2(true)
@@ -191,11 +203,7 @@ func newGoTransportWithProfile(config *tls.Config, profile string, custom ...con
 
 // The default net/http transport can otherwise fall back to HTTP/1.1. Require
 // h2 before sending any proxy authorization, matching the NSS backend policy.
-func dialGoH2(ctx context.Context, network, addr string, config *tls.Config, custom ...contextDial) (net.Conn, error) {
-	dial := (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
-	if len(custom) != 0 && custom[0] != nil {
-		dial = custom[0]
-	}
+func dialGoH2(ctx context.Context, network, addr string, config *tls.Config, dial contextDial) (net.Conn, error) {
 	raw, err := dial(ctx, network, addr)
 	if err != nil {
 		if raw != nil {

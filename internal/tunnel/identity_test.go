@@ -196,7 +196,7 @@ func TestIdentityConstructionFailureClosesRequestBody(t *testing.T) {
 }
 
 func TestInvalidGoHTTP2ProfileReturnsNilTransport(t *testing.T) {
-	transport, err := makeTLStransport("go", &tls.Config{}, "unknown-profile", "")
+	transport, err := makeTLStransport("go", &tls.Config{}, "unknown-profile", "", nil)
 	if err == nil || transport != nil {
 		t.Fatalf("invalid Go H2 profile must return a real nil transport, got %T %v", transport, err)
 	}

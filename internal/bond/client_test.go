@@ -14,6 +14,11 @@ import (
 	"time"
 )
 
+func (c *Client) reserve(tried []bool) (int, func(time.Duration, bool)) {
+	index, complete := c.reserveForClass(tried, opOpen, 0, trafficUnspecified)
+	return index, func(elapsed time.Duration, failed bool) { complete(elapsed, failed, 0) }
+}
+
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
