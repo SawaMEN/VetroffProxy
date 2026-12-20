@@ -35,6 +35,8 @@ public final class Probe extends VpnService {
     private ResultReceiver events;
 
     private void report(String line, int result) {
+        // Only fixed test names, verdicts and exception types go to logcat.
+        android.util.Log.i("VetroffVpnCheck", line);
         Bundle b = new Bundle();
         b.putString("line", line);
         events.send(result, b);
