@@ -59,7 +59,14 @@ pkg-config --atleast-version=4.41 nspr
 export CC_aarch64_linux_android="$bin/aarch64-linux-android24-clang"
 export AR_aarch64_linux_android="$bin/llvm-ar"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
-export BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$bin/../sysroot -isystem $bin/../lib/clang/21/include --target=aarch64-linux-android24"
+# Keep bindgen's compiler probe and libclang on the same Android headers.
+# With two stdint.h wrappers, include_next can miss Bionic's typedefs.
+export CLANG_PATH="$bin/clang"
+export CFLAGS_aarch64_linux_android="--target=aarch64-linux-android24"
+sysroot="$bin/../sysroot"
+resource="$bin/../lib/clang/21"
+export BINDGEN_EXTRA_CLANG_ARGS="--target=aarch64-linux-android24 --sysroot=$sysroot -resource-dir=$resource -nostdinc -isystem $resource/include -isystem $sysroot/usr/include/aarch64-linux-android -isystem $sysroot/usr/include"
+printf '#include <stdint.h>\n#include <pthread.h>\nuint32_t test_word;\n' | "$CC_aarch64_linux_android" -fsyntax-only -x c -
 export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
 (cd rust/neqo-bridge && cargo build --locked --target aarch64-linux-android --release)
 target=rust/neqo-bridge/target

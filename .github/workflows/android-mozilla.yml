@@ -47,7 +47,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y pkg-config libclang-dev gcc g++ binutils gyp ninja-build zlib1g-dev
-          rustup toolchain install 1.100.1 --profile minimal --target aarch64-linux-android
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --target aarch64-linux-android
           manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           set +o pipefail
           yes | "$manager" --licenses >/dev/null
