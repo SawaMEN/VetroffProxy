@@ -67,7 +67,7 @@ jobs:
           path: ${{ runner.temp }}/mozilla-android/package/
           if-no-files-found: error
           retention-days: 14
-      - name: Test VpnService and all seven transports on Android 11
+      - name: Test VpnService and all seven transports on Android 15
         timeout-minutes: 12
         shell: bash
         run: |
@@ -78,7 +78,7 @@ jobs:
             sudo chmod g+rw /dev/kvm
           fi
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
-          image="system-images;android-30;google_apis;x86_64"
+          image="system-images;android-35;google_apis;x86_64"
           "$tools/sdkmanager" --install "emulator" "platform-tools" "$image"
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           adb version

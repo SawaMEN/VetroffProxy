@@ -20,6 +20,7 @@ def adb(*args, timeout=20):
 
 def tap_button(package, control):
     deadline = time.monotonic() + 40
+    root = None
     while time.monotonic() < deadline:
         path = "/data/local/tmp/vetroff-ui.xml"
         adb("shell", "rm", "-f", path)
@@ -39,6 +40,9 @@ def tap_button(package, control):
                 adb("shell", "input", "tap", str((x + right) // 2), str((y + bottom) // 2))
                 return
         time.sleep(1)
+    if root is not None:
+        print("Visible controls", [(n.get("package"), n.get("resource-id"), n.get("text"))
+              for n in root.iter("node") if n.get("clickable") == "true"][:10])
     raise RuntimeError(f"Missing enabled button {control} in {package}")
 
 
@@ -58,7 +62,8 @@ def run(apk):
     else:
         raise RuntimeError("Android did not boot")
     # Check the disposable AVD identity before any UI or package operations.
-    if (adb("shell", "getprop", "ro.kernel.qemu") != "1" or
+    if ("1" not in (adb("shell", "getprop", "ro.kernel.qemu"),
+                    adb("shell", "getprop", "ro.boot.qemu")) or
             adb("emu", "avd", "name").splitlines()[0] != "vetroff_ci"):
         raise RuntimeError("Not the isolated CI emulator")
     abis = adb("shell", "getprop", "ro.product.cpu.abilist").split(",")
@@ -78,6 +83,8 @@ def run(apk):
             print(log)
             verify(log)
             return
+        if not adb("shell", "pidof", PACKAGE, "||", "true"):
+            raise RuntimeError("VPN probe process exited before reporting its results")
         time.sleep(1)
     raise RuntimeError("VPN probe did not finish")
 
