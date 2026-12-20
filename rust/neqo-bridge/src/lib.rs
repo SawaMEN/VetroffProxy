@@ -72,15 +72,25 @@ impl<'a> Fields<'a> {
         self.0 = rest;
         Ok(v)
     }
-    // A previous bridge rejects this extra field. Never silently select PKI.
-    fn reality(&mut self) -> Result<bool, ()> {
+    // Optional markers are ordered. Older bridges reject trailing fields
+    // instead of silently falling back to defaults or ordinary PKI.
+    fn consume(&mut self, marker: &str) -> Result<bool, ()> {
         if self.0.is_empty() {
             return Ok(false);
         }
-        if self.text()? != "reality-quic-v1" || !self.0.is_empty() {
+        let mut next = Fields(self.0);
+        if next.text()? != marker {
+            return Ok(false);
+        }
+        *self = next;
+        Ok(true)
+    }
+    fn reality(&mut self) -> Result<bool, ()> {
+        let enabled = self.consume("reality-quic-v1")?;
+        if !self.0.is_empty() {
             return Err(());
         }
-        Ok(true)
+        Ok(enabled)
     }
     fn text(&mut self) -> Result<&'a str, ()> {
         str::from_utf8(self.take()?).map_err(|_| ())
@@ -125,6 +135,31 @@ pub unsafe extern "C" fn ftn_probe_server_identity(p: *const u8, n: usize) -> i3
         Ok(0)
     })
 }
+// Firefox 162.0.1 and 158 on Linux share these measured receive limits.
+// Apply receive credit and the peer unidirectional stream limit only. This
+// HTTP/3 client has no server-initiated bidirectional stream handler, migration
+// support or HTTP datagram service. Never advertise those capabilities.
+fn client_params(firefox_profile: bool) -> ConnectionParameters {
+    let params = ConnectionParameters::default()
+        .disable_migration(true)
+        .datagram_size(0)
+        .idle_timeout(Duration::from_secs(30))
+        .max_streams(StreamType::BiDi, 0);
+    if firefox_profile {
+        params
+            .max_data(24 << 20)
+            .max_streams(StreamType::UniDi, 100)
+            .max_stream_data(StreamDataLimit::BiDiLocal, 12 << 20)
+            .max_stream_data(StreamDataLimit::BiDiRemote, 1 << 20)
+            .max_stream_data(StreamDataLimit::UniDi, 1 << 20)
+    } else {
+        params
+            .max_data(1 << 20)
+            .max_streams(StreamType::UniDi, 8)
+            .max_stream_data(StreamDataLimit::BiDiLocal, 128 << 10)
+    }
+}
+
 /// # Safety
 /// The caller owns all valid buffers and uses a live engine exclusively on its
 /// creating OS thread. Buffers may not alias mutable engine state.
@@ -135,18 +170,12 @@ pub unsafe extern "C" fn ftn_new(p: *const u8, n: usize) -> *mut Engine {
         let name = f.text()?.to_owned();
         let local = f.text()?.parse().map_err(|_| ())?;
         let remote = f.text()?.parse().map_err(|_| ())?;
+        let firefox_profile = f.consume("firefox-162")? || f.consume("firefox-158")?;
         let reality = f.reality()?;
         if name.is_empty() {
             return Err(());
         }
-        let params = ConnectionParameters::default()
-            .disable_migration(true)
-            .datagram_size(0)
-            .idle_timeout(Duration::from_secs(30))
-            .max_data(1 << 20)
-            .max_streams(StreamType::BiDi, 0)
-            .max_streams(StreamType::UniDi, 8)
-            .max_stream_data(StreamDataLimit::BiDiLocal, 128 << 10);
+        let params = client_params(firefox_profile);
         let client = Http3Client::new(
             name,
             Rc::new(RefCell::new(RandomConnectionIdGenerator::new(12))),
@@ -1178,6 +1207,27 @@ mod server_bridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn firefox_receive_limits_and_markers() {
+        for (profile, credit, streams) in [(false, 1 << 20, 8), (true, 24 << 20, 100)] {
+            let params = client_params(profile);
+            assert_eq!(params.get_max_data(), credit);
+            assert_eq!(params.get_max_streams(StreamType::UniDi), streams);
+            assert_eq!(params.get_max_streams(StreamType::BiDi), 0);
+        }
+        let mut data = vec![];
+        put(&mut data, b"firefox-162").unwrap();
+        put(&mut data, b"reality-quic-v1").unwrap();
+        let mut f = Fields(&data);
+        assert_eq!(f.consume("firefox-162"), Ok(true));
+        assert_eq!(f.reality(), Ok(true));
+        // Server-side parser and older paths must not silently skip a client flag.
+        assert!(Fields(&data).reality().is_err());
+        put(&mut data, b"firefox-162").unwrap();
+        let mut f = Fields(&data);
+        assert_eq!(f.consume("firefox-162"), Ok(true));
+        assert!(f.reality().is_err());
+    }
     #[test]
     fn bounded_fields() {
         assert!(Fields(&[0, 0, 0, 4, 1]).take().is_err());

@@ -20,7 +20,7 @@ func ServeHTTP3(context.Context, net.PacketConn, *tls.Config, int, http.Handler)
 	return ErrUnavailable
 }
 
-func NewRealityTransport(*reality.Client, time.Duration) (Transport, error) {
+func NewRealityTransport(*reality.Client, time.Duration, string) (Transport, error) {
 	return nil, reality.ErrUnavailable
 }
 func ServeRealityHTTP3(context.Context, net.PacketConn, *reality.Server, int, http.Handler) error {

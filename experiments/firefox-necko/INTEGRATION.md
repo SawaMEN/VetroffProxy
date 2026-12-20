@@ -522,12 +522,12 @@ exact configured-origin membership. They cannot be combined with dynamic
 discovery, matching the existing file contract. Identity and profile settings
 remain immutable for the helper lifetime; policy rotation requires a new helper.
 
-The `firefox-158` TCP TLS preset selects measured groups, key shares and signature
-preferences in pinned NSS, requiring TLS 1.3. NSS's real TLS-1.3 filtering moves
-PKCS#1 certificate schemes last. The H2 receive preset sets measured HPACK,
-connection and stream windows. The name denotes parameters, not a Firefox 158
-binary or complete fingerprint parity. TCP/H2 presets are rejected for H3;
-defaults retain the pinned runtime's native settings.
+The `firefox-162` and `firefox-158` TCP presets select measured groups,
+key shares and signature preferences in NSS, requiring TLS 1.3.
+NSS places PKCS#1 certificate schemes last under this policy.
+The H2 preset sets HPACK and receive windows. The Necko helper rejects
+these TCP/H2 presets for H3. The separate NSS/Neqo engine accepts
+`--browser-profile firefox-162` and applies QUIC receive limits on H3.
 
 Each architecture passed 18 mandatory groups three times, including all seven
 CLI/SDK carriers, native identity without an IP SAN, authority preservation,

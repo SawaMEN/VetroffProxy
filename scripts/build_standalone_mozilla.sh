@@ -169,7 +169,7 @@ digest = build_neqo.mozilla_runtime.digest(archive)
 (build_neqo.ROOT / "internal/neqo/build_stamp.h").write_text('#define FT_NEQO_ARCHIVE_SHA256 "' + digest + '"\n')
 PY
 go test -race -tags nss,neqo ./internal/neqo -run '^(TestIndependentH3EchoReuseAndColdHandshake|TestTrustBeforeCredentials|TestConcurrentDuplexAndCancellation|TestPeerResetClosesIdleUpload|TestEarlyResponsePreservesBodyAfterUploadStopped|TestFinalH3ReadDeliversBytesBeforeEOF)$' -count=1 -timeout=120s
-go test -race -tags nss,neqo ./internal/nsstls -run '^(TestHandshakeCancellation|TestConcurrentCloseUnblocksRead|TestALPNRequired|TestNSSVerifierHonorsTLSConfigTime)$' -count=1 -timeout=120s
+go test -race -tags nss,neqo ./internal/nsstls -run '^(TestHandshakeCancellation|TestConcurrentCloseUnblocksRead|TestALPNRequired|TestNSSVerifierHonorsTLSConfigTime|TestClientProfile.*)$' -count=1 -timeout=120s
 
 go test -race -tags nss,neqo ./internal/transportengine -count=1 -timeout=120s
 
@@ -204,8 +204,8 @@ if [[ "${VETROFF_BUILD_REALITY:-0}" == 1 ]]; then
   export VETROFF_REQUIRE_REALITY=1
   report="$RUNNER_TEMP/mozilla-reality-tests.jsonl"
   go test -mod=readonly -json -race -tags nss,neqo,mozilla -count=1 -timeout=120s \
-    -run 'Reality|TestMozillaServerNativeCarriers|TestHandshakeCancellation|TestALPNRequired' \
-    . ./cmd/vetroff ./internal/nsstls ./internal/reality ./internal/tunnel ./internal/neqo | tee "$report"
+    -run 'Reality|TestMozillaServerNativeCarriers|TestHandshakeCancellation|TestALPNRequired|ClientProfile|BrowserProfile' \
+    . ./cmd/vetroff ./internal/nsstls ./internal/reality ./internal/tunnel ./internal/neqo ./internal/transportengine | tee "$report"
   # Standard HTTP/3 still shares the patched NSS library in this bundle.
   go test -mod=readonly -json -race -tags nss,neqo,mozilla -count=25 -timeout=90s \
     -run '^TestPeerReset(ClosesIdleUpload|WhileReadIsInFlight)$' ./internal/neqo | tee -a "$report"

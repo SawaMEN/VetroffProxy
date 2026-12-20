@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/SawaMEN/VetroffProxy/internal/browserprofile"
 	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
 	"github.com/SawaMEN/VetroffProxy/internal/h2profile"
 	"github.com/SawaMEN/VetroffProxy/internal/neqo"
@@ -37,7 +38,7 @@ type Config struct {
 	QUICHandshakeTimeout time.Duration
 	TLSClientProfile     string
 	HTTP2ReceiveProfile  string
-	// BrowserProfile selects one measured, fail-closed local H2/TLS preset.
+	// BrowserProfile selects measured local NSS/H2 or Neqo receive settings.
 	BrowserProfile string
 }
 
@@ -66,23 +67,78 @@ func DefaultNeckoBundle() string {
 	return dir
 }
 
-// BrowserFirefox158 is a pinned set of measured TLS/H2 preferences, not a
-// complete Firefox browser or a promise of indistinguishable proxy traffic.
-const BrowserFirefox158 = "firefox-158"
+// BrowserFirefox162 uses the measured Firefox 162.0.1 settings.
+const BrowserFirefox162 = browserprofile.Firefox162
+const BrowserFirefox158 = nsstls.Firefox158
+
+func isH3(mode string) bool { return mode == "h3-connect" || mode == "h3-post" }
+
+// Resolve the local preset before the authentication policy. The same
+// preferences apply to PKI and REALITY without changing either trust model.
+func resolveBrowserProfile(cfg Config) (Config, error) {
+	cfg.BrowserProfile = browserprofile.Canonical(cfg.BrowserProfile)
+	switch cfg.BrowserProfile {
+	case "", "none":
+		return cfg, nil
+	case BrowserFirefox162, BrowserFirefox158:
+	default:
+		return Config{}, errors.New("unknown browser profile; supported: firefox-162, firefox-158")
+	}
+	if cfg.NeckoBundle != "" || (cfg.Engine != "" && cfg.Engine != "builtin" && cfg.Engine != "auto" && cfg.Engine != "mozilla") ||
+		(cfg.TLSBackend != "" && cfg.TLSBackend != "auto" && cfg.TLSBackend != "nss") || cfg.QUICBackend == "quic-go" {
+		return Config{}, errors.New("Firefox profile requires native Mozilla NSS and Neqo for HTTP/3")
+	}
+	if cfg.Transport == "" {
+		cfg.Transport = "h2-connect"
+	}
+	cfg.Engine = "mozilla"
+	switch {
+	case isH3(cfg.Transport):
+		if (cfg.TLSClientProfile != "" && cfg.TLSClientProfile != "default") || (cfg.HTTP2ReceiveProfile != "" && cfg.HTTP2ReceiveProfile != "default") {
+			return Config{}, errors.New("Firefox profile on HTTP/3 cannot use a manual TCP TLS or HTTP/2 profile")
+		}
+		cfg.TLSClientProfile, cfg.HTTP2ReceiveProfile = "", ""
+	case cfg.Transport == "h2-connect" || cfg.Transport == "h2-post" || xhttp.IsMode(cfg.Transport):
+		for _, manual := range []string{cfg.TLSClientProfile, cfg.HTTP2ReceiveProfile} {
+			if manual != "" && manual != "default" && browserprofile.Canonical(manual) != cfg.BrowserProfile {
+				return Config{}, errors.New("browser profile conflicts with manually selected TLS/H2 profiles")
+			}
+		}
+		cfg.TLSClientProfile, cfg.HTTP2ReceiveProfile = cfg.BrowserProfile, cfg.BrowserProfile
+	default:
+		return Config{}, errors.New("Firefox profile requires H2 or H3 CONNECT/POST or XHTTP over H2")
+	}
+	return cfg, nil
+}
+
+func (p Plan) profiles() tunnel.MozillaProfiles {
+	profiles := tunnel.MozillaProfiles{TLS: p.TLSClientProfile, HTTP2: p.HTTP2ReceiveProfile}
+	if isH3(p.Transport) && browserprofile.IsFirefox(p.BrowserProfile) {
+		profiles.QUIC = p.BrowserProfile
+	}
+	return profiles
+}
 
 func Resolve(cfg Config) (Plan, error) {
+	cfg, err := resolveBrowserProfile(cfg)
+	if err != nil {
+		return Plan{}, err
+	}
 	if cfg.RealityFile != "" {
 		if cfg.Transport == "" {
 			cfg.Transport = "h2-connect"
 		}
-		h3 := cfg.Transport == "h3-connect" || cfg.Transport == "h3-post"
+		h3 := isH3(cfg.Transport)
+		if cfg.TLSClientProfile == "default" {
+			cfg.TLSClientProfile = ""
+		}
 		if (!h3 && cfg.Transport != "h2-connect" && cfg.Transport != "h2-post" && !xhttp.IsMode(cfg.Transport)) ||
 			(cfg.Engine != "" && cfg.Engine != "auto" && cfg.Engine != "mozilla") ||
 			(cfg.TLSBackend != "" && cfg.TLSBackend != "auto" && cfg.TLSBackend != "nss") ||
-			(cfg.TLSClientProfile != "" && cfg.TLSClientProfile != "default") ||
+			nsstls.ValidateClientProfile(cfg.TLSClientProfile) != nil || (h3 && cfg.TLSClientProfile != "") ||
 			(cfg.H3Fallback != "" && cfg.H3Fallback != "none") ||
-			cfg.BrowserProfile != "" || cfg.NeckoBundle != "" || h2profile.Validate(cfg.HTTP2ReceiveProfile) != nil {
-			return Plan{}, errors.New("REALITY requires explicit Mozilla H2, H3 or XHTTP without a browser profile or fallback")
+			cfg.NeckoBundle != "" || h2profile.Validate(cfg.HTTP2ReceiveProfile) != nil {
+			return Plan{}, errors.New("REALITY requires explicit Mozilla H2, H3 or XHTTP without fallback")
 		}
 		if h3 {
 			if (cfg.QUICBackend != "" && cfg.QUICBackend != "auto" && cfg.QUICBackend != "neqo") ||
@@ -105,28 +161,6 @@ func Resolve(cfg Config) (Plan, error) {
 	}
 	if buildinfo.MozillaOnly && (cfg.TLSBackend == "go" || cfg.QUICBackend == "quic-go") {
 		return Plan{}, errors.New("Mozilla build only supports NSS and Neqo")
-	}
-	if cfg.BrowserProfile != "" && cfg.BrowserProfile != "none" {
-		if cfg.BrowserProfile != BrowserFirefox158 {
-			return Plan{}, errors.New("unknown browser profile; supported: firefox-158")
-		}
-		if cfg.NeckoBundle != "" || (cfg.Engine != "" && cfg.Engine != "builtin" && cfg.Engine != "auto" && cfg.Engine != "mozilla") {
-			return Plan{}, errors.New("firefox-158 browser profile requires the native Mozilla NSS engine")
-		}
-		if cfg.Transport == "" {
-			cfg.Transport = "h2-connect"
-		}
-		if cfg.Transport != "h2-connect" && cfg.Transport != "h2-post" {
-			return Plan{}, errors.New("firefox-158 browser profile only supports H2 CONNECT/POST; H3 and XHTTP are not certified")
-		}
-		if (cfg.TLSClientProfile != "" && cfg.TLSClientProfile != "default" && cfg.TLSClientProfile != nsstls.Firefox158) ||
-			(cfg.HTTP2ReceiveProfile != "" && cfg.HTTP2ReceiveProfile != "default" && cfg.HTTP2ReceiveProfile != h2profile.Firefox158) {
-			return Plan{}, errors.New("browser profile conflicts with manually selected TLS/H2 profiles")
-		}
-		cfg.Engine = "mozilla"
-		cfg.TLSClientProfile = nsstls.Firefox158
-		cfg.HTTP2ReceiveProfile = h2profile.Firefox158
-		return resolveMozilla(cfg) // No automatic downgrade to Go TLS without NSS.
 	}
 	if cfg.NeckoBundle != "" && cfg.Engine != "necko" && cfg.Engine != "auto" {
 		return Plan{}, errors.New("Necko bundle requires engine necko or auto")
@@ -265,16 +299,15 @@ func resolveMozilla(cfg Config) (Plan, error) {
 	return Plan{Config: cfg}, nil
 }
 
-// A measured Firefox 158 preset remains bound to its exact historical NSS
-// version. A standalone newer NSS runtime uses ordinary native TLS/H2
-// defaults instead of failing startup or silently substituting Go TLS.
+// Preserve the original implicit settings on 3.130. Newer qualified
+// versions use native defaults unless the caller explicitly opts in.
 func resolveMozillaTCPProfiles(cfg Config, nssVersion string) (Config, error) {
-	pinned := nssVersion == nsstls.Firefox158NSSVersion
-	if cfg.TLSClientProfile == nsstls.Firefox158 && !pinned {
-		return Config{}, errors.New("firefox-158 TLS client profile requires the pinned NSS 3.130 runtime")
+	pinned := nssVersion == nsstls.DefaultProfileNSSVersion
+	if browserprofile.IsFirefox(cfg.TLSClientProfile) && !nsstls.SupportsFirefoxProfile(nssVersion) {
+		return Config{}, errors.New("Firefox TLS client profiles require NSS 3.130 or 3.135")
 	}
 	if pinned && (cfg.TLSClientProfile == "" || cfg.TLSClientProfile == "default") {
-		cfg.TLSClientProfile = nsstls.Firefox158
+		cfg.TLSClientProfile = nsstls.Firefox162
 	}
 	switch cfg.Transport {
 	case "wss":
@@ -285,7 +318,7 @@ func resolveMozillaTCPProfiles(cfg Config, nssVersion string) (Config, error) {
 		cfg.HTTP2ReceiveProfile = ""
 	default:
 		if pinned && (cfg.HTTP2ReceiveProfile == "" || cfg.HTTP2ReceiveProfile == "default") {
-			cfg.HTTP2ReceiveProfile = h2profile.Firefox158
+			cfg.HTTP2ReceiveProfile = h2profile.Firefox162
 		}
 	}
 	return cfg, nil
@@ -303,7 +336,7 @@ func (p Plan) Apply(c *tunnel.Client, serverName, pin string) error {
 		if err != nil {
 			return err
 		}
-		return c.ConfigureReality(cfg, p.Transport, p.HTTP2ReceiveProfile, p.QUICHandshakeTimeout)
+		return c.ConfigureReality(cfg, p.Transport, p.profiles(), p.QUICHandshakeTimeout)
 	}
 	if p.Engine == "necko" {
 		identity, err := tlsidentity.Normalize(serverName, pin)
@@ -343,7 +376,7 @@ func (p Plan) Apply(c *tunnel.Client, serverName, pin string) error {
 		if p.QUICBackend == "neqo" && p.Transport != "h3-connect" && p.Transport != "h3-post" {
 			return errors.New("Neqo requires h3-post or h3-connect")
 		}
-		if err := c.ConfigureMozillaTransport(p.Transport, serverName, pin, p.TLSClientProfile, p.HTTP2ReceiveProfile, p.H3Fallback == "h2", p.QUICHandshakeTimeout); err != nil {
+		if err := c.ConfigureMozillaProfiles(p.Transport, serverName, pin, p.profiles(), p.H3Fallback == "h2", p.QUICHandshakeTimeout); err != nil {
 			return err
 		}
 		c.SetEngineStatus(p.Engine, p.Transport, "nss", p.QUICBackend, p.H3Fallback)

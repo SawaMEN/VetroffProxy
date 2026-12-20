@@ -3,13 +3,14 @@
 package tunnel
 
 import (
+	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
 	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
 	"testing"
 )
 
 func requireMozillaRuntime(t *testing.T) {
 	t.Helper()
-	if nsstls.Version() != "3.130" {
+	if !nsstls.SupportsFirefoxProfile(nsstls.Version()) {
 		t.Skip("requires pinned NSS runtime")
 	}
 }
@@ -53,8 +54,8 @@ func TestNSSMozillaClientProfileTransitions(t *testing.T) {
 	if e = c.SetTLSClientProfile("default"); e != nil || c.tlsClientProfile != "" {
 		t.Fatal("cannot reset profile", e)
 	}
-	if e = c.SetTLSBackend("go"); e != nil {
-		t.Fatal(e)
+	if e = c.SetTLSBackend("go"); (e != nil) != buildinfo.MozillaOnly {
+		t.Fatal("unexpected backend policy after reset", e)
 	}
 }
 

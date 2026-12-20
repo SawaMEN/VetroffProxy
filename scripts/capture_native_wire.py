@@ -115,7 +115,9 @@ def capture(endpoint, firefox, naive, cert, key, work, subject, protocol, env, c
     out, ready = work / f'{subject}-{protocol}.json', work / f'{subject}-{protocol}-ready.json'
     args = [str(endpoint), '--protocol', protocol, '--cert', str(cert), '--key', str(key),
             '--ready', str(ready), '--out', str(out)]
-    if subject == 'vetroff':
+    if subject == 'vetroff-firefox-162':
+        args += ['--sample', subject]
+    elif subject == 'vetroff':
         args += ['--sample', 'nss' if protocol == 'h2' else 'neqo']
     with (work / f'{subject}-{protocol}-endpoint.log').open('wb') as log:
         server = subprocess.Popen(args, env=env, stdout=log, stderr=log)
@@ -152,6 +154,40 @@ def capture(endpoint, firefox, naive, cert, key, work, subject, protocol, env, c
     return raw
 
 
+def compare_firefox_preset(browser_h2, preset_h2, browser_h3, preset_h3):
+    """Check only the measured settings that the native preset controls."""
+    def selected(items, ids):
+        values = {item['id']: item['value'] for item in items}
+        if len(values) != len(items) or any(type(values.get(i)) is not int for i in ids):
+            raise ValueError('missing, duplicate or invalid numeric parameter in native capture')
+        return {i: values[i] for i in ids}
+
+    def measured(h2, h3):
+        result = {k: h2['hello'][k] for k in ('supported_groups', 'key_share_groups')}
+        for key in ('initial_h2_settings', 'initial_connection_window_updates'):
+            result[key] = h2[key]
+        if not all(result.values()) or h2['negotiated_alpn'] != 'h2' or h3['quic']['tls_alpn'] != 'h3':
+            raise ValueError('incomplete native Firefox preset observation')
+        result['quic_receive_limits'] = selected(h3['quic']['transport_parameters'], (4, 5, 6, 7, 9))
+        result['qpack'] = selected(h3['h3']['settings'], (1, 7))
+        return result
+
+    reference = measured(browser_h2, browser_h3)
+    configured = measured(preset_h2, preset_h3)
+    for key, expected in reference.items():
+        if configured[key] != expected:
+            raise ValueError(f'firefox-162 mismatch in {key}: {configured[key]} vs {expected}')
+
+    def other(h2, h3):
+        return dict(alpn=h2['hello']['alpn'], signatures=h2['hello']['signature_algorithms'],
+                    quic=[p for p in h3['quic']['transport_parameters'] if p['id'] in (8, 12)],
+                    h3=[p for p in h3['h3']['settings'] if p['id'] not in (1, 7)])
+
+    return dict(schema=1, profile='firefox-162', firefox_version='162.0.1', scope='Cold PKI loopback startup only',
+                matched=reference, outside_profile=dict(firefox=other(browser_h2, browser_h3),
+                                                        vetroff=other(preset_h2, preset_h3)))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--endpoint', required=True, type=Path)
@@ -168,8 +204,8 @@ def main():
         work = Path(tmp)
         env = dict(os.environ, MOZ_HEADLESS='1', MOZ_DISABLE_CONTENT_SANDBOX='1')
         archive = work / 'firefox.tar.xz'
-        download(mozilla['base_url'] + mozilla['archives']['amd64']['path'], archive,
-                 mozilla['archives']['amd64']['sha256'], 250 << 20)
+        # The reference browser is independent of the native adapter's NSS runtime.
+        download(lock['firefox_url'], archive, lock['firefox_sha256'], 250 << 20)
         browser = work / 'browser'
         browser.mkdir()
         with tarfile.open(archive) as tar:
@@ -188,7 +224,7 @@ def main():
         naive.chmod(0o700)
         versions = {'firefox': subprocess.check_output([str(firefox), '--version'], env=env, text=True).strip(),
                     'naive': subprocess.check_output([str(naive), '--version'], env=env, text=True).strip()}
-        if mozilla['firefox_version'] not in versions['firefox'] or lock['naive_version'] not in versions['naive']:
+        if versions['firefox'].split()[-1:] != [lock['firefox_version']] or lock['naive_version'] not in versions['naive']:
             raise ValueError('executable version differs from pin')
         certdir = work / 'cert'
         certdir.mkdir(mode=0o700)
@@ -213,13 +249,19 @@ def main():
         (work / 'empty-roots').mkdir()
         observations = []
         payloads = {}
-        for subject in ('firefox', 'naive', 'vetroff'):
+        preset_observations = []
+        for subject in ('firefox', 'naive', 'vetroff', 'vetroff-firefox-162'):
+            entries = preset_observations if subject == 'vetroff-firefox-162' else observations
             for protocol in ('h2', 'h3'):
                 raw = capture(args.endpoint.resolve(), firefox, naive, cert, key, work, subject, protocol, env, ca=ca)
                 name = f'{subject}-{protocol}.json'
                 payloads[name] = raw
-                observations.append(dict(subject=subject, protocol=protocol, path=name,
-                                         sha256=hashlib.sha256(raw).hexdigest()))
+                entries.append(dict(subject=subject, protocol=protocol, path=name,
+                                    sha256=hashlib.sha256(raw).hexdigest()))
+        preset_comparison = compare_firefox_preset(
+            *(json.loads(payloads[f'{subject}-{protocol}.json']) for protocol in ('h2', 'h3')
+              for subject in ('firefox', 'vetroff-firefox-162')))
+        payloads['firefox-162-comparison.json'] = (json.dumps(preset_comparison, indent=2)+'\n').encode()
         behavior_observations = []
         if args.behavior_endpoint is not None:
             import compare_browser_behavior
@@ -244,7 +286,7 @@ def main():
             configured = json.loads(raw)
             compare_browser_behavior.validate(configured, 'h2')
             first = lambda report: next(c['h2_wire'] for c in report['connections'] if c['requests'].get('cold'))
-            comparison['configured_h2_profile'] = dict(tls_profile='firefox-158', h2_profile='firefox-158',
+            comparison['configured_h2_profile'] = dict(tls_profile='firefox-162', h2_profile='firefox-162',
                 behavior=compare_browser_behavior.summary(configured),
                 first_h2_comparison=compare_browser_behavior.ordered_vectors(
                     first(behavior_profiles[('firefox', 'h2')]), first(configured)))
@@ -254,9 +296,9 @@ def main():
         manifest = dict(schema=1, kind='controlled-wire-capture-set',
                         checkout_commit=subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
                         worktree_dirty=bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT)),
-                        versions=versions, network_scope='IPv4 loopback with localhost SNI; DNS family and failover are not measured', firefox_fixture_overrides={'allow_h3_with_fixture_CA':True, 'force_h3_test_mapping':True, 'content_sandbox_disabled':True}, archives={'firefox':mozilla['archives']['amd64']['sha256'], 'naive':lock['naive_sha256']},
+                        versions=versions, network_scope='IPv4 loopback with localhost SNI; DNS family and failover are not measured', firefox_fixture_overrides={'allow_h3_with_fixture_CA':True, 'force_h3_test_mapping':True, 'content_sandbox_disabled':True}, archives={'firefox':lock['firefox_sha256'], 'naive':lock['naive_sha256']},
                         executable_sha256={'firefox':mozilla_runtime.digest(firefox), 'naive':mozilla_runtime.digest(naive), 'endpoint':mozilla_runtime.digest(args.endpoint)},
-                        observations=observations,
+                        observations=observations, preset_observations=preset_observations,
                         behavior_observations=behavior_observations,
                         native_versions={'nss': mozilla['nss_version'], 'neqo': json.loads((ROOT/'scripts/neqo.lock.json').read_text())['neqo_version']},
                         lock_sha256={name: mozilla_runtime.digest(ROOT/'scripts'/name) for name in

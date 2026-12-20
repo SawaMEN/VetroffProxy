@@ -14,7 +14,7 @@ import (
 
 // ConfigureReality is single-origin and cannot install a conventional TLS
 // identity pool. Keep subsequent XHTTP settings changes on the same backend.
-func (c *Client) ConfigureReality(cfg *reality.Client, mode, receive string, timeout time.Duration) error {
+func (c *Client) ConfigureReality(cfg *reality.Client, mode string, profiles MozillaProfiles, timeout time.Duration) error {
 	if cfg == nil || c.reality != nil || c.managed != nil || c.CACertFile != "" || c.bondClient != nil || c.bondDiscovery != nil ||
 		len(c.fallbackServers) > 0 {
 		return reality.ErrConfig
@@ -23,16 +23,19 @@ func (c *Client) ConfigureReality(cfg *reality.Client, mode, receive string, tim
 		return reality.ErrConfig
 	}
 	oldMode, oldProfile, oldQUIC := c.nativeTransport, c.h2ReceiveProfile, c.quic
+	oldTLS := c.tlsClientProfile
 	quicBackend := "none"
 	if isH3Transport(mode) {
 		quicBackend = "neqo"
-		c.quic = quicSettings{backend: quicBackend, timeout: timeout, status: c.status}
-	} else if timeout != 0 {
+		c.quic = quicSettings{backend: quicBackend, timeout: timeout, status: c.status, profile: profiles.QUIC}
+	} else if profiles.QUIC != "" || timeout != 0 {
 		return reality.ErrConfig
 	}
-	c.reality, c.nativeTransport, c.h2ReceiveProfile = cfg, mode, receive
+	c.reality, c.nativeTransport, c.h2ReceiveProfile = cfg, mode, profiles.HTTP2
+	c.tlsClientProfile = profiles.TLS
 	if err := c.SetTLSBackend("nss"); err != nil {
 		c.reality, c.nativeTransport, c.h2ReceiveProfile, c.quic = nil, oldMode, oldProfile, oldQUIC
+		c.tlsClientProfile = oldTLS
 		return err
 	}
 	c.SetEngineStatus("mozilla", mode, "nss", quicBackend, "none")
@@ -41,23 +44,23 @@ func (c *Client) ConfigureReality(cfg *reality.Client, mode, receive string, tim
 
 func (c *Client) installReality(backend string) error {
 	mode := c.nativeTransport
-	if backend != "nss" || c.identity != (tlsidentity.Policy{}) || c.tlsClientProfile != "" || c.quic.fallback {
+	if backend != "nss" || c.identity != (tlsidentity.Policy{}) || c.quic.fallback {
 		return reality.ErrConfig
 	}
 	var outer tlsTransport
 	var err error
 	route := "h2"
 	if isH3Transport(mode) {
-		if c.quic.backend != "neqo" || c.outerDial != nil || c.h2ReceiveProfile != "" {
+		if c.quic.backend != "neqo" || c.outerDial != nil || c.h2ReceiveProfile != "" || c.tlsClientProfile != "" {
 			return reality.ErrConfig
 		}
 		route = "h3"
-		outer, err = neqo.NewRealityTransport(c.reality, c.quic.timeout)
+		outer, err = neqo.NewRealityTransport(c.reality, c.quic.timeout, c.quic.profile)
 	} else {
 		if c.quic.backend != "" || c.quic.timeout != 0 || (mode != "h2-connect" && mode != "h2-post" && !xhttp.IsMode(mode)) {
 			return reality.ErrConfig
 		}
-		outer, err = nsstls.NewRealityTransport(c.reality, c.h2ReceiveProfile, c.outerDial)
+		outer, err = nsstls.NewRealityTransport(c.reality, c.h2ReceiveProfile, c.tlsClientProfile, c.outerDial)
 	}
 	if err != nil {
 		return err

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/SawaMEN/VetroffProxy/internal/authheader"
+	"github.com/SawaMEN/VetroffProxy/internal/browserprofile"
 	"github.com/SawaMEN/VetroffProxy/internal/cluster"
 	"github.com/SawaMEN/VetroffProxy/internal/h2profile"
 	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
@@ -182,7 +183,7 @@ func ValidateProfiles(transport, tlsProfile, receiveProfile string) error {
 	if err := h2profile.Validate(receiveProfile); err != nil {
 		return err
 	}
-	if (transport == "h3-connect" || transport == "h3-post") && (tlsProfile == nsstls.Firefox158 || receiveProfile == h2profile.Firefox158) {
+	if (transport == "h3-connect" || transport == "h3-post") && (browserprofile.IsFirefox(tlsProfile) || browserprofile.IsFirefox(receiveProfile)) {
 		return errors.New("TCP TLS and HTTP/2 receive profiles cannot be applied to native HTTP/3")
 	}
 	return nil

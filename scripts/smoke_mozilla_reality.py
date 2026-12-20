@@ -82,10 +82,11 @@ def main(binary):
             for mode in ("h2-connect", "h2-post", "xhttp-stream-one",
                          "xhttp-stream-up", "xhttp-packet-up", "h3-connect", "h3-post"):
                 address = server["udp_listen" if mode.startswith("h3-") else "tcp_listen"]
-                with process(binary, env, "client", d / "client.json", "--server",
-                             f"https://{address}", "--transport", mode) as client:
-                    exchange(int(client["tcp_listen"].removeprefix("127.0.0.1:")), listener)
-                print("Verified", mode)
+                for extra in ([], ["--browser-profile", "firefox-162"]):
+                    with process(binary, env, "client", d / "client.json", "--server",
+                                 f"https://{address}", "--transport", mode, *extra) as client:
+                        exchange(int(client["tcp_listen"].removeprefix("127.0.0.1:")), listener)
+                    print("Verified", mode, *extra)
 
 
 if __name__ == "__main__":

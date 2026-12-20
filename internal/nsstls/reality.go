@@ -20,14 +20,14 @@ import (
 
 func RealityAvailable() bool { return C.ft_reality_available() != 0 }
 
-func NewRealityTransport(cfg *reality.Client, receiveProfile string, dial func(context.Context, string, string) (net.Conn, error)) (Transport, error) {
+func NewRealityTransport(cfg *reality.Client, receiveProfile, clientProfile string, dial func(context.Context, string, string) (net.Conn, error)) (Transport, error) {
 	if cfg == nil || cfg.Name() == "" {
 		return nil, reality.ErrConfig
 	}
 	if !RealityAvailable() {
 		return nil, reality.ErrUnavailable
 	}
-	return newTransport(&tls.Config{ServerName: cfg.Name(), SessionTicketsDisabled: true, NextProtos: []string{"h2"}}, receiveProfile, "", dial, cfg)
+	return newTransport(&tls.Config{ServerName: cfg.Name(), SessionTicketsDisabled: true, NextProtos: []string{"h2"}}, receiveProfile, clientProfile, dial, cfg)
 }
 
 func AcceptRealityContext(ctx context.Context, raw net.Conn, cfg *reality.Server) (net.Conn, error) {

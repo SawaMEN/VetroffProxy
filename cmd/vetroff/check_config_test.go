@@ -234,10 +234,14 @@ func TestCheckConfigExpiredAndMismatchedCertificates(t *testing.T) {
 }
 
 func TestCheckConfigClientProfiles(t *testing.T) {
+	backend := "go"
+	if buildinfo.MozillaOnly {
+		backend = "nss"
+	}
 	for _, mode := range []string{"h2-connect", "h2-post", "h3-post", "wss", "xhttp-stream-one", "xhttp-stream-up", "xhttp-packet-up"} {
 		t.Run(mode, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "connection.txt")
-			link, err := profile.Encode(profile.Config{Version: 1, Servers: []string{"https://unresolvable.invalid"}, Username: "private-user-marker", Password: "private-password-marker", Transport: mode, TLSBackend: "go"})
+			link, err := profile.Encode(profile.Config{Version: 1, Servers: []string{"https://unresolvable.invalid"}, Username: "private-user-marker", Password: "private-password-marker", Transport: mode, TLSBackend: backend})
 			if err != nil {
 				t.Fatal(err)
 			}

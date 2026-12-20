@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SawaMEN/VetroffProxy/internal/browserprofile"
 	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
 	"github.com/SawaMEN/VetroffProxy/internal/enginestatus"
 	"github.com/SawaMEN/VetroffProxy/internal/h2profile"
@@ -61,11 +62,22 @@ func (c *Client) SetTransport(mode string) error {
 	return nil
 }
 
+// MozillaProfiles separates the TCP/H2 options from Neqo connection parameters.
+type MozillaProfiles struct {
+	TLS, HTTP2 string
+	QUIC       string
+}
+
 // ConfigureMozillaTransport installs NSS or Neqo in one configuration step.
 // Like the individual setters it must run before serving or enabling Bond.
 // No intermediate Go HTTP/3 transport is constructed, and a failed native
 // setup preserves the previously configured transport and trust policy.
 func (c *Client) ConfigureMozillaTransport(mode, serverName, pin, clientProfile, receiveProfile string, h2Fallback bool, timeout time.Duration) error {
+	return c.ConfigureMozillaProfiles(mode, serverName, pin, MozillaProfiles{TLS: clientProfile, HTTP2: receiveProfile}, h2Fallback, timeout)
+}
+
+func (c *Client) ConfigureMozillaProfiles(mode, serverName, pin string, profiles MozillaProfiles, h2Fallback bool, timeout time.Duration) error {
+	clientProfile, receiveProfile := profiles.TLS, profiles.HTTP2
 	if c.managed != nil || c.bondClient != nil || c.bondDiscovery != nil {
 		return errors.New("configure Mozilla before managed transport or Bond")
 	}
@@ -96,7 +108,7 @@ func (c *Client) ConfigureMozillaTransport(mode, serverName, pin, clientProfile,
 		return errors.New("cannot override TLS identity after per-node SPKI pins have been configured")
 	}
 
-	quic := quicSettings{status: c.status}
+	quic := quicSettings{status: c.status, profile: profiles.QUIC}
 	if isH3Transport(mode) {
 		if clientProfile != "" || receiveProfile != "" {
 			return errors.New("Neqo HTTP/3 cannot use TCP TLS or HTTP/2 profiles")
@@ -107,7 +119,7 @@ func (c *Client) ConfigureMozillaTransport(mode, serverName, pin, clientProfile,
 		quic.backend = "neqo"
 		quic.fallback = h2Fallback
 		quic.timeout = timeout
-	} else if h2Fallback || timeout != 0 {
+	} else if profiles.QUIC != "" || h2Fallback || timeout != 0 {
 		return errors.New("QUIC fallback/timeout options require h3-post or h3-connect")
 	}
 	if !buildinfo.NSSAvailable {
@@ -133,7 +145,7 @@ func makeNativeTransport(mode, backend string, config *tls.Config, auth string, 
 	if err := nsstls.ValidateClientProfile(clientProfile); err != nil {
 		return nil, err
 	}
-	if clientProfile == nsstls.Firefox158 && backend != "nss" {
+	if browserprofile.IsFirefox(clientProfile) && backend != "nss" {
 		return nil, i18n.Error("TLS client profile requires NSS")
 	}
 
@@ -166,7 +178,7 @@ func makeNativeTransport(mode, backend string, config *tls.Config, auth string, 
 			if timeout == 0 {
 				timeout = 2 * time.Second
 			}
-			transport, err := neqo.NewTransport(neqo.Config{TLS: config, HandshakeTimeout: timeout})
+			transport, err := neqo.NewTransport(neqo.Config{TLS: config, HandshakeTimeout: timeout, BrowserProfile: quic.profile})
 			if err != nil {
 				return nil, err
 			}
@@ -176,6 +188,9 @@ func makeNativeTransport(mode, backend string, config *tls.Config, auth string, 
 			}
 			if quic.fallback {
 				receive, client := nativeH2FallbackProfiles(buildinfo.Current().NSSVersion)
+				if quic.profile != "" {
+					receive, client = quic.profile, quic.profile
+				}
 				h2, err := makeTLStransport("nss", config, receive, client)
 				if err != nil {
 					transport.CloseIdleConnections()
@@ -212,8 +227,8 @@ func makeNativeTransport(mode, backend string, config *tls.Config, auth string, 
 // nativeH2FallbackProfiles keeps the measured preset tied to its exact NSS
 // version. A newer native NSS must use its own defaults, not Go TLS.
 func nativeH2FallbackProfiles(nssVersion string) (receive, client string) {
-	if nssVersion == nsstls.Firefox158NSSVersion {
-		return h2profile.Firefox158, nsstls.Firefox158
+	if nssVersion == nsstls.DefaultProfileNSSVersion {
+		return h2profile.Firefox162, nsstls.Firefox162
 	}
 	return "", ""
 }

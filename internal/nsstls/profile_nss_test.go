@@ -20,7 +20,7 @@ import (
 
 func TestClientProfileRuntimeRequirement(t *testing.T) {
 	transport, err := NewTransportWithProfiles(&tls.Config{}, "", Firefox158)
-	if Version() == "3.130" {
+	if SupportsFirefoxProfile(Version()) {
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -32,8 +32,8 @@ func TestClientProfileRuntimeRequirement(t *testing.T) {
 }
 func requireFirefoxRuntime(t *testing.T) {
 	t.Helper()
-	if Version() != "3.130" {
-		t.Skip("pinned NSS 3.130 is exercised in release CI")
+	if !SupportsFirefoxProfile(Version()) {
+		t.Skip("requires a qualified NSS 3.130 or 3.135 build")
 	}
 }
 func TestClientProfileActualClientHelloAndSocketIsolation(t *testing.T) {
@@ -86,7 +86,7 @@ func TestClientProfileActualClientHelloAndSocketIsolation(t *testing.T) {
 	// TLS-1.3-only sockets. Preserve that real policy instead of rewriting bytes.
 	expectedSignatures := []uint16{1027, 1283, 1539, 2052, 2053, 2054, 515, 1025, 1281, 1537, 513}
 	for _, protocol := range []string{"h2", "http/1.1"} {
-		got := capture(Firefox158, protocol)
+		got := capture(Firefox162, protocol)
 		if !reflect.DeepEqual(got.SupportedGroups, expectedGroups) || !reflect.DeepEqual(got.KeyShareGroups, []uint16{4588, 29, 23}) || !reflect.DeepEqual(got.SignatureAlgorithms, expectedSignatures) {
 			t.Fatalf("actual preferences: %+v", got)
 		}
@@ -178,7 +178,7 @@ func TestClientProfileReuseAndFreshHandshake(t *testing.T) {
 }
 
 func BenchmarkClientProfileHandshake(b *testing.B) {
-	if Version() != "3.130" {
+	if !SupportsFirefoxProfile(Version()) {
 		b.Skip("requires pinned NSS runtime")
 	}
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("page")) }))

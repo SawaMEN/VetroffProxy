@@ -76,7 +76,7 @@ func nativeWorkload(ctx context.Context, origin, cert, backend, protocol string)
 	if backend == "nss" {
 		transport, err = nsstls.NewTransport(cfg)
 	} else if backend == "nss-firefox" {
-		transport, err = nsstls.NewTransportWithProfiles(cfg, "firefox-158", nsstls.Firefox158)
+		transport, err = nsstls.NewTransportWithProfiles(cfg, nsstls.Firefox162, nsstls.Firefox162)
 	} else if backend == "neqo" {
 		transport, err = neqo.NewTransport(neqo.Config{TLS: cfg, HandshakeTimeout: 2 * time.Second})
 	} else if backend == "go" && protocol == "h2" {

@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/SawaMEN/VetroffProxy/internal/browserprofile"
 	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
 	"github.com/SawaMEN/VetroffProxy/internal/reality"
 	"golang.org/x/net/http/httpguts"
@@ -33,13 +34,14 @@ const (
 )
 
 type transport struct {
-	reality  *reality.Client
-	config   *tls.Config
-	timeout  time.Duration
-	mu       sync.Mutex
-	origins  map[string]*connection
-	live     map[*connection]struct{} // includes draining/evicted native engines
-	sessions map[string]session
+	browserProfile string
+	reality        *reality.Client
+	config         *tls.Config
+	timeout        time.Duration
+	mu             sync.Mutex
+	origins        map[string]*connection
+	live           map[*connection]struct{} // includes draining/evicted native engines
+	sessions       map[string]session
 }
 type connection struct {
 	tlsState           tls.ConnectionState
@@ -89,14 +91,14 @@ type stream struct {
 	headerSeen               bool
 }
 
-func NewRealityTransport(identity *reality.Client, timeout time.Duration) (Transport, error) {
+func NewRealityTransport(identity *reality.Client, timeout time.Duration, browserProfile string) (Transport, error) {
 	if identity == nil || identity.Name() == "" {
 		return nil, reality.ErrConfig
 	}
 	if !nsstls.RealityQUICAvailable() {
 		return nil, reality.ErrUnavailable
 	}
-	cfg := Config{TLS: &tls.Config{ServerName: identity.Name(), SessionTicketsDisabled: true}, HandshakeTimeout: timeout}
+	cfg := Config{TLS: &tls.Config{ServerName: identity.Name(), SessionTicketsDisabled: true}, HandshakeTimeout: timeout, BrowserProfile: browserProfile}
 	return newTransport(cfg, identity)
 }
 
@@ -105,6 +107,9 @@ func NewTransport(config Config) (Transport, error) {
 }
 
 func newTransport(config Config, identity *reality.Client) (Transport, error) {
+	if config.BrowserProfile != "" && !browserprofile.IsFirefox(config.BrowserProfile) {
+		return nil, errors.New("unsupported Neqo browser profile")
+	}
 	if config.TLS == nil || config.TLS.InsecureSkipVerify || config.TLS.VerifyPeerCertificate != nil || len(config.TLS.Certificates) > 0 || config.TLS.GetClientCertificate != nil {
 		return nil, errors.New("unsupported or insecure Neqo TLS settings")
 	}
@@ -128,7 +133,7 @@ func newTransport(config Config, identity *reality.Client) (Transport, error) {
 	if err := <-checked; err != nil {
 		return nil, err
 	}
-	return &transport{reality: identity, config: config.TLS.Clone(), timeout: timeout, origins: make(map[string]*connection), live: make(map[*connection]struct{})}, nil
+	return &transport{browserProfile: browserprofile.Canonical(config.BrowserProfile), reality: identity, config: config.TLS.Clone(), timeout: timeout, origins: make(map[string]*connection), live: make(map[*connection]struct{})}, nil
 }
 
 // acquire never reuses a draining or expired native engine. A retired engine

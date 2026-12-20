@@ -338,8 +338,7 @@ rust/candidates/neqo-0.37.0/bridge-compatibility.patch rather than changing
 Rust and Go source text through inline Python. The candidate builder checks
 patch applicability in its scratch source, packages the patch and validates
 it against the trusted checkout. The embedded Go inputs are also compared
-with the trusted checkout. The Firefox 158-specific runtime guards remain
-unchanged, and the standalone build remains qualification-only.
+with the trusted checkout. At that point only NSS 3.130 was qualified for Firefox 158 preferences.
 
 ## Main-branch native qualification and Android provenance
 
@@ -347,9 +346,16 @@ The standalone build workflow now runs on relevant changes to main and pull
 requests. The existing pinned Firefox production release workflow remains
 independent. An ordinary Mozilla TCP/H2 client previously selected the
 measured Firefox 158 preferences even with NSS 3.135, causing startup to
-fail against the exact NSS 3.130 guard. Select ordinary native TLS/H2
-preferences for newer NSS; explicit Firefox 158 requests still fail closed
-unless its measured runtime is present. No Go TLS fallback is introduced.
+fail against the exact NSS 3.130 guard. NSS 3.135 keeps native defaults until an explicit profile is requested.
+
+The current browser reference is Firefox 162.0.1 for Linux x86-64.
+The archive digest in scripts/wire-capture.lock.json was checked against
+Mozilla's signed SHA256SUMS. The browser reports NSS 3.134 and NSPR 4.40.
+It runs separately from the VetroffProxy native libraries. The standalone
+REALITY build retains NSS 3.135, NSPR 4.41 and Neqo 0.37.0. The independent
+Firefox-based release build retains NSS 3.130 and Neqo 0.33.0.
+The firefox-162 and firefox-158 profiles share measured socket preferences.
+The TCP adapter still rejects other NSS versions. See [measurements](FEATURES.md#профиль-firefox-16201).
 
 The trusted-local archive smoke test now checks the extracted NSS and NSPR
 version functions (not the build host), the Neqo bridge revision, and executes

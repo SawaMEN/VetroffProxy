@@ -106,6 +106,9 @@ func (c *connection) run() {
 		return
 	}
 	settings := putFields(c.name, socket.LocalAddr().String(), socket.RemoteAddr().String())
+	if c.owner.browserProfile != "" {
+		settings = append(settings, putFields(c.owner.browserProfile)...)
+	}
 	if c.owner.reality != nil {
 		proof, err = nsstls.BeginRealityQUIC(c.owner.reality, nil)
 		if err != nil {

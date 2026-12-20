@@ -73,7 +73,7 @@ func (*ServerIdentity) Nickname() string { return "" }
 func (*ServerIdentity) Close() error     { return nil }
 
 func RealityAvailable() bool { return false }
-func NewRealityTransport(*reality.Client, string, func(context.Context, string, string) (net.Conn, error)) (Transport, error) {
+func NewRealityTransport(*reality.Client, string, string, func(context.Context, string, string) (net.Conn, error)) (Transport, error) {
 	return nil, reality.ErrUnavailable
 }
 func AcceptRealityContext(_ context.Context, raw net.Conn, _ *reality.Server) (net.Conn, error) {

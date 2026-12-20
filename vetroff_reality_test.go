@@ -29,8 +29,8 @@ func TestRealityRejectMixedPolicies(t *testing.T) {
 		func(c *ft.ClientConfig) { c.Transport = "wss" },
 		func(c *ft.ClientConfig) { c.Transport = "auto" },
 		func(c *ft.ClientConfig) { c.H3Fallback = "h2" },
-		func(c *ft.ClientConfig) { c.BrowserProfile = "firefox-158" },
-		func(c *ft.ClientConfig) { c.TLSClientProfile = "firefox-158" },
+		func(c *ft.ClientConfig) { c.BrowserProfile = "unknown" },
+		func(c *ft.ClientConfig) { c.TLSClientProfile = "unknown" },
 		func(c *ft.ClientConfig) { c.CACertFile = "ca.pem" },
 		func(c *ft.ClientConfig) { c.ServerName = "other.example" },
 		func(c *ft.ClientConfig) { c.SPKIPin = "pin" },
@@ -50,6 +50,11 @@ func TestRealityRejectMixedPolicies(t *testing.T) {
 }
 
 func TestRealityNativeCarriers(t *testing.T) {
+	for _, preset := range []string{"", ft.BrowserProfileFirefox162} {
+		t.Run("profile="+preset, func(t *testing.T) { testRealityNativeCarriers(t, preset) })
+	}
+}
+func testRealityNativeCarriers(t *testing.T, preset string) {
 	if !nsstls.RealityAvailable() {
 		if os.Getenv("VETROFF_REQUIRE_REALITY") == "1" {
 			t.Fatal("missing REALITY NSS hooks")
@@ -109,7 +114,7 @@ func TestRealityNativeCarriers(t *testing.T) {
 	}()
 	for _, mode := range modes {
 		t.Run(mode, func(t *testing.T) {
-			cfg := ft.ClientConfig{Credentials: credentials, ServerURL: "https://" + l.Addr().String(), RealityFile: filepath.Join(dir, "client.json"), Transport: mode}
+			cfg := ft.ClientConfig{Credentials: credentials, ServerURL: "https://" + l.Addr().String(), RealityFile: filepath.Join(dir, "client.json"), Transport: mode, BrowserProfile: preset}
 			if strings.HasPrefix(mode, "xhttp-") {
 				cfg.XHTTPPath = "/test/"
 			}

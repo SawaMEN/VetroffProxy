@@ -25,6 +25,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/SawaMEN/VetroffProxy/internal/browserprofile"
 	"github.com/SawaMEN/VetroffProxy/internal/h2profile"
 	"github.com/SawaMEN/VetroffProxy/internal/i18n"
 	"github.com/SawaMEN/VetroffProxy/internal/reality"
@@ -200,7 +201,7 @@ func wrapSession(ctx context.Context, raw net.Conn, name string, config *tls.Con
 		return nil, err
 	}
 	var profileID C.int
-	if profile == Firefox158 {
+	if browserprofile.IsFirefox(profile) {
 		profileID = 1
 	}
 	protocol := "h2"
@@ -847,8 +848,8 @@ func checkClientProfile(name string) error {
 	if err := ValidateClientProfile(name); err != nil {
 		return err
 	}
-	if name == Firefox158 && Version() != Firefox158NSSVersion {
-		return i18n.Error("firefox-158 TLS client profile requires the pinned NSS 3.130 runtime")
+	if browserprofile.IsFirefox(name) && !SupportsFirefoxProfile(Version()) {
+		return i18n.Error("Firefox TLS client profiles require NSS 3.130 or 3.135")
 	}
 	return nil
 }

@@ -956,7 +956,7 @@ func TestRealityQUICTrustBeforeCredentials(t *testing.T) {
 		}
 	}
 	newClient := func(id *reality.Client) Transport {
-		tr, err := NewRealityTransport(id, 2*time.Second)
+		tr, err := NewRealityTransport(id, 2*time.Second, nsstls.Firefox162)
 		if err != nil {
 			t.Fatal(err)
 		}

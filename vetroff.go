@@ -26,12 +26,18 @@ import (
 )
 
 const ProtocolDraft = buildinfo.ProtocolDraft
+
+// Firefox 162.0.1 settings for the manual and transport-aware selectors.
+const HTTP2ReceiveFirefox162 = h2profile.Firefox162
+const TLSClientFirefox162 = nsstls.Firefox162
+const BrowserProfileFirefox162 = transportengine.BrowserFirefox162
+
 const HTTP2ReceiveFirefox158 = h2profile.Firefox158
 
-// TLSClientFirefox158 opts into measured preferences on pinned NSS 3.130.
+// TLSClientFirefox158 opts into measured preferences on NSS 3.130 or 3.135.
 const TLSClientFirefox158 = nsstls.Firefox158
 
-// BrowserProfileFirefox158 opts into the pinned NSS+H2 preferences, H2 only.
+// BrowserProfileFirefox158 selects NSS and HTTP/2 settings for H2 and XHTTP, or Neqo receive limits for HTTP/3.
 const BrowserProfileFirefox158 = transportengine.BrowserFirefox158
 
 // ErrProtocolNegotiation identifies missing or incompatible wire confirmation.
@@ -58,7 +64,7 @@ type ClientConfig struct {
 	Credentials            Credentials
 	CACertFile             string
 	Engine                 string // Empty uses auto on NSS builds, builtin otherwise; Mozilla builds require native TLS for all engines.
-	BrowserProfile         string // Experimental local TLS/H2 preset: firefox-158; requires NSS, fails closed.
+	BrowserProfile         string // Local firefox-162 or firefox-158 preset for H2, XHTTP or H3. Requires native Mozilla support.
 	TLSBackend             string // Empty selects auto; Mozilla builds reject Go TLS.
 	Transport              string // Empty selects h2-connect.
 	QUICBackend            string // Empty selects the engine default; Mozilla builds reject quic-go.

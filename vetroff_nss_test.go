@@ -32,7 +32,7 @@ func TestPublicNSSDialHalfClose(t *testing.T) { testPublicDialHalfCloseAndSetupC
 func TestPublicNSSClosePendingDial(t *testing.T) { testPublicCloseCancelsPendingDial(t, "nss") }
 
 func TestPublicNSSMozillaProfile(t *testing.T) {
-	if nsstls.Version() != "3.130" {
+	if !nsstls.SupportsFirefoxProfile(nsstls.Version()) {
 		t.Skip("requires pinned NSS runtime")
 	}
 	testPublicDialHalfCloseAndSetupContext(t, "nss", ft.TLSClientFirefox158)

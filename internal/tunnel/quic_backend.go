@@ -43,6 +43,7 @@ func (s *Server) ServeHTTP3(ctx context.Context, packetConn net.PacketConn, conf
 }
 
 type quicSettings struct {
+	profile  string
 	backend  string
 	fallback bool
 	timeout  time.Duration

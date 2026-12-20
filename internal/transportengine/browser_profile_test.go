@@ -6,13 +6,14 @@ import (
 
 	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
 	"github.com/SawaMEN/VetroffProxy/internal/h2profile"
+	"github.com/SawaMEN/VetroffProxy/internal/neqo"
 	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
 )
 
 func TestBrowserProfileFirefox158RequiresNativeNSS(t *testing.T) {
-	for _, mode := range []string{"", "h2-connect", "h2-post"} {
+	for _, mode := range []string{"", "h2-connect", "h2-post", "xhttp-stream-one", "xhttp-stream-up", "xhttp-packet-up"} {
 		plan, err := Resolve(Config{BrowserProfile: BrowserFirefox158, Transport: mode})
-		if !buildinfo.NSSAvailable || buildinfo.Current().NSSVersion != nsstls.Firefox158NSSVersion {
+		if !buildinfo.NSSAvailable || !nsstls.SupportsFirefoxProfile(buildinfo.Current().NSSVersion) {
 			if err == nil {
 				t.Fatalf("browser profile silently selected a non-native backend: %+v", plan)
 			}
@@ -33,12 +34,42 @@ func TestBrowserProfileFirefox158RequiresNativeNSS(t *testing.T) {
 	}
 }
 
+func TestBrowserProfileFirefox162(t *testing.T) {
+	for _, name := range []string{"firefox-162", "firefox-162.0.1"} {
+		for _, mode := range []string{"h2-connect", "h2-post", "xhttp-stream-one", "xhttp-stream-up", "xhttp-packet-up", "h3-connect", "h3-post"} {
+			cfg, err := resolveBrowserProfile(Config{BrowserProfile: name, Transport: mode})
+			if err != nil || cfg.BrowserProfile != BrowserFirefox162 || cfg.Engine != "mozilla" {
+				t.Fatalf("profile %q / %s: %+v %v", name, mode, cfg, err)
+			}
+			p := (Plan{cfg}).profiles()
+			if isH3(mode) {
+				if p.QUIC != BrowserFirefox162 || p.TLS != "" || p.HTTP2 != "" {
+					t.Fatalf("H3 profile leaked TCP settings: %+v", p)
+				}
+			} else if p.QUIC != "" || p.TLS != nsstls.Firefox162 || p.HTTP2 != h2profile.Firefox162 {
+				t.Fatalf("lost TCP profiles: %+v", p)
+			}
+		}
+	}
+	for _, cfg := range []Config{
+		{BrowserProfile: "firefox-162.0.2"},
+		{BrowserProfile: BrowserFirefox162, TLSClientProfile: nsstls.Firefox158},
+		{BrowserProfile: BrowserFirefox162, HTTP2ReceiveProfile: h2profile.Firefox158},
+	} {
+		if _, err := resolveBrowserProfile(cfg); err == nil {
+			t.Fatalf("accepted conflicting profiles: %+v", cfg)
+		}
+	}
+}
+
 func TestBrowserProfileFirefox158RejectsIncompatibleOptions(t *testing.T) {
 	for _, cfg := range []Config{
 		{BrowserProfile: "unrecognized"},
-		{BrowserProfile: BrowserFirefox158, Transport: "h3-connect"},
-		{BrowserProfile: BrowserFirefox158, Transport: "h3-post"},
-		{BrowserProfile: BrowserFirefox158, Transport: "xhttp-stream-one"},
+		{BrowserProfile: BrowserFirefox158, Transport: "h3-connect", TLSClientProfile: nsstls.Firefox158},
+		{BrowserProfile: BrowserFirefox158, Transport: "h3-post", HTTP2ReceiveProfile: h2profile.Firefox158},
+		{BrowserProfile: BrowserFirefox158, Transport: "h3-post", QUICBackend: "quic-go"},
+		{BrowserProfile: BrowserFirefox158, Transport: "xhttp-stream-one", TLSBackend: "go"},
+		{BrowserProfile: BrowserFirefox158, Transport: "auto"},
 		{BrowserProfile: BrowserFirefox158, Transport: "wss"},
 		{BrowserProfile: BrowserFirefox158, TLSBackend: "go"},
 		{BrowserProfile: BrowserFirefox158, Engine: "necko"},
@@ -73,11 +104,11 @@ func TestMozillaTCPProfilesFollowExactRuntime(t *testing.T) {
 	for _, transport := range []string{"h2-connect", "h2-post", "xhttp-stream-one", "xhttp-stream-up", "xhttp-packet-up", "wss"} {
 		t.Run(transport, func(t *testing.T) {
 			cfg := Config{Transport: transport, TLSClientProfile: "default", HTTP2ReceiveProfile: "default"}
-			legacy, err := resolveMozillaTCPProfiles(cfg, nsstls.Firefox158NSSVersion)
-			if err != nil || legacy.TLSClientProfile != nsstls.Firefox158 {
+			legacy, err := resolveMozillaTCPProfiles(cfg, nsstls.DefaultProfileNSSVersion)
+			if err != nil || legacy.TLSClientProfile != nsstls.Firefox162 {
 				t.Fatalf("legacy runtime lost profile: %+v %v", legacy, err)
 			}
-			if transport != "wss" && legacy.HTTP2ReceiveProfile != h2profile.Firefox158 {
+			if transport != "wss" && legacy.HTTP2ReceiveProfile != h2profile.Firefox162 {
 				t.Fatalf("legacy runtime lost H2 profile: %+v", legacy)
 			}
 			modern, err := resolveMozillaTCPProfiles(cfg, "3.135")
@@ -87,9 +118,12 @@ func TestMozillaTCPProfilesFollowExactRuntime(t *testing.T) {
 			if transport != "wss" && modern.HTTP2ReceiveProfile != "default" {
 				t.Fatalf("modern runtime accidentally forced legacy H2 profile: %+v", modern)
 			}
-			cfg.TLSClientProfile = nsstls.Firefox158
-			if _, err := resolveMozillaTCPProfiles(cfg, "3.135"); err == nil {
-				t.Fatal("explicit incompatible Firefox 158 profile must fail closed")
+			cfg.TLSClientProfile = nsstls.Firefox162
+			if qualified, err := resolveMozillaTCPProfiles(cfg, "3.135"); err != nil || qualified.TLSClientProfile != nsstls.Firefox162 {
+				t.Fatalf("explicit 3.135 preset: %+v %v", qualified, err)
+			}
+			if _, err := resolveMozillaTCPProfiles(cfg, "3.134"); err == nil {
+				t.Fatal("explicit incompatible Firefox 162 profile must fail closed")
 			}
 		})
 	}
@@ -103,8 +137,27 @@ func TestMozillaLinkedRuntimeDefaultProfiles(t *testing.T) {
 	if err != nil || p.Engine != "mozilla" || p.TLSBackend != "nss" {
 		t.Fatalf("ordinary H2 must retain native TLS: %+v %v", p, err)
 	}
-	if buildinfo.Current().NSSVersion != nsstls.Firefox158NSSVersion &&
-		(p.TLSClientProfile == nsstls.Firefox158 || p.HTTP2ReceiveProfile == h2profile.Firefox158) {
-		t.Fatal("new runtime selected legacy measured profile")
+	if buildinfo.Current().NSSVersion != nsstls.DefaultProfileNSSVersion &&
+		(p.TLSClientProfile == nsstls.Firefox162 || p.HTTP2ReceiveProfile == h2profile.Firefox162) {
+		t.Fatal("new runtime selected implicit measured profile")
+	}
+}
+
+func TestBrowserProfileNeqo(t *testing.T) {
+	for _, mode := range []string{"h3-connect", "h3-post"} {
+		for _, identity := range []string{"", "identity.json"} {
+			p, err := Resolve(Config{BrowserProfile: BrowserFirefox162, Transport: mode, RealityFile: identity})
+			available := neqo.Available && buildinfo.NSSAvailable && (identity == "" || nsstls.RealityQUICAvailable())
+			if !available {
+				if err == nil {
+					t.Fatalf("%s unexpectedly accepted: %+v", mode, p)
+				}
+				continue
+			}
+			if err != nil || p.Engine != "mozilla" || p.QUICBackend != "neqo" || p.profiles().QUIC != BrowserFirefox162 ||
+				p.TLSClientProfile != "" || p.HTTP2ReceiveProfile != "" || (identity != "" && p.H3Fallback != "none") {
+				t.Fatalf("wrong H3 policy %+v %v", p, err)
+			}
+		}
 	}
 }

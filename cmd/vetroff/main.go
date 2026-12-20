@@ -17,6 +17,7 @@ import (
 	"github.com/SawaMEN/VetroffProxy/internal/access"
 	"github.com/SawaMEN/VetroffProxy/internal/authheader"
 	"github.com/SawaMEN/VetroffProxy/internal/bootstrap"
+	"github.com/SawaMEN/VetroffProxy/internal/browserprofile"
 	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
 	"github.com/SawaMEN/VetroffProxy/internal/contract"
 	"github.com/SawaMEN/VetroffProxy/internal/egress"
@@ -467,7 +468,7 @@ func main() {
 		neckoBundle := fs.String("necko-bundle", "", "verified Necko bundle directory (with --engine necko)")
 		browserProfile := new(string)
 		if os.Args[1] == "client" {
-			fs.StringVar(browserProfile, "browser-profile", "", "pinned native NSS/H2 browser profile: firefox-158 (not full Firefox equivalence)")
+			fs.StringVar(browserProfile, "browser-profile", "", i18n.Text("Firefox 162.0.1 (firefox-162) or firefox-158 settings for H2, XHTTP or H3"))
 		}
 		engine := new(string)
 		if os.Args[1] == "client" {
@@ -500,9 +501,9 @@ func main() {
 		tlsProfile := new(string)
 		*tlsProfile = "default"
 		if os.Args[1] == "client" {
-			fs.StringVar(tlsProfile, "tls-client-profile", "default", i18n.Text("TLS client profile: default or measured firefox-158 preferences (compatible native runtime required)"))
+			fs.StringVar(tlsProfile, "tls-client-profile", "default", i18n.Text("TLS client profile: default, firefox-162 or firefox-158 (NSS 3.130 or 3.135)"))
 		}
-		h2Profile := fs.String("h2-receive-profile", "default", i18n.Text("HTTP/2 receive profile: default or experimental firefox-158"))
+		h2Profile := fs.String("h2-receive-profile", "default", i18n.Text("HTTP/2 receive profile: default, firefox-162 or firefox-158"))
 		sni := fs.String("sni", "", i18n.Text("verified TLS server name (default: URL hostname)"))
 		pin := fs.String("pin-sha256", "", i18n.Text("additional server SPKI pin: sha256/base64"))
 		encryption := fs.String("encryption", "tls13", i18n.Text("encryption: tls13 (secure negotiation only)"))
@@ -740,12 +741,12 @@ func main() {
 				intent.NeckoBundle = filepath.Dir(exe)
 			}
 		}
-		if *engine == "mozilla" || *engine == "auto" {
+		if *engine == "mozilla" || *engine == "auto" || browserprofile.IsFirefox(*browserProfile) {
 			explicit := map[string]bool{}
 			fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 			// A connection link pins a server-selected carrier; do not
 			// overwrite it with speculative H3 discovery.
-			if *realityFile == "" && *engine == "mozilla" && !explicit["transport"] && *link == "" && *linkFile == "" {
+			if *realityFile == "" && !browserprofile.IsFirefox(*browserProfile) && *engine == "mozilla" && !explicit["transport"] && *link == "" && *linkFile == "" {
 				intent.Transport = "auto"
 			}
 			if !explicit["quic-backend"] {

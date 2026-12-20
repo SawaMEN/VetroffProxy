@@ -1,17 +1,26 @@
 package nsstls
 
-import "github.com/SawaMEN/VetroffProxy/internal/i18n"
+import (
+	"github.com/SawaMEN/VetroffProxy/internal/browserprofile"
+	"github.com/SawaMEN/VetroffProxy/internal/i18n"
+)
 
-// Firefox158 selects measured NSS groups, key shares and signature preferences.
-// It is deliberately not a claim of full Firefox/Necko fingerprint parity.
-const Firefox158 = "firefox-158"
+// Firefox 162.0.1 and 158 share the measured NSS socket preferences.
+const Firefox162 = browserprofile.Firefox162
+const Firefox158 = browserprofile.Firefox158
 
-// Firefox158NSSVersion is the measured runtime, not a minimum NSS version.
-const Firefox158NSSVersion = "3.130"
+// DefaultProfileNSSVersion is the runtime with implicit TCP preferences.
+const DefaultProfileNSSVersion = "3.130"
 
 func ValidateClientProfile(name string) error {
-	if name != "" && name != "default" && name != Firefox158 {
-		return i18n.Error("unknown TLS client profile (choose default or firefox-158)")
+	if name != "" && name != "default" && !browserprofile.IsFirefox(name) {
+		return i18n.Error("unknown TLS client profile (choose default, firefox-162 or firefox-158)")
 	}
 	return nil
+}
+
+// SupportsFirefoxProfile lists the exact NSS runtimes tested with the socket
+// preferences. Only the original runtime selects them implicitly.
+func SupportsFirefoxProfile(version string) bool {
+	return version == DefaultProfileNSSVersion || version == "3.135"
 }

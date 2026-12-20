@@ -43,6 +43,7 @@ func RetryableReset(err error) bool {
 type Config struct {
 	TLS              *tls.Config
 	HandshakeTimeout time.Duration
+	BrowserProfile   string // Measured receive limits only. Neqo retains ownership of QUIC TLS.
 }
 type Transport interface {
 	http.RoundTripper

@@ -11,6 +11,8 @@ import (
 	"io"
 	"net"
 	"sync"
+
+	"github.com/SawaMEN/VetroffProxy/internal/browserprofile"
 )
 
 const (
@@ -21,12 +23,12 @@ const (
 var clientPreface = []byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
 
 // WrapNSSConn transforms only the first client HTTP/2 SETTINGS frame when
-// the measured Firefox 158 profile is enabled. HPACK, actual request headers,
+// a measured Firefox profile is enabled. HPACK, actual request headers,
 // frames after SETTINGS, flow control and local limits are still handled
 // by Go/x/net/http2. The wrapper is installed over the NSS plaintext API,
 // not over a raw socket or inside the TLS protocol.
 func WrapNSSConn(conn net.Conn, profile string) net.Conn {
-	if profile != Firefox158 {
+	if !browserprofile.IsFirefox(profile) {
 		return conn
 	}
 	return &settingsConn{Conn: conn}

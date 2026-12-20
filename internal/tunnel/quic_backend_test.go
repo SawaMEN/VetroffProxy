@@ -106,8 +106,8 @@ func TestQUICSettingsValidationRollback(t *testing.T) {
 }
 
 func TestNativeH2FallbackProfilesMatchNSSRuntime(t *testing.T) {
-	receive, client := nativeH2FallbackProfiles(nsstls.Firefox158NSSVersion)
-	if receive != h2profile.Firefox158 || client != nsstls.Firefox158 {
+	receive, client := nativeH2FallbackProfiles(nsstls.DefaultProfileNSSVersion)
+	if receive != h2profile.Firefox162 || client != nsstls.Firefox162 {
 		t.Fatal("measured NSS runtime lost its H2 fallback profile")
 	}
 	for _, version := range []string{"3.135", "3.129", ""} {

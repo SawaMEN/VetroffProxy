@@ -53,12 +53,12 @@ func pair(t *testing.T) (*reality.Client, *reality.Server) {
 func TestRealityTCP(t *testing.T) {
 	client, server := pair(t)
 	if !RealityAvailable() {
-		if _, err := NewRealityTransport(client, "", nil); !errors.Is(err, reality.ErrUnavailable) {
+		if _, err := NewRealityTransport(client, "", "", nil); !errors.Is(err, reality.ErrUnavailable) {
 			t.Fatal(err)
 		}
 		requireReality(t)
 	}
-	if _, err := NewRealityTransport(client, "", nil); err != nil {
+	if _, err := NewRealityTransport(client, "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, bad := range []bool{false, true} {
@@ -151,7 +151,7 @@ func TestRealityNoCredentialsBeforeProof(t *testing.T) {
 	server.TLS = &tls.Config{MinVersion: tls.VersionTLS13}
 	server.StartTLS()
 	defer server.Close()
-	tr, err := NewRealityTransport(client, "", nil)
+	tr, err := NewRealityTransport(client, "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

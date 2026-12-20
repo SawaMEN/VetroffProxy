@@ -22,7 +22,9 @@ import (
 
 	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
 	"github.com/SawaMEN/VetroffProxy/internal/neqo"
+	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
 	"github.com/SawaMEN/VetroffProxy/internal/testnet"
+	"github.com/SawaMEN/VetroffProxy/internal/transportengine"
 	"github.com/SawaMEN/VetroffProxy/internal/tunnel"
 	"github.com/quic-go/quic-go/http3"
 )
@@ -256,34 +258,47 @@ func TestMozillaServerNativeCarriers(t *testing.T) {
 			t.Error("native server failed to stop")
 		}
 	}()
+	echo := func(t *testing.T, mode, profile string) {
+		client, err := tunnel.NewClient("https://"+listener.Addr().String(), "alice", "secret", cert)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.Close()
+		if profile == "" {
+			err = client.ConfigureMozillaTransport(mode, "localhost", "", "", "", false, 0)
+		} else {
+			plan, resolveErr := transportengine.Resolve(transportengine.Config{BrowserProfile: profile, Transport: mode, H3Fallback: "none"})
+			if resolveErr != nil {
+				t.Fatal(resolveErr)
+			}
+			err = plan.Apply(client, "localhost", "")
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		client.ConnectTimeout = 5 * time.Second
+		attempt, stop := context.WithTimeout(ctx, 10*time.Second)
+		defer stop()
+		conn, err := client.DialContext(attempt, "tcp", target.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		payload := bytes.Repeat([]byte("native TLS carrier echo "), 1024)
+		if _, err := conn.Write(payload); err != nil {
+			t.Fatal(err)
+		}
+		got := make([]byte, len(payload))
+		if _, err := io.ReadFull(conn, got); err != nil || !bytes.Equal(got, payload) {
+			t.Fatalf("native echo: %d bytes, %v", len(got), err)
+		}
+	}
 	for _, mode := range modes {
-		t.Run(mode, func(t *testing.T) {
-			client, err := tunnel.NewClient("https://"+listener.Addr().String(), "alice", "secret", cert)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer client.Close()
-			if err := client.ConfigureMozillaTransport(mode, "localhost", "", "", "", false, 0); err != nil {
-				t.Fatal(err)
-			}
-			client.ConnectTimeout = 5 * time.Second
-			attempt, stop := context.WithTimeout(ctx, 10*time.Second)
-			defer stop()
-			conn, err := client.DialContext(attempt, "tcp", target.Addr().String())
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer conn.Close()
-			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-			payload := bytes.Repeat([]byte("native TLS carrier echo "), 1024)
-			if _, err := conn.Write(payload); err != nil {
-				t.Fatal(err)
-			}
-			got := make([]byte, len(payload))
-			if _, err := io.ReadFull(conn, got); err != nil || !bytes.Equal(got, payload) {
-				t.Fatalf("native echo: %d bytes, %v", len(got), err)
-			}
-		})
+		t.Run(mode, func(t *testing.T) { echo(t, mode, "") })
+		if mode != "wss" && nsstls.SupportsFirefoxProfile(buildinfo.Current().NSSVersion) {
+			t.Run("firefox-162/"+mode, func(t *testing.T) { echo(t, mode, transportengine.BrowserFirefox162) })
+		}
 	}
 	t.Run("udp-over-h2", func(t *testing.T) {
 		udp, err := net.ListenPacket("udp", "127.0.0.1:0")

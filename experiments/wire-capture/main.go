@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SawaMEN/VetroffProxy/internal/transportengine"
 	"github.com/SawaMEN/VetroffProxy/internal/tunnel"
 	"github.com/SawaMEN/VetroffProxy/internal/webprofile"
 	"github.com/quic-go/quic-go"
@@ -135,27 +136,37 @@ func sample(origin, cert, backend, protocol string) error {
 		return e
 	}
 	defer c.Close()
-	selected := backend
-	if backend == "neqo" {
-		selected = "auto"
-	}
-	if e = c.SetTLSBackend(selected); e != nil {
-		return e
-	}
 	mode := "h2-connect"
 	if protocol == "h3" {
 		mode = "h3-post"
 	}
-	if e = c.SetTransport(mode); e != nil {
-		return e
-	}
-	if backend == "neqo" {
-		if e = c.SetQUICBackend("neqo", false, 2*time.Second); e != nil {
+	if backend == "vetroff-firefox-162" {
+		plan, err := transportengine.Resolve(transportengine.Config{BrowserProfile: transportengine.BrowserFirefox162, Transport: mode, H3Fallback: "none"})
+		if err != nil {
+			return err
+		}
+		if err = plan.Apply(c, "localhost", ""); err != nil {
+			return err
+		}
+	} else {
+		selected := backend
+		if backend == "neqo" {
+			selected = "auto"
+		}
+		if e = c.SetTLSBackend(selected); e != nil {
 			return e
 		}
-	}
-	if e = c.SetServerIdentity("localhost", ""); e != nil {
-		return e
+		if e = c.SetTransport(mode); e != nil {
+			return e
+		}
+		if backend == "neqo" {
+			if e = c.SetQUICBackend("neqo", false, 2*time.Second); e != nil {
+				return e
+			}
+		}
+		if e = c.SetServerIdentity("localhost", ""); e != nil {
+			return e
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -171,7 +182,7 @@ func run() error {
 	key := flag.String("key", "", "fixture key")
 	out := flag.String("out", "", "new observation JSON")
 	ready := flag.String("ready", "", "new readiness JSON")
-	backend := flag.String("sample", "", "optional go/nss/neqo client")
+	backend := flag.String("sample", "", "optional go/nss/neqo/vetroff-firefox-162 client")
 	flag.Parse()
 	if *protocol != "h2" && *protocol != "h3" {
 		return errors.New("unsupported protocol")

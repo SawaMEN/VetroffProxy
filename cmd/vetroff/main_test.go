@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/SawaMEN/VetroffProxy/internal/bootstrap"
+	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
 	"github.com/SawaMEN/VetroffProxy/internal/profile"
 )
 
@@ -282,15 +284,21 @@ func TestTLSClientProfileWithStdinLinkRejectsGoWithoutDisclosure(t *testing.T) {
 	share := helperCommand(ctx, "share", "--server", "https://a.example", "--tls-backend", "go")
 	share.Env = helperEnv(true)
 	output, e := share.Output()
-	if e != nil {
+	link := strings.TrimSpace(string(output))
+	if buildinfo.MozillaOnly {
+		if e == nil {
+			t.Fatal("Mozilla exported a Go TLS link")
+		}
+		// Also check a link imported from a legacy client.
+		link = "vetroff://" + base64.RawURLEncoding.EncodeToString([]byte(`{"v":1,"servers":["https://a.example"],"username":"alice","password":"example-only-password","tls":"go"}`))
+	} else if e != nil {
 		t.Fatal(e)
 	}
-	link := strings.TrimSpace(string(output))
-	client := helperCommand(ctx, "client", "--link-file", "-", "--tls-client-profile", "firefox-158")
+	client := helperCommand(ctx, "client", "--link-file", "-", "--tls-client-profile", "firefox-162")
 	client.Env = helperEnv(false)
 	client.Stdin = strings.NewReader(link + "\n")
 	rejected, e := client.CombinedOutput()
-	if e == nil || !strings.Contains(string(rejected), "NSS") || strings.Contains(string(rejected), "vetroff://") || strings.Contains(string(rejected), "example-only-password") {
+	if e == nil || (!buildinfo.MozillaOnly && !strings.Contains(string(rejected), "NSS")) || strings.Contains(string(rejected), link) || strings.Contains(string(rejected), "example-only-password") || strings.Contains(string(rejected), "a.example") {
 		t.Fatal("profile ignored or credentials disclosed", e)
 	}
 }

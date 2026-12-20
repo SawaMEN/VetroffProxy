@@ -11,7 +11,7 @@ import tempfile
 
 import mozilla_runtime
 
-FIREFOX = "162.0"
+FIREFOX = "162.0.1"
 NSS = "3.134"
 NSPR = "4.41"
 NSS_HEADERS = "72611a02c4348e03bccc684c32990b8c93497648"
