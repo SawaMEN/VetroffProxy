@@ -14,6 +14,15 @@ class WorkflowContracts(unittest.TestCase):
                     self.assertTrue(called.is_file(), 'missing reusable workflow')
                     self.assertRegex(called.read_text(), r'(?m)^  workflow_call:')
 
+    def test_native_go_tests_use_the_checked_out_module(self):
+        workflows = Path(__file__).resolve().parents[1] / '.github/workflows'
+        for name, module in [('necko-experiment.yml', 'vetroff/go.mod'),
+                             ('necko-runtime-test.yml', 'go.mod'),
+                             ('stage10-fingerprint.yml', 'go.mod')]:
+            with self.subTest(workflow=name):
+                lines = (workflows / name).read_text().splitlines()
+                self.assertIn('go-version-file: ' + module, [line.strip() for line in lines])
+
     def test_source_and_runtime_artifact_names_do_not_collide(self):
         root = Path(__file__).resolve().parents[1] / '.github/workflows'
         names = lambda file: set(re.findall(r'^          name: (.+)$', (root / file).read_text(), re.M))
