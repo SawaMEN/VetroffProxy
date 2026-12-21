@@ -101,8 +101,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	settings, settingsErr := xhttp.Normalize(s.XHTTPSettings.Path, s.XHTTPSettings.Host)
-	if settingsErr == nil && r.ProtoMajor == 2 && xhttp.MatchesAt(r, settings) {
+	if r.ProtoMajor == 2 && xhttp.MatchesAt(r, s.XHTTPSettings) {
 		s.serveXHTTP(w, r)
 		return
 	}

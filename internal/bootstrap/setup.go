@@ -37,6 +37,8 @@ type ServerConfig struct {
 	Version               int                     `json:"v"`
 	H3Listen              string                  `json:"h3_listen,omitempty"`
 	EnableUDP             bool                    `json:"enable_udp,omitempty"`
+	Padding               bool                    `json:"padding,omitempty"`
+	AllowPrivate          bool                    `json:"allow_private,omitempty"`
 	AdaptivePadding       bool                    `json:"adaptive_padding,omitempty"`
 	ProbeKey              string                  `json:"probe_key,omitempty"`
 	AdaptiveFragmentation bool                    `json:"adaptive_fragmentation,omitempty"`
@@ -91,6 +93,9 @@ func ReadServer(path string) (ServerConfig, error) {
 		return ServerConfig{}, ErrConfig
 	}
 	if c.ProtocolPolicy.Validate() != nil || c.ProtocolPolicy == contract.ProtocolStrict && (c.BondHub || c.BondUpstream != "" || c.ClusterFile != "") {
+		return ServerConfig{}, ErrConfig
+	}
+	if c.Padding && c.AdaptivePadding {
 		return ServerConfig{}, ErrConfig
 	}
 	if _, err := stealth.ParseTimingJitter(c.TimingJitter, c.AdaptivePadding); err != nil {

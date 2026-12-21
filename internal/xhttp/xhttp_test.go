@@ -17,7 +17,7 @@ func TestStreamingCarrierWire(t *testing.T) {
 			served := make(chan struct{})
 			s := &Server{MaxSessions: 1, Authorized: func(r *http.Request) bool { return r.Header.Get("Proxy-Authorization") == "token" }, ServeConn: func(c net.Conn, r *http.Request) { defer close(served); _, _ = io.Copy(c, c) }}
 			h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if !Matches(r) {
+				if !MatchesAt(r, Settings{}) {
 					t.Error("unexpected path", r.URL.Path)
 				}
 				if len(r.Header.Get("Referer")) < 100 {
@@ -36,7 +36,7 @@ func TestStreamingCarrierWire(t *testing.T) {
 			server.EnableHTTP2 = true
 			server.StartTLS()
 			defer server.Close()
-			c, err := Dial(context.Background(), server.Client().Transport, server.URL, mode, "token", "")
+			c, err := DialWithSettings(context.Background(), server.Client().Transport, server.URL, mode, "token", "", Settings{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -70,14 +70,14 @@ func TestAdmissionAndPairExpiry(t *testing.T) {
 		t.Fatal("unauthenticated allocation")
 	}
 	id := "00000000-0000-4000-8000-000000000001"
-	p, ok := s.claim(id, true)
+	p, ok := s.claim(id, true, t.Context())
 	if !ok {
 		t.Fatal("claim")
 	}
-	if _, ok := s.claim(id, true); ok {
+	if _, ok := s.claim(id, true, t.Context()); ok {
 		t.Fatal("duplicate upload accepted")
 	}
-	if _, ok := s.claim("00000000-0000-4000-8000-000000000002", true); ok {
+	if _, ok := s.claim("00000000-0000-4000-8000-000000000002", true, t.Context()); ok {
 		t.Fatal("limit bypass")
 	}
 	s.mu.Lock()
@@ -96,7 +96,7 @@ func TestAdmissionAndPairExpiry(t *testing.T) {
 }
 func TestPathValidation(t *testing.T) {
 	for _, path := range []string{Path + "bad", Path + "00000000-0000-4000-8000-000000000001/00", Path + "?token=secret", Path + "%2f", Path + "../"} {
-		if Matches(httptest.NewRequest("GET", "https://node"+path, nil)) {
+		if MatchesAt(httptest.NewRequest("GET", "https://node"+path, nil), Settings{}) {
 			t.Fatal("ambiguous path accepted", path)
 		}
 	}

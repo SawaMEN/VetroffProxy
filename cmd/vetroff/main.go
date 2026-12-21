@@ -217,6 +217,7 @@ func main() {
 			*listen, *cert, *key = config.Listen, config.Certificate, config.PrivateKey
 			*h3Listen = config.H3Listen
 			*enableUDP = config.EnableUDP
+			*padding, *allowPrivate = config.Padding, config.AllowPrivate
 			*adaptivePadding = config.AdaptivePadding
 			probeKey = config.ProbeKey
 			*adaptiveFragmentation = config.AdaptiveFragmentation

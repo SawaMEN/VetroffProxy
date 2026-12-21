@@ -19,8 +19,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.serveHTTP(w, r)
 		return
 	}
-	settings, err := xhttp.Normalize(s.XHTTPSettings.Path, s.XHTTPSettings.Host)
-	candidate := r.Method == http.MethodConnect || (r.Method == http.MethodPost && (r.URL.Path == postPath || r.URL.Path == udpPath || r.URL.Path == udpStreamPath || r.URL.Path == bond.Path)) || (r.Method == http.MethodGet && (r.URL.Path == wsPath || r.URL.Path == cluster.Path)) || (err == nil && xhttp.MatchesAt(r, settings))
+	candidate := r.Method == http.MethodConnect || (r.Method == http.MethodPost && (r.URL.Path == postPath || r.URL.Path == udpPath || r.URL.Path == udpStreamPath || r.URL.Path == bond.Path)) || (r.Method == http.MethodGet && (r.URL.Path == wsPath || r.URL.Path == cluster.Path)) || xhttp.MatchesAt(r, s.XHTTPSettings)
 	if !candidate {
 		s.cover(w, r)
 		return

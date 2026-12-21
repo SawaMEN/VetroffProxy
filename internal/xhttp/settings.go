@@ -76,8 +76,3 @@ func Normalize(path, host string) (Settings, error) {
 	}
 	return Settings{Path: path, Host: host}, nil
 }
-
-// Match applies the configured HTTP route before any carrier allocation.
-func (s Settings) Match(rHost string, path string) bool {
-	return (s.Host == "" || strings.EqualFold(rHost, s.Host)) && strings.HasPrefix(path, s.Path)
-}

@@ -77,7 +77,7 @@ func testBondedSOCKSNativeLanes(t *testing.T, backend string, depth int, discove
 	var calls [2]atomic.Int64
 	var lost, lostOpen, failed atomic.Bool
 	makeRelay := func(index int) *httptest.Server {
-		relay, closeRelay, err := NewBondRelay(hubServer.URL, "alice", "secret", client.CACertFile)
+		relay, closeRelay, err := NewBondRelayIdentity(hubServer.URL, "alice", "secret", client.CACertFile, "", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -128,7 +128,7 @@ func testBondedSOCKSNativeLanes(t *testing.T, backend string, depth int, discove
 	if backend == "managed" {
 		installManagedHTTPFixture(t, client, mode)
 	} else if backend == "neqo" {
-		if err := client.ConfigureMozillaTransport(mode, "", "", "", "", false, time.Second); err != nil {
+		if err := client.ConfigureMozillaProfiles(mode, "", "", MozillaProfiles{}, false, time.Second); err != nil {
 			t.Fatal(err)
 		}
 	} else {
@@ -300,7 +300,7 @@ func benchmarkBondedProfile(b *testing.B, delay time.Duration, pipeline int, lan
 	hubServer := setupEndpoint(b, client, exit)
 	nodes := make([]string, 0, 2)
 	for range 2 {
-		relay, closeRelay, err := NewBondRelay(hubServer.URL, "alice", "secret", client.CACertFile)
+		relay, closeRelay, err := NewBondRelayIdentity(hubServer.URL, "alice", "secret", client.CACertFile, "", "")
 		if err != nil {
 			b.Fatal(err)
 		}

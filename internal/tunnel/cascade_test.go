@@ -337,7 +337,7 @@ func TestCascadeBondRelayAndHub(t *testing.T) {
 			defer hub.Close()
 			server.Bond = hub
 			c, hubURL := udpFixture(t, server)
-			relay, closeRelay, err := NewBondRelay(hubURL, "alice", "secret", c.CACertFile)
+			relay, closeRelay, err := NewBondRelayIdentity(hubURL, "alice", "secret", c.CACertFile, "", "")
 			if err != nil {
 				t.Fatal(err)
 			}

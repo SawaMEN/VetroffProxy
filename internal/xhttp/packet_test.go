@@ -28,7 +28,7 @@ func packetRequest(s *Server, seq string, data io.Reader) *httptest.ResponseReco
 }
 func TestPacketReorderAndDuplicate(t *testing.T) {
 	s := &Server{MaxSessions: 1, Authorized: func(*http.Request) bool { return true }}
-	p, ok := s.claim(testID, false)
+	p, ok := s.claim(testID, false, t.Context())
 	if !ok {
 		t.Fatal("download claim")
 	}
@@ -67,7 +67,7 @@ func TestPacketReorderAndDuplicate(t *testing.T) {
 }
 func TestPacketLimits(t *testing.T) {
 	s := &Server{MaxSessions: 1, Authorized: func(*http.Request) bool { return true }}
-	p, ok := s.claim(testID, false)
+	p, ok := s.claim(testID, false, t.Context())
 	if !ok {
 		t.Fatal("claim")
 	}
@@ -76,7 +76,7 @@ func TestPacketLimits(t *testing.T) {
 		t.Fatal("window bypass", w.Code)
 	}
 	for i := uint64(0); i < MaxPendingPackets; i++ {
-		if _, status := s.admitPacket(testID, i); status != 0 {
+		if _, status := s.admitPacket(testID, i, t.Context()); status != 0 {
 			t.Fatal("bounded reserve", i, status)
 		}
 	}
@@ -86,7 +86,7 @@ func TestPacketLimits(t *testing.T) {
 	if n != MaxPendingPackets {
 		t.Fatal("unbounded queue", n)
 	}
-	if _, status := s.admitPacket(testID, MaxPendingPackets); status == 0 {
+	if _, status := s.admitPacket(testID, MaxPendingPackets, t.Context()); status == 0 {
 		t.Fatal("queue limit bypass")
 	}
 }
@@ -94,7 +94,7 @@ func TestPacketOversizeAndTruncatedBody(t *testing.T) {
 	for _, kind := range []string{"oversize", "truncated"} {
 		t.Run(kind, func(t *testing.T) {
 			s := &Server{Authorized: func(*http.Request) bool { return true }}
-			p, _ := s.claim(testID, false)
+			p, _ := s.claim(testID, false, t.Context())
 			var body io.Reader = bytes.NewReader(make([]byte, MaxPacketBytes+1))
 			if kind == "truncated" {
 				body = brokenBody{}
@@ -118,8 +118,8 @@ func (brokenBody) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
 func TestPacketGapExpires(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := &Server{Authorized: func(*http.Request) bool { return true }}
-		p, _ := s.claim(testID, false)
-		q, status := s.admitPacket(testID, 1)
+		p, _ := s.claim(testID, false, t.Context())
+		q, status := s.admitPacket(testID, 1, t.Context())
 		if status != 0 {
 			t.Fatal(status)
 		}
@@ -166,7 +166,7 @@ func TestPacketAckFailureDoesNotReplay(t *testing.T) {
 	server.EnableHTTP2 = true
 	server.StartTLS()
 	defer server.Close()
-	c, err := Dial(context.Background(), server.Client().Transport, server.URL, "xhttp-packet-up", "token", "")
+	c, err := DialWithSettings(context.Background(), server.Client().Transport, server.URL, "xhttp-packet-up", "token", "", Settings{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +191,7 @@ func TestPacketAckFailureDoesNotReplay(t *testing.T) {
 func TestPacketStalledBodyExpires(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := &Server{Authorized: func(*http.Request) bool { return true }}
-		p, _ := s.claim(testID, false)
+		p, _ := s.claim(testID, false, t.Context())
 		reader, writer := io.Pipe()
 		defer writer.Close()
 		done := make(chan *httptest.ResponseRecorder, 1)
@@ -272,7 +272,7 @@ func FuzzCarrierPath(f *testing.F) {
 func TestPacketBodyDeadlineWhilePriorDeliveryBlocked(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := &Server{Authorized: func(*http.Request) bool { return true }}
-		p, _ := s.claim(testID, false)
+		p, _ := s.claim(testID, false, t.Context())
 		delivered := make(chan *httptest.ResponseRecorder, 1)
 		go func() { delivered <- packetRequest(s, "0", strings.NewReader("blocked consumer")) }()
 		synctest.Wait()

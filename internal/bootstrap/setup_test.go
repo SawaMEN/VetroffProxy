@@ -302,3 +302,28 @@ func TestServerCascadeConfiguration(t *testing.T) {
 		})
 	}
 }
+
+func TestServerJSONExplicitOptions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.json")
+	const base = `{"v":1,"listen":"127.0.0.1:8443","cert":"cert.pem","key":"key.pem","users_file":"users.json","users_state":"usage.json","max_tunnels":10,"max_connections":20`
+	for _, tc := range []struct {
+		extra                   string
+		padding, private, valid bool
+	}{
+		{"", false, false, true},
+		{`,"padding":true`, true, false, true},
+		{`,"allow_private":true`, false, true, true},
+		{`,"allow_private":true,"padding":true`, true, true, true},
+		{`,"padding":true,"adaptive_padding":true`, false, false, false},
+		{`,"allow_private":false,"allow_private":true`, false, false, false},
+		{`,"allow_private":"true"`, false, false, false},
+	} {
+		if err := os.WriteFile(path, []byte(base+tc.extra+"}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := ReadServer(path)
+		if (err == nil) != tc.valid || cfg.Padding != tc.padding || cfg.AllowPrivate != tc.private {
+			t.Errorf("unexpected server options for %q: %v", tc.extra, err)
+		}
+	}
+}

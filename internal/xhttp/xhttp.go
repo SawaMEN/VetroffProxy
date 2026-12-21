@@ -34,12 +34,9 @@ func headers(w http.ResponseWriter) {
 	w.Header().Set("X-Padding", padding())
 }
 
-// Dial creates a detached carrier lifetime only after the HTTP handshake has
+// DialWithSettings creates a detached carrier lifetime only after the HTTP handshake has
 // succeeded. A failed/cancelled setup closes every request and pipe. Redirects
 // are never followed because the supplied RoundTripper is used directly.
-func Dial(ctx context.Context, rt http.RoundTripper, origin, mode, auth, host string) (net.Conn, error) {
-	return DialWithSettings(ctx, rt, origin, mode, auth, host, Settings{})
-}
 func DialWithSettings(ctx context.Context, rt http.RoundTripper, origin, mode, auth, host string, settings Settings) (net.Conn, error) {
 	return dialWithWindow(ctx, rt, origin, mode, auth, host, settings, clientPacketWindow)
 }
@@ -192,7 +189,7 @@ func (s *Server) close(id string, p *session) {
 		close(p.done)
 	})
 }
-func (s *Server) getSessionLocked(id string, lifetime ...context.Context) *session {
+func (s *Server) getSessionLocked(id string, lifetime context.Context) *session {
 	p := s.sessions[id]
 	if id == "" {
 		p = nil
@@ -206,11 +203,10 @@ func (s *Server) getSessionLocked(id string, lifetime ...context.Context) *sessi
 			return nil
 		}
 		a, b := net.Pipe()
-		parent := context.Background()
-		if len(lifetime) > 0 && lifetime[0] != nil {
-			parent = lifetime[0]
+		if lifetime == nil {
+			lifetime = context.Background()
 		}
-		ctx, cancel := context.WithCancel(parent)
+		ctx, cancel := context.WithCancel(lifetime)
 		p = &session{local: a, peer: b, done: make(chan struct{}), ctx: ctx, cancel: cancel, changed: make(chan struct{})}
 		context.AfterFunc(ctx, func() { s.close(id, p) })
 		s.active++
@@ -224,10 +220,10 @@ func (s *Server) getSessionLocked(id string, lifetime ...context.Context) *sessi
 	}
 	return p
 }
-func (s *Server) claim(id string, upload bool, lifetime ...context.Context) (*session, bool) {
+func (s *Server) claim(id string, upload bool, lifetime context.Context) (*session, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p := s.getSessionLocked(id, lifetime...)
+	p := s.getSessionLocked(id, lifetime)
 	if p == nil {
 		return nil, false
 	}
@@ -258,31 +254,27 @@ func validID(id string) bool {
 	return err == nil && strings.ToLower(id) == id
 }
 
-// Matches rejects escaped separators, query strings and ambiguous spellings.
-func Matches(r *http.Request) bool { return MatchesAt(r, Settings{Path: Path}) }
-func MatchesAt(r *http.Request, settings Settings) bool {
+// matchRoute validates the host and parses the session and packet number together.
+func matchRoute(r *http.Request, settings Settings) (string, *uint64, bool) {
 	normalized, err := Normalize(settings.Path, settings.Host)
-	if err != nil {
-		return false
+	if err != nil || normalized.Host != "" && !strings.EqualFold(r.Host, normalized.Host) {
+		return "", nil, false
 	}
-	settings = normalized
-	if !settings.Match(r.Host, r.URL.Path) {
-		return false
-	}
-	_, _, ok := parsePathAt(r, settings.Path)
+	return parsePathAt(r, normalized.Path)
+}
+
+// MatchesAt rejects escaped separators, query strings and ambiguous spellings.
+func MatchesAt(r *http.Request, settings Settings) bool {
+	_, _, ok := matchRoute(r, settings)
 	return ok
 }
+
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	settings, err := Normalize(s.Settings.Path, s.Settings.Host)
-	if err != nil {
+	id, seq, matched := matchRoute(r, s.Settings)
+	if !matched || r.ProtoMajor != 2 || s.Authorized == nil || !s.Authorized(r) || (r.Method != "GET" && r.Method != "POST") {
 		http.NotFound(w, r)
 		return
 	}
-	if !MatchesAt(r, settings) || r.ProtoMajor != 2 || s.Authorized == nil || !s.Authorized(r) || (r.Method != "GET" && r.Method != "POST") {
-		http.NotFound(w, r)
-		return
-	}
-	id, seq, _ := parsePathAt(r, settings.Path)
 	if id != "" && s.Owner != nil {
 		id = s.Owner(r) + ":" + id
 	}

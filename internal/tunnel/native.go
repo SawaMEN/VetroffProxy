@@ -68,14 +68,10 @@ type MozillaProfiles struct {
 	QUIC       string
 }
 
-// ConfigureMozillaTransport installs NSS or Neqo in one configuration step.
+// ConfigureMozillaProfiles installs NSS or Neqo in one configuration step.
 // Like the individual setters it must run before serving or enabling Bond.
 // No intermediate Go HTTP/3 transport is constructed, and a failed native
 // setup preserves the previously configured transport and trust policy.
-func (c *Client) ConfigureMozillaTransport(mode, serverName, pin, clientProfile, receiveProfile string, h2Fallback bool, timeout time.Duration) error {
-	return c.ConfigureMozillaProfiles(mode, serverName, pin, MozillaProfiles{TLS: clientProfile, HTTP2: receiveProfile}, h2Fallback, timeout)
-}
-
 func (c *Client) ConfigureMozillaProfiles(mode, serverName, pin string, profiles MozillaProfiles, h2Fallback bool, timeout time.Duration) error {
 	clientProfile, receiveProfile := profiles.TLS, profiles.HTTP2
 	if c.managed != nil || c.bondClient != nil || c.bondDiscovery != nil {

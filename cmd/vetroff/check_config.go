@@ -211,6 +211,8 @@ func checkServerConfig(path string, r *configReport) {
 		r.Settings = map[string]any{"h3": c.H3Listen != "", "udp": c.EnableUDP, "managed_users": c.UsersFile != "", "cascade": c.EgressProxy != "", "bond_hub": c.BondHub, "bond_relay": c.BondUpstream != "", "max_tunnels": c.MaxTunnels, "max_connections": c.MaxConnections}
 		r.Settings["protocol_policy"] = c.ProtocolPolicy.Effective()
 		r.Settings["probe_guard"] = c.ProbeKey != ""
+		r.Settings["padding"] = c.Padding
+		r.Settings["allow_private"] = c.AllowPrivate
 		r.Settings["tls_not_after"] = certExpiry.Format(time.RFC3339)
 		r.Settings["tls_expiring_soon"] = time.Until(certExpiry) <= 30*24*time.Hour
 	}

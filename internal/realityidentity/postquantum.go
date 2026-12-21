@@ -1,7 +1,6 @@
 package realityidentity
 
 import (
-	"crypto/mlkem"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -47,28 +46,4 @@ func MLDSA65VerifyKey(seed string) (string, error) {
 	copy(fixed[:], raw)
 	public, _ := mldsa65.NewKeyFromSeed(&fixed)
 	return base64.RawURLEncoding.EncodeToString(public.Bytes()), nil
-}
-
-// GenerateMLKEM768 generates independent FIPS 203 key material.
-// This is a standalone primitive, not a REALITY TLS key-share implementation.
-func GenerateMLKEM768() (seed, encapsulationKey string, err error) {
-	private, err := mlkem.GenerateKey768()
-	if err != nil {
-		return "", "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(private.Bytes()),
-		base64.RawURLEncoding.EncodeToString(private.EncapsulationKey().Bytes()), nil
-}
-
-// MLKEM768EncapsulationKey derives the encapsulation key from a private seed.
-func MLKEM768EncapsulationKey(seed string) (string, error) {
-	raw, err := decodeSeed(seed, mlkem.SeedSize)
-	if err != nil {
-		return "", err
-	}
-	private, err := mlkem.NewDecapsulationKey768(raw)
-	if err != nil {
-		return "", ErrSeed
-	}
-	return base64.RawURLEncoding.EncodeToString(private.EncapsulationKey().Bytes()), nil
 }

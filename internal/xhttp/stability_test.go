@@ -21,7 +21,7 @@ func TestStableCancelledSetupDoesNotStartRequest(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			calls := 0
 			rt := roundTripFunc(func(r *http.Request) (*http.Response, error) { calls++; return nil, errors.New("unexpected I/O") })
-			c, err := Dial(ctx, rt, "https://example.com", mode, "token", "")
+			c, err := DialWithSettings(ctx, rt, "https://example.com", mode, "token", "", Settings{})
 			if c != nil {
 				c.Close()
 			}
@@ -51,7 +51,7 @@ func TestStableXHTTPSustained(t *testing.T) {
 			defer server.Close()
 			ctx, cancel := context.WithTimeout(t.Context(), duration+10*time.Second)
 			defer cancel()
-			carrier, err := Dial(ctx, server.Client().Transport, server.URL, mode, "token", "")
+			carrier, err := DialWithSettings(ctx, server.Client().Transport, server.URL, mode, "token", "", Settings{})
 			if err != nil {
 				t.Fatal(err)
 			}

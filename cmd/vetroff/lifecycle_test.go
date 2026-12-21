@@ -265,7 +265,7 @@ func TestMozillaServerNativeCarriers(t *testing.T) {
 		}
 		defer client.Close()
 		if profile == "" {
-			err = client.ConfigureMozillaTransport(mode, "localhost", "", "", "", false, 0)
+			err = client.ConfigureMozillaProfiles(mode, "localhost", "", tunnel.MozillaProfiles{}, false, 0)
 		} else {
 			plan, resolveErr := transportengine.Resolve(transportengine.Config{BrowserProfile: profile, Transport: mode, H3Fallback: "none"})
 			if resolveErr != nil {
@@ -319,7 +319,7 @@ func TestMozillaServerNativeCarriers(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer client.Close()
-		if err := client.ConfigureMozillaTransport("h2-connect", "localhost", "", "", "", false, 0); err != nil {
+		if err := client.ConfigureMozillaProfiles("h2-connect", "localhost", "", tunnel.MozillaProfiles{}, false, 0); err != nil {
 			t.Fatal(err)
 		}
 		client.EnableUDP = true

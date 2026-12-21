@@ -118,14 +118,14 @@ func TestNativeH2FallbackProfilesMatchNSSRuntime(t *testing.T) {
 	}
 }
 
-func TestConfigureMozillaTransportAtomic(t *testing.T) {
+func TestConfigureMozillaProfilesAtomic(t *testing.T) {
 	c, err := NewClient("https://example.org", "alice", "secret", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer c.Close()
 	original := c.transport
-	err = c.ConfigureMozillaTransport("h2-post", "example.org", "", "default", "default", false, 0)
+	err = c.ConfigureMozillaProfiles("h2-post", "example.org", "", MozillaProfiles{TLS: "default", HTTP2: "default"}, false, 0)
 	if !buildinfo.NSSAvailable {
 		if err == nil || c.transport != original {
 			t.Fatalf("unavailable NSS did not preserve the old carrier: %v", err)
@@ -144,13 +144,13 @@ func TestConfigureMozillaTransportAtomic(t *testing.T) {
 	}
 	// The requested WSS profile is valid by name but incompatible with
 	// that carrier, so transport construction itself must fail atomically.
-	err = c.ConfigureMozillaTransport("wss", "other.example.org", "", "", h2profile.Firefox158, false, 0)
+	err = c.ConfigureMozillaProfiles("wss", "other.example.org", "", MozillaProfiles{HTTP2: h2profile.Firefox158}, false, 0)
 	if err == nil || c.transport != pool || c.nativeTransport != "h2-post" || c.identity != pool.policy ||
 		c.backend != "nss" || c.quic != pool.quic || c.h2ReceiveProfile != "" || c.tlsClientProfile != "" {
 		t.Fatalf("failed carrier setup mutated working configuration: %v", err)
 	}
 	// Neqo must be installed directly, without passing through Go H3.
-	err = c.ConfigureMozillaTransport("h3-connect", "example.org", "", "", "", true, time.Second)
+	err = c.ConfigureMozillaProfiles("h3-connect", "example.org", "", MozillaProfiles{}, true, time.Second)
 	if !neqo.Available {
 		if !errors.Is(err, neqo.ErrUnavailable) || c.transport != pool || c.nativeTransport != "h2-post" {
 			t.Fatalf("unavailable Neqo did not preserve NSS H2: %v", err)

@@ -1,8 +1,6 @@
 package realityidentity
 
 import (
-	"bytes"
-	"crypto/mlkem"
 	"encoding/base64"
 	"testing"
 
@@ -43,46 +41,6 @@ func TestMLDSA65Keys(t *testing.T) {
 	}
 	for _, bad := range []string{"", seed + "=", seed + "\n", "bad"} {
 		if _, err := MLDSA65VerifyKey(bad); err == nil {
-			t.Fatal("invalid seed accepted")
-		}
-	}
-}
-
-func TestMLKEM768Keys(t *testing.T) {
-	seed, public, err := GenerateMLKEM768()
-	if err != nil {
-		t.Fatal(err)
-	}
-	derived, err := MLKEM768EncapsulationKey(seed)
-	if err != nil || derived != public {
-		t.Fatal("encapsulation key derivation failed")
-	}
-	raw, err := decodeSeed(seed, mlkem.SeedSize)
-	if err != nil {
-		t.Fatal(err)
-	}
-	private, err := mlkem.NewDecapsulationKey768(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pubBytes, err := base64.RawURLEncoding.Strict().DecodeString(public)
-	if err != nil {
-		t.Fatal(err)
-	}
-	encapsulation, err := mlkem.NewEncapsulationKey768(pubBytes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	expected, ciphertext := encapsulation.Encapsulate()
-	actual, err := private.Decapsulate(ciphertext)
-	if err != nil || !bytes.Equal(expected, actual) {
-		t.Fatal("key agreement failed")
-	}
-	if _, err := private.Decapsulate(ciphertext[:len(ciphertext)-1]); err == nil {
-		t.Fatal("truncated ciphertext accepted")
-	}
-	for _, bad := range []string{"", seed + "=", seed + "\n", "bad"} {
-		if _, err := MLKEM768EncapsulationKey(bad); err == nil {
 			t.Fatal("invalid seed accepted")
 		}
 	}

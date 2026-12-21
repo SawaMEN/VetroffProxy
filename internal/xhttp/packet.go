@@ -49,10 +49,10 @@ func parsePathAt(r *http.Request, prefix string) (id string, seq *uint64, ok boo
 	return id, &n, true
 }
 
-func (s *Server) admitPacket(id string, seq uint64, lifetime ...context.Context) (*session, int) {
+func (s *Server) admitPacket(id string, seq uint64, lifetime context.Context) (*session, int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p := s.getSessionLocked(id, lifetime...)
+	p := s.getSessionLocked(id, lifetime)
 	if p == nil {
 		return nil, http.StatusServiceUnavailable
 	}
