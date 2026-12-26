@@ -110,7 +110,7 @@ func main() {
 		key := fs.String("key", "", i18n.Text("TLS private key PEM"))
 		autoCert := fs.Bool("auto-cert", false, "generate a local TLS certificate for the server address")
 		out := fs.String("out", "vetroff-config", i18n.Text("new private configuration directory (must not exist)"))
-		transport := fs.String("transport", "h2-connect", i18n.Text("native transport: h2-connect, h2-post, h3-post, h3-connect, wss, xhttp-stream-one, xhttp-stream-up or xhttp-packet-up (no external proxy)"))
+		transport := fs.String("transport", "h2-connect", i18n.Text("native transport: h2-connect, h2-post, h3-post, h3-connect, vat, wss, xhttp-stream-one, xhttp-stream-up or xhttp-packet-up (no external proxy)"))
 		backend := fs.String("tls-backend", "auto", tlsBackendHelp())
 		sni := fs.String("sni", "", i18n.Text("verified TLS server name (default: URL hostname)"))
 		ca := fs.String("ca-cert", "", i18n.Text("additional trusted certificate PEM"))
@@ -473,7 +473,7 @@ func main() {
 		if os.Args[1] == "client" {
 			fs.StringVar(engine, "engine", defaultClientEngine(), i18n.Text("local transport engine: auto, builtin, mozilla or necko"))
 		}
-		nativeTransport := fs.String("transport", "h2-connect", i18n.Text("native transport: h2-connect, h2-post, h3-post, h3-connect, wss, xhttp-stream-one, xhttp-stream-up, xhttp-packet-up, or auto with --engine mozilla"))
+		nativeTransport := fs.String("transport", "h2-connect", i18n.Text("native transport: h2-connect, h2-post, h3-post, h3-connect, vat, wss, xhttp-stream-one, xhttp-stream-up, xhttp-packet-up, or auto with --engine mozilla"))
 		tlsBackend := fs.String("tls-backend", "auto", tlsBackendHelp())
 		quicBackend, h3Fallback := new(string), new(string)
 		quicTimeout := new(time.Duration)
@@ -486,9 +486,9 @@ func main() {
 			fs.DurationVar(bondMetricsInterval, "bond-metrics-interval", 0, i18n.Text("optional local Bond path goodput and queue JSON log interval; 0 disables, minimum 1s"))
 		}
 		quicDefault := "quic-go"
-		quicHelp := i18n.Text("QUIC client: quic-go or experimental neqo (h3-post or h3-connect only)")
+		quicHelp := i18n.Text("QUIC client: quic-go or experimental neqo (h3-post, h3-connect or vat)")
 		if buildinfo.MozillaOnly {
-			quicDefault, quicHelp = "auto", i18n.Text("QUIC client: auto or neqo (h3-post or h3-connect only)")
+			quicDefault, quicHelp = "auto", i18n.Text("QUIC client: auto or neqo (h3-post, h3-connect or vat)")
 		}
 		*quicBackend = quicDefault
 		*h3Fallback = "none"
@@ -517,17 +517,13 @@ func main() {
 			fs.BoolVar(allowPublicSOCKS, "socks-allow-lan", false, i18n.Text("explicitly permit non-loopback SOCKS5; requires local SOCKS password and a secure network"))
 		}
 		i18n.Parse(fs, os.Args[2:])
+		explicit := map[string]bool{}
+		fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 		if *realityFile != "" {
 			if *link != "" || *linkFile != "" || *localBundle != "" || *ca != "" || *sni != "" || *pin != "" || *nodePinsFile != "" || *bonded || *discover || len(fallbacks) > 0 {
 				log.Fatal("REALITY requires one explicit server without links, CA, SNI override, pins or Bond")
 			}
-			explicitQUIC := false
-			fs.Visit(func(f *flag.Flag) {
-				if f.Name == "quic-backend" {
-					explicitQUIC = true
-				}
-			})
-			if !explicitQUIC {
+			if !explicit["quic-backend"] {
 				*quicBackend = ""
 			}
 		}
@@ -616,6 +612,16 @@ func main() {
 			*connectTimeout, _ = time.ParseDuration(imported.ConnectTimeout)
 			*attemptTimeout, _ = time.ParseDuration(imported.AttemptTimeout)
 			wirePolicy = imported.ProtocolPolicy
+		}
+		if *nativeTransport == "vat" {
+			if (explicit["bond"] && !*bonded) || *bondLanes || (explicit["h3-fallback"] && *h3Fallback != "h2") {
+				log.Fatal(i18n.Text("VAT requires Bond records and HTTP/2 recovery"))
+			}
+			*bonded, *bondAdaptive, *bondAutoTune = true, true, true
+			*h3Fallback = "h2"
+			if !explicit["quic-backend"] {
+				*quicBackend = ""
+			}
 		}
 		if *padding && *adaptivePadding {
 			log.Fatal("choose either --padding or --adaptive-padding")
@@ -760,8 +766,6 @@ func main() {
 			TLSClientProfile: *tlsProfile, HTTP2ReceiveProfile: *h2Profile,
 		}
 		if *engine == "necko" {
-			explicit := map[string]bool{}
-			fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 			if !explicit["quic-backend"] {
 				intent.QUICBackend = ""
 			}
@@ -774,8 +778,6 @@ func main() {
 			}
 		}
 		if inlineReality != nil || *engine == "mozilla" || *engine == "auto" || browserprofile.IsFirefox(*browserProfile) {
-			explicit := map[string]bool{}
-			fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 			// A connection link pins a server-selected carrier; do not
 			// overwrite it with speculative H3 discovery.
 			if *realityFile == "" && !browserprofile.IsFirefox(*browserProfile) && *engine == "mozilla" && !explicit["transport"] && *link == "" && *linkFile == "" {

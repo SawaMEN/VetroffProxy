@@ -32,6 +32,7 @@ go build -tags nss,neqo,mozilla -o vetroff ./cmd/vetroff
 ## Возможности
 
 - HTTP/2, HTTP/3, WebSocket и XHTTP. В клиенте с HTTP/3 можно [включить резервный HTTP/2](docs/FEATURES.md#резервный-http2-для-http3).
+- [VAT](docs/VAT.md) сохраняет TCP-сессию через общий Bond Hub при смене HTTP/3 и HTTP/2. Достаточно одного сервера с TCP и UDP на одном порту.
 - UDP, несколько нод, Bonding и выход через SOCKS5-каскад.
 - В сборке Mozilla клиент и сервер используют NSS для TCP и Neqo для HTTP/3.
 - [Профиль Firefox 162.0.1](docs/FEATURES.md#профиль-firefox-16201) включается флагом `--browser-profile firefox-162` для HTTP/2, XHTTP и HTTP/3. Работает с обычными сертификатами и с REALITY.

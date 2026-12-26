@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/SawaMEN/VetroffProxy/internal/bond"
+	"github.com/SawaMEN/VetroffProxy/internal/enginestatus"
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 	"golang.org/x/net/idna"
@@ -23,8 +25,9 @@ import (
 // change detaches both its handshakes and its cooldowns from future requests.
 // H2 has an independent pool and never holds a QUIC generation open.
 type goH3Fallback struct {
-	h3 h3RecoveryTransport
-	h2 tlsTransport
+	status *enginestatus.Recorder
+	h3     h3RecoveryTransport
+	h2     tlsTransport
 }
 
 func newGoH3Fallback(config *tls.Config, settings quicSettings, dial contextDial) *goH3Fallback {
@@ -35,7 +38,7 @@ func newGoH3Fallback(config *tls.Config, settings quicSettings, dial contextDial
 	cfg := config.Clone()
 	cfg.NextProtos = []string{http3.NextProtoH3}
 	h2, _ := newGoTransportWithProfile(config, "", dial)
-	t := &goH3Fallback{h2: h2}
+	t := &goH3Fallback{h2: h2, status: settings.status}
 	t.h3.newPool = func() h3Pool {
 		return &goH3Pool{
 			dial: dial, selector: h3Selector{status: settings.status},
@@ -53,6 +56,10 @@ func (t *goH3Fallback) CloseIdleConnections() {
 }
 
 func (t *goH3Fallback) RoundTrip(req *http.Request) (*http.Response, error) {
+	if bond.PreferH2(req.Context()) {
+		t.status.Route("h2", "vat-recovery")
+		return t.h2.RoundTrip(req)
+	}
 	g := t.h3.acquire()
 	p := g.pool.(*goH3Pool)
 	// A multiplexed request on a live connection needs no new probe.
@@ -66,12 +73,16 @@ func (t *goH3Fallback) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	if err != nil {
 		t.h3.release(g, false)
+		if req.Context().Err() == nil {
+			bond.RejectedHandshake(req.Context())
+		}
 		if req.Body != nil {
 			_ = req.Body.Close()
 		}
 		return nil, err
 	}
 	if useH2 {
+		bond.SelectedH2(req.Context())
 		t.h3.release(g, false)
 		return t.h2.RoundTrip(req)
 	}

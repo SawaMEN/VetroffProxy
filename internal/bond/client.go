@@ -34,6 +34,9 @@ type pathState struct {
 	lastUpload, lastDownload       time.Time
 }
 type Client struct {
+	// VAT enables recovery across H3 and H2 on the same trusted hub.
+	VAT                bool
+	vatPaths           []vatPath
 	Endpoints          []*url.URL
 	Transport          http.RoundTripper
 	RetryableH3        func(error) bool
@@ -194,6 +197,7 @@ func (c *Client) ResetRouteQuality() {
 	c.routeMetrics = make([]multihop.Measurement, len(c.Endpoints))
 	c.routeState = multihop.State{}
 	c.qualityEpoch++
+	c.vatPaths = nil
 	c.adaptiveNext = [2]uint64{}
 	for i := range c.paths {
 		p := &c.paths[i]
@@ -260,9 +264,17 @@ func (c *Client) requestViaClass(ctx context.Context, transport http.RoundTrippe
 		endpoint.Path = Path
 		frames := &frameSet{header: frame, payload: payload}
 		body, _ := frames.body()
+		var route *vatAttempt
+		if c.VAT {
+			route = c.beginVAT(index, time.Now())
+			attempt = context.WithValue(attempt, vatKey{}, route)
+		}
 		req, err := http.NewRequestWithContext(attempt, http.MethodPost, endpoint.String(), body)
 		if err != nil {
 			cancel()
+			if route != nil {
+				c.finishVAT(route, false, false, time.Now())
+			}
 			frames.close()
 			release(0, true, 0)
 			return block{}, err
@@ -325,7 +337,19 @@ func (c *Client) requestViaClass(ctx context.Context, transport http.RoundTrippe
 		} // Smart routing measures control/write ACKs, not long-poll idle delay.
 		// A failed authorization/protocol response is not a successful route
 		// measurement even when its HTTP round-trip itself succeeded.
-		invalidReply := c.RouteMode == "smart" && err == nil && status != 200 && status != 201 && status != 204
+		badStatus := status != 200 && status != 201 && status != 204
+		if route != nil {
+			// HTTP errors carry no information about transport reachability.
+			// In particular, never replay a truncated authentication failure.
+			if errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
+				retry = !terminal(err)
+			}
+			if route.rejected || (err != nil && status != 0 && badStatus) {
+				retry = false
+			}
+			c.finishVAT(route, ctx.Err() == nil && err != nil && retry, err == nil && !badStatus, time.Now())
+		}
+		invalidReply := (c.VAT || c.RouteMode == "smart") && err == nil && badStatus
 		if invalidReply {
 			measured = 0
 		}
@@ -436,7 +460,10 @@ func (c *Client) Open(ctx context.Context, target string) (*Stream, error) {
 	if c.Pipeline != 0 && c.Pipeline != 4 && c.Pipeline != window {
 		return nil, errors.New(i18n.Text("bond pipeline must be auto, 4 or 8"))
 	}
-	if len(c.Endpoints) < 1 || len(c.Endpoints) > 8 || (len(c.Endpoints) == 1 && c.ExpectedHub == "") || c.Transport == nil {
+	if c.VAT && c.PersistentLanes {
+		return nil, errors.New("VAT requires individual Bond records")
+	}
+	if len(c.Endpoints) < 1 || len(c.Endpoints) > 8 || (len(c.Endpoints) == 1 && c.ExpectedHub == "" && !c.VAT) || c.Transport == nil {
 		return nil, errors.New(i18n.Text("bond requires two to eight trusted nodes"))
 	}
 	if c.ExpectedHub != "" {

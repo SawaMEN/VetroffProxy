@@ -102,7 +102,7 @@ func (c *Client) EnableBondDiscovery(ctx context.Context) error {
 	if pool, ok := c.transport.(*identityPool); ok && len(pool.nodePolicies) != 0 {
 		return i18n.Error("cannot combine dynamic discovery and static per-node SPKI pins")
 	}
-	if err := validateBondTraffic(c.BondTraffic, c.BondAdaptive); err != nil {
+	if err := c.configureBondScheduling(); err != nil {
 		return err
 	}
 	if (c.BondRoute != "" && c.BondRoute != "builtin" && c.BondRoute != "smart") || c.balance == "adaptive" || c.bondDiscovery != nil || c.bondClient != nil || len(c.fallbackServers) != 0 || c.Padding || c.AdaptivePadding || (c.BondPipeline != 0 && c.BondPipeline != 4 && c.BondPipeline != 8) || (c.FallbackAttemptTimeout > 0 && c.FallbackAttemptTimeout < 100*time.Millisecond) {
@@ -243,7 +243,7 @@ func (c *Client) discoveredBond(ctx context.Context) (*bond.Client, error) {
 						return nil, trustErr
 					}
 				}
-				d.current = &bond.Client{RetryableH3: retryableBondH3, Endpoints: endpoints, Weights: weights, ExpectedHub: m.HubID,
+				d.current = &bond.Client{VAT: c.vat, RetryableH3: retryableBondH3, Endpoints: endpoints, Weights: weights, ExpectedHub: m.HubID,
 					RouteMode: bondRouteMode(c.BondRoute), DirectOrigin: bondOriginKey(c.ServerURL),
 					Transport: transport, Username: c.Username, Password: c.Password,
 					AttemptTimeout: c.FallbackAttemptTimeout, SetupTimeout: c.ConnectTimeout,

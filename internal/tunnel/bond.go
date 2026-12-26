@@ -34,7 +34,29 @@ func (c *Client) BondMetrics() []bond.BondPathMetric {
 	return nil
 }
 
-// EnableBond must be called after endpoint/TLS configuration, before Serve.
+// ConfigureVAT selects a single logical Bond session across native H3 and H2.
+// Configure the authenticated transports first, then enable Bond as usual.
+func (c *Client) ConfigureVAT() error {
+	if c.managed != nil || c.reality != nil || c.nativeTransport != "h3-connect" || !c.quic.fallback || c.bondClient != nil || c.bondDiscovery != nil {
+		return errors.New("VAT requires native HTTP/3 with HTTP/2 recovery")
+	}
+	c.vat = true
+	return nil
+}
+
+func (c *Client) configureBondScheduling() error {
+	if c.vat {
+		if c.EnableUDP || c.UDPStreaming || c.UDPMultiNode || c.BondLanes {
+			return errors.New("VAT requires TCP-only Bond records without persistent lanes")
+		}
+		c.BondAdaptive, c.BondAutoTune = true, true
+		if c.BondTraffic == "" || c.BondTraffic == "builtin" {
+			c.BondTraffic = "auto"
+		}
+	}
+	return validateBondTraffic(c.BondTraffic, c.BondAdaptive)
+}
+
 func validateBondTraffic(mode string, adaptive bool) error {
 	switch mode {
 	case "", "builtin":
@@ -56,7 +78,7 @@ func (c *Client) EnableBond() error {
 	if c.managed != nil && !c.fullManagedHTTP() {
 		return errors.New("Necko does not support bond or discovery")
 	}
-	if err := validateBondTraffic(c.BondTraffic, c.BondAdaptive); err != nil {
+	if err := c.configureBondScheduling(); err != nil {
 		return err
 	}
 	if c.BondRoute != "" && c.BondRoute != "builtin" {
@@ -71,7 +93,7 @@ func (c *Client) EnableBond() error {
 	if c.BondPipeline != 0 && c.BondPipeline != 4 && c.BondPipeline != 8 {
 		return errors.New(i18n.Text("bond pipeline must be auto, 4 or 8"))
 	}
-	if len(c.fallbackServers) == 0 {
+	if len(c.fallbackServers) == 0 && !c.vat {
 		return errors.New(i18n.Text("bond requires at least two trusted nodes"))
 	}
 	if c.FallbackAttemptTimeout > 0 && c.FallbackAttemptTimeout < 100*time.Millisecond {
@@ -80,7 +102,7 @@ func (c *Client) EnableBond() error {
 	if c.Padding || c.AdaptivePadding {
 		return errors.New(i18n.Text("bond and TCP padding cannot be combined"))
 	}
-	c.bondClient = &bond.Client{RetryableH3: retryableBondH3, Endpoints: append([]*url.URL{c.ServerURL}, c.fallbackServers...), Transport: c.transport, Username: c.Username, Password: c.Password, AttemptTimeout: c.FallbackAttemptTimeout, SetupTimeout: c.ConnectTimeout, Pipeline: c.BondPipeline, PersistentLanes: c.BondLanes, Adaptive: c.BondAdaptive, AutoTune: c.BondAutoTune, TrafficMode: c.BondTraffic}
+	c.bondClient = &bond.Client{VAT: c.vat, RetryableH3: retryableBondH3, Endpoints: append([]*url.URL{c.ServerURL}, c.fallbackServers...), Transport: c.transport, Username: c.Username, Password: c.Password, AttemptTimeout: c.FallbackAttemptTimeout, SetupTimeout: c.ConnectTimeout, Pipeline: c.BondPipeline, PersistentLanes: c.BondLanes, Adaptive: c.BondAdaptive, AutoTune: c.BondAutoTune, TrafficMode: c.BondTraffic}
 	return nil
 }
 func (c *Client) handleBondContext(ctx context.Context, conn net.Conn, target string) {

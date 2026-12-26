@@ -183,9 +183,13 @@ func runDoctor(ctx context.Context, o doctorOptions, lookup func(context.Context
 	}
 	r.ProtocolPolicy = c.ProtocolPolicy.Effective()
 	step = time.Now()
-	// Intentionally disable H3 fallback: a successful H2 fallback cannot prove
-	// this node's UDP/QUIC path works. Other nodes and discovery are not probed.
-	plan, err := transportengine.Resolve(transportengine.Config{Engine: o.engine, Transport: c.Transport, TLSBackend: c.TLSBackend, H3Fallback: "none",
+	// Single-transport profiles test that carrier. VAT tests reachability
+	// of the configured pair, which does not establish that UDP is usable.
+	fallback := "none"
+	if c.Transport == "vat" {
+		fallback = "h2"
+	}
+	plan, err := transportengine.Resolve(transportengine.Config{Engine: o.engine, Transport: c.Transport, TLSBackend: c.TLSBackend, H3Fallback: fallback,
 		AutoNeckoExcluded: (c.ProtocolPolicy == contract.ProtocolStrict || c.Padding || c.AdaptivePadding) && !transportengine.NativeHTTPHeaders(c.Transport)})
 	var client *tunnel.Client
 	if err == nil {

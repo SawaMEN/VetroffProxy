@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SawaMEN/VetroffProxy/internal/bond"
 	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
 	"github.com/SawaMEN/VetroffProxy/internal/enginestatus"
 	"github.com/SawaMEN/VetroffProxy/internal/neqo"
@@ -110,7 +111,7 @@ func (t *h3Selector) selectTransport(ctx context.Context, target *url.URL, check
 			return false, err
 		}
 		t.mu.Lock()
-		if time.Now().Before(t.until[origin]) {
+		if time.Now().Before(t.until[origin]) && !bond.RetryH3(ctx) {
 			t.mu.Unlock()
 			t.status.Route("h2", "cooldown")
 			return true, nil
@@ -223,6 +224,10 @@ func (t *neqoFallbackTransport) check(ctx context.Context, target *url.URL) (boo
 }
 
 func (t *neqoFallbackTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if bond.PreferH2(r.Context()) {
+		t.status.Route("h2", "vat-recovery")
+		return t.h2.RoundTrip(r)
+	}
 	// The original HTTP request and its body are never replayed or cloned.
 	// After selecting a backend, all errors and HTTP statuses are terminal
 	// for this request (including failures after H3 stream creation).
@@ -231,12 +236,16 @@ func (t *neqoFallbackTransport) RoundTrip(r *http.Request) (*http.Response, erro
 		err = r.Context().Err()
 	}
 	if err != nil {
+		if r.Context().Err() == nil {
+			bond.RejectedHandshake(r.Context())
+		}
 		if r.Body != nil {
 			_ = r.Body.Close()
 		}
 		return nil, err
 	}
 	if useH2 {
+		bond.SelectedH2(r.Context())
 		return t.h2.RoundTrip(r)
 	}
 	return t.h3.RoundTrip(r)

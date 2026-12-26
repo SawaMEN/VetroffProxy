@@ -29,6 +29,7 @@ Check for `build_flavor` set to `mozilla`, with only `nss` in `tls_backends` and
 ## Features
 
 - HTTP/2, HTTP/3, WebSocket and XHTTP. The Go client supports optional pre-request H2 fallback for H3.
+- [VAT](docs/VAT.md) keeps a TCP session on a shared Bond Hub when switching between HTTP/3 and HTTP/2. One server listening on the same TCP and UDP port is sufficient.
 - UDP, multiple nodes, Bonding and SOCKS5 cascades.
 - The Mozilla client and server use NSS for TCP and Neqo for HTTP/3.
 - [Android ARM64](docs/ANDROID_MOZILLA.md) combines the SDK, TUN, NSS and Neqo in one experimental AAR.
