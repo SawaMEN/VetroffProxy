@@ -133,10 +133,10 @@ func (c *Client) requestProtocol(r *http.Request, capability string) error {
 	}
 	r.Header.Set(protocolVersionHeader, buildinfo.ProtocolDraft)
 	if capability == "tcp" {
-		switch c.paddingMode() {
-		case paddingVersion:
+		if c.Padding {
 			capability += ",padding-initial-v1"
-		case adaptivePaddingVersion:
+		}
+		if c.AdaptivePadding {
 			capability += ",padding-adaptive-v1"
 		}
 	}

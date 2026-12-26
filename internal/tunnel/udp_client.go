@@ -18,7 +18,7 @@ import (
 // handleUDPAssociate is opt-in, single-client UDP ASSOCIATE (RFC 1928).
 // It is a bounded request/response relay, not general real-time UDP streaming.
 func (c *Client) handleUDPAssociate(parent context.Context, control net.Conn) {
-	if !c.EnableUDP || (c.UDPMultiNode && (!c.UDPStreaming || len(c.fallbackServers) < 1)) || c.bondClient != nil || c.bondDiscovery != nil {
+	if !c.EnableUDP || (c.UDPMultiNode && (!c.UDPStreaming || len(c.fallbackServers) < 1)) {
 		_ = socks5Reply(control, 7)
 		return
 	}
@@ -163,6 +163,17 @@ func (c *Client) exchangeUDP(ctx context.Context, wire []byte) (reply []byte, er
 		}
 		c.status.FinishOperation(ticket, reason)
 	}()
+	if c.bondClient != nil || c.bondDiscovery != nil {
+		stream, err := c.openBondUDP(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer stream.close()
+		if err = udpproto.WriteFrame(stream.writer, wire); err != nil {
+			return nil, err
+		}
+		return udpproto.ReadFrame(stream.response)
+	}
 	if c.managed != nil && !c.fullManagedHTTP() {
 		reply, err = c.exchangeManagedUDP(ctx, wire)
 		if err != nil || len(reply) == 0 {

@@ -21,6 +21,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -129,6 +130,63 @@ func TestIntegratedNecko(t *testing.T) {
 					integratedNeckoTransfer(t, conn)
 					if c.Status().Engine != "necko" {
 						t.Fatal("identity/preset policy downgraded engine")
+					}
+				})
+			}
+			t.Run("SDK-outer", func(t *testing.T) {
+				addr := proxy.Listener.Addr().String()
+				_, port, _ := net.SplitHostPort(addr)
+				upstream := "identity.invalid:" + port
+				want := "tcp"
+				if mode == "h3-connect" || mode == "h3-post" {
+					want = "udp"
+				}
+				var calls atomic.Int32
+				cfg := ft.ClientConfig{Engine: "necko", NeckoBundle: bundle, ServerURL: "https://" + upstream, CACertFile: ca, Transport: mode, Credentials: ft.Credentials{Username: "u", Password: "p"}, SPKIPin: identityPin}
+				cfg.OuterDialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+					if network != want || address != upstream {
+						return nil, errors.New("unexpected outer address")
+					}
+					calls.Add(1)
+					return (&net.Dialer{}).DialContext(ctx, network, addr)
+				}
+				c, err := ft.NewClient(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer c.Close()
+				if calls.Load() != 0 {
+					t.Fatal("unexpected startup dial")
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+				defer cancel()
+				conn, err := c.DialContext(ctx, "tcp", echo.Addr().String())
+				if err != nil {
+					t.Fatalf("dial failed after %d outer calls: %v", calls.Load(), err)
+				}
+				integratedNeckoTransfer(t, conn)
+				if c.Status().Engine != "necko" || calls.Load() == 0 {
+					t.Fatal("missing host-owned Necko socket")
+				}
+			})
+			if mode == "h2-connect" || mode == "h3-connect" {
+				t.Run("SDK-outer-denied", func(t *testing.T) {
+					var calls atomic.Int32
+					cfg := ft.ClientConfig{Engine: "auto", NeckoBundle: bundle, ServerURL: proxy.URL, CACertFile: ca, Transport: mode, Credentials: ft.Credentials{Username: "u", Password: "p"}, NodePinsFile: nodePinsPath}
+					cfg.ProtectSocket = func(int) bool { calls.Add(1); return false }
+					c, err := ft.NewClient(cfg)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer c.Close()
+					ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+					defer cancel()
+					if conn, err := c.DialContext(ctx, "tcp", echo.Addr().String()); err == nil {
+						conn.Close()
+						t.Fatal("Necko bypassed socket protection")
+					}
+					if calls.Load() == 0 || c.Status().Engine != "necko" {
+						t.Fatal("socket protection never checked")
 					}
 				})
 			}

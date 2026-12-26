@@ -46,6 +46,7 @@ func ClientConfigFromLink(link string) (ClientConfig, error) {
 		Credentials:                Credentials{Username: imported.Username, Password: imported.Password},
 		TLSBackend:                 imported.TLSBackend,
 		Transport:                  imported.Transport,
+		H3Fallback:                 imported.H3Fallback,
 		ServerName:                 imported.SNI,
 		SPKIPin:                    imported.PinSHA256,
 		XHTTPPath:                  imported.XHTTPPath,
@@ -62,10 +63,9 @@ func ClientConfigFromLink(link string) (ClientConfig, error) {
 		BondPipeline:               pipeline,
 		ConnectTimeout:             connectTimeout,
 		FallbackAttemptTimeout:     attemptTimeout,
-		// The native VPN outbound needs UDP associations for DNS and QUIC.
-		// Bond profiles intentionally remain TCP-only (per the CLI contract).
-		EnableUDP:    !imported.Bond,
-		UDPStreaming: !imported.Bond,
+		// Legacy Bond links remain TCP-only unless the hub opted into UDP.
+		EnableUDP:    !imported.Bond || imported.BondUDP,
+		UDPStreaming: !imported.Bond || imported.BondUDP,
 	}, nil
 }
 
@@ -91,14 +91,14 @@ func ClientConfigToLink(c ClientConfig) (string, error) {
 			return "", reality.ErrConfig
 		}
 	}
-	if c.Reality != nil && (c.H3Fallback != "" && c.H3Fallback != "none" || c.NeckoBundle != "" || c.Engine != "" && c.Engine != "auto" && c.Engine != "mozilla" || c.QUICBackend == "quic-go") {
+	if c.Reality != nil && (c.NeckoBundle != "" || c.Engine != "" && c.Engine != "auto" && c.Engine != "mozilla" || c.QUICBackend == "quic-go") {
 		return "", reality.ErrConfig
 	}
 	cfg := profile.Config{
 		Servers: append([]string{c.ServerURL}, c.FallbackServers...), Username: c.Credentials.Username, Password: c.Credentials.Password,
 		Reality: c.Reality, BrowserProfile: c.BrowserProfile, Transport: c.Transport, TLSBackend: c.TLSBackend, SNI: c.ServerName, PinSHA256: c.SPKIPin, XHTTPPath: c.XHTTPPath, XHTTPHost: c.XHTTPHost,
 		Balance: c.Balance, Padding: c.Padding, AdaptivePadding: c.AdaptivePadding, ProbeKey: c.ProbeKey, AdaptiveFragmentation: c.AdaptiveFragmentation, TrafficShaping: c.TrafficShaping,
-		TimingJitter: stealth.FormatTimingJitter(c.TimingJitter), Bond: c.Bond, Discover: c.BondDiscover}
+		TimingJitter: stealth.FormatTimingJitter(c.TimingJitter), Bond: c.Bond, BondUDP: c.Bond && c.EnableUDP, H3Fallback: c.H3Fallback, Discover: c.BondDiscover}
 	if cfg.BrowserProfile == "none" {
 		cfg.BrowserProfile = ""
 	}

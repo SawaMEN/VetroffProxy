@@ -27,14 +27,16 @@ func TestAdaptivePaddingSharedProfilePreservedBySDK(t *testing.T) {
 	}
 }
 
-func TestAdaptivePaddingRejectsConflictingClientModes(t *testing.T) {
-	_, err := vetroff.NewClient(vetroff.ClientConfig{Padding: true, AdaptivePadding: true})
-	if err == nil {
-		t.Fatal("client accepted two incompatible padding modes")
+func TestSDKCombinedPadding(t *testing.T) {
+	cfg := vetroff.ClientConfig{ServerURL: "https://edge.example", Credentials: vetroff.Credentials{Username: "alice", Password: "secret"}, Padding: true, AdaptivePadding: true}
+	client, err := vetroff.NewClient(cfg)
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer client.Close()
 }
 
-func TestAdaptivePaddingRejectsBondProfile(t *testing.T) {
+func TestAdaptivePaddingBondProfile(t *testing.T) {
 	_, err := profile.Encode(profile.Config{
 		Version:  1,
 		Servers:  []string{"https://a.example.com", "https://b.example.com"},
@@ -42,8 +44,8 @@ func TestAdaptivePaddingRejectsBondProfile(t *testing.T) {
 		AdaptivePadding: true,
 		Bond:            true,
 	})
-	if err == nil {
-		t.Fatal("bond profile accepted unsupported adaptive padding")
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

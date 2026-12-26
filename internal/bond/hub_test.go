@@ -193,3 +193,46 @@ func TestFrameRewindAfterOriginalReaderClose(t *testing.T) {
 		t.Fatal("retry reader survived terminal close", err)
 	}
 }
+
+func TestExtendedOpenBindsModeToToken(t *testing.T) {
+	var calls atomic.Int32
+	var peer net.Conn
+	h := &Hub{DialExtended: func(_, _ context.Context, target string, mode Mode) (net.Conn, error) {
+		calls.Add(1)
+		if target != "" || mode != UDPStream {
+			return nil, net.ErrClosed
+		}
+		a, b := net.Pipe()
+		peer = b
+		return a, nil
+	}}
+	defer h.Close()
+	stamp := uint64(time.Now().Unix())
+	open := func(mode Mode, target string) *httptest.ResponseRecorder {
+		frame := make([]byte, headerSize+1)
+		frame[0] = opOpenExtended
+		binary.BigEndian.PutUint64(frame[1:9], stamp)
+		frame[headerSize] = byte(mode)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "https://example.org"+Path, bytes.NewReader(append(frame, target...))))
+		return w
+	}
+	for _, test := range []struct {
+		mode   Mode
+		target string
+	}{{Plain, "host:443"}, {UDPStream, "host:443"}, {Initial, ""}, {255, "host:443"}} {
+		if w := open(test.mode, test.target); w.Code != 400 {
+			t.Fatal("invalid extension", w.Code)
+		}
+	}
+	for range 2 {
+		w := open(UDPStream, "")
+		if w.Code != 200 || w.Body.Len() != 33 || w.Body.Bytes()[32] != byte(UDPStream) {
+			t.Fatal("missing explicit UDP acknowledgment", w.Code)
+		}
+	}
+	defer peer.Close()
+	if w := open(Adaptive, "example.org:443"); w.Code != 409 || calls.Load() != 1 {
+		t.Fatal("changed session mode or repeated dial", w.Code, calls.Load())
+	}
+}

@@ -118,7 +118,8 @@ func main() {
 		upstreamCA := fs.String("bond-ca-cert", "", i18n.Text("additional trusted PEM for the common exit"))
 		web := fs.String("web-root", "", i18n.Text("public website directory for ordinary requests and rejected probes"))
 		enableUDP := fs.Bool("enable-udp", false, i18n.Text("experimental SOCKS5 UDP request/response relay on generated server"))
-		adaptivePadding := fs.Bool("adaptive-padding", false, "enable adaptive padding in generated single-node strict client/server profiles")
+		padding := fs.Bool("padding", false, "enable initial padding on the generated client and server")
+		adaptivePadding := fs.Bool("adaptive-padding", false, "enable adaptive padding in generated profiles")
 		adaptiveFragmentation := fs.Bool("adaptive-fragmentation", false, "vary inner adaptive-v1 record sizes (requires --adaptive-padding)")
 		trafficShaping := fs.Bool("traffic-shaping", false, "bounded adaptive-v1 padding budget and size classes")
 		probeGuard := fs.Bool("probe-guard", false, "generate a separate HMAC probe key for strict client/server profiles")
@@ -127,9 +128,6 @@ func main() {
 		wirePolicy, err := contract.ParseProtocolPolicy(*protocolPolicy)
 		if err != nil {
 			log.Fatal(err)
-		}
-		if *adaptivePadding && wirePolicy != contract.ProtocolStrict {
-			log.Fatal("--adaptive-padding setup requires --protocol-policy strict (single-node profile)")
 		}
 		if *probeGuard && wirePolicy != contract.ProtocolStrict {
 			log.Fatal("--probe-guard setup requires --protocol-policy strict")
@@ -143,7 +141,7 @@ func main() {
 		if err := stealth.ValidateTrafficShaping(*trafficShaping, *adaptivePadding); err != nil {
 			log.Fatal(err)
 		}
-		if err := bootstrap.Generate(bootstrap.Options{AutoCertificate: *autoCert, AdaptivePadding: *adaptivePadding, ProbeGuard: *probeGuard, AdaptiveFragmentation: *adaptiveFragmentation, TrafficShaping: *trafficShaping, TimingJitter: *timingJitter, ProtocolPolicy: wirePolicy, Server: *server, Certificate: *cert, PrivateKey: *key, Output: *out, SNI: *sni, CACertFile: *ca, JoinLinkFile: *join, UpstreamCAFile: *upstreamCA, WebRoot: *web, TLSBackend: *backend, Transport: *transport, XHTTPPath: *xhttpPath, XHTTPHost: *xhttpHost, EnableUDP: *enableUDP}); err != nil {
+		if err := bootstrap.Generate(bootstrap.Options{Padding: *padding, AutoCertificate: *autoCert, AdaptivePadding: *adaptivePadding, ProbeGuard: *probeGuard, AdaptiveFragmentation: *adaptiveFragmentation, TrafficShaping: *trafficShaping, TimingJitter: *timingJitter, ProtocolPolicy: wirePolicy, Server: *server, Certificate: *cert, PrivateKey: *key, Output: *out, SNI: *sni, CACertFile: *ca, JoinLinkFile: *join, UpstreamCAFile: *upstreamCA, WebRoot: *web, TLSBackend: *backend, Transport: *transport, XHTTPPath: *xhttpPath, XHTTPHost: *xhttpHost, EnableUDP: *enableUDP}); err != nil {
 			log.Fatal(i18n.Text(err.Error()))
 		}
 		fmt.Println(i18n.Text("configuration created: server.json, connection.txt and node.json (secrets not printed)"))
@@ -183,6 +181,7 @@ func main() {
 		egressDNS := fs.String("egress-dns", "", "numeric DNS IP:port through the SOCKS5 exit (default 1.1.1.1:53)")
 		bondHub := fs.Bool("bond-hub", false, i18n.Text("enable common exit for bonded streams"))
 		bondRelay := fs.String("bond-upstream", "", i18n.Text("trusted HTTPS common exit; run this server as a bond relay"))
+		bondReality := fs.String("bond-reality-config", "", "REALITY client identity for the common exit over HTTP/2")
 		bondCA := fs.String("bond-ca-cert", "", i18n.Text("additional trusted PEM for the common exit"))
 		bondSNI := fs.String("bond-sni", "", i18n.Text("verified TLS server name for the common exit"))
 		bondPin := fs.String("bond-pin-sha256", "", i18n.Text("additional SPKI pin for the common exit"))
@@ -277,8 +276,8 @@ func main() {
 		}
 		var realityServer *reality.Server
 		if *realityFile != "" {
-			if *cert != "" || *key != "" || *bondHub || *bondRelay != "" || *clusterFile != "" || *webRoot != "" {
-				log.Fatal("REALITY requires a dedicated server without certificate files, Bond or web root")
+			if *cert != "" || *key != "" || *webRoot != "" {
+				log.Fatal("REALITY requires a dedicated server without certificate files or web root")
 			}
 			if !nsstls.RealityAvailable() || (*h3Listen != "" && (!neqo.Available || !nsstls.RealityQUICAvailable())) {
 				log.Fatal(reality.ErrUnavailable)
@@ -292,7 +291,7 @@ func main() {
 		}
 		var cover http.Handler
 		if *webRoot != "" {
-			if err := tunnel.CheckPublicRoot(*webRoot, *key, *configFile, *clusterFile, *usersFile, *usersState); err != nil {
+			if err := tunnel.CheckPublicRoot(*webRoot, *key, *configFile, *clusterFile, *usersFile, *usersState, *bondReality); err != nil {
 				log.Fatal(i18n.Text("public website overlaps private configuration"))
 			}
 			var err error
@@ -300,6 +299,9 @@ func main() {
 			if err != nil {
 				log.Fatal(err)
 			}
+		}
+		if *bondReality != "" && (*bondRelay == "" || *bondCA != "" || *bondSNI != "" || *bondPin != "") {
+			log.Fatal("--bond-reality-config requires --bond-upstream without CA, SNI or pin overrides")
 		}
 		if *bondHub && *bondRelay != "" {
 			log.Fatal(i18n.Text("choose either --bond-hub or --bond-upstream"))
@@ -323,7 +325,13 @@ func main() {
 			if controller != nil {
 				relayUser, relayPassword = "transport-only", "not-forwarded"
 			}
-			relay, closeRelay, err := tunnel.NewBondRelayIdentity(*bondRelay, relayUser, relayPassword, *bondCA, *bondSNI, *bondPin)
+			var relay http.Handler
+			var closeRelay func()
+			if *bondReality != "" {
+				relay, closeRelay, err = tunnel.NewBondRelayReality(*bondRelay, relayUser, relayPassword, *bondReality)
+			} else {
+				relay, closeRelay, err = tunnel.NewBondRelayIdentity(*bondRelay, relayUser, relayPassword, *bondCA, *bondSNI, *bondPin)
+			}
 			if err != nil {
 				log.Fatal(err)
 			}
@@ -433,8 +441,8 @@ func main() {
 		enableUDP := new(bool)
 		udpStream := new(bool)
 		udpMultiNode := new(bool)
+		fs.BoolVar(enableUDP, "enable-udp", false, i18n.Text("enable experimental SOCKS5 UDP ASSOCIATE"))
 		if os.Args[1] == "client" {
-			fs.BoolVar(enableUDP, "enable-udp", false, i18n.Text("enable experimental SOCKS5 UDP ASSOCIATE"))
 			fs.BoolVar(udpStream, "udp-stream", false, i18n.Text("opt in to persistent multiplexed UDP stream v2 (requires --enable-udp)"))
 			fs.BoolVar(udpMultiNode, "udp-multi-node", false, i18n.Text("opt in to per-destination UDP v2 stream sharding across explicit trusted servers"))
 		}
@@ -491,10 +499,9 @@ func main() {
 			quicDefault, quicHelp = "auto", i18n.Text("QUIC client: auto or neqo (h3-post or h3-connect only)")
 		}
 		*quicBackend = quicDefault
-		*h3Fallback = "none"
+		fs.StringVar(h3Fallback, "h3-fallback", "", i18n.Text("QUIC handshake fallback: none or h2 (before sending a request)"))
 		if os.Args[1] == "client" {
 			fs.StringVar(quicBackend, "quic-backend", quicDefault, quicHelp)
-			fs.StringVar(h3Fallback, "h3-fallback", "none", i18n.Text("QUIC handshake fallback: none or h2 (before sending a request)"))
 			fs.DurationVar(quicTimeout, "quic-handshake-timeout", 0, i18n.Text("QUIC handshake budget (100ms through 10s, default 2s with fallback)"))
 		}
 		tlsProfile := new(string)
@@ -518,8 +525,8 @@ func main() {
 		}
 		i18n.Parse(fs, os.Args[2:])
 		if *realityFile != "" {
-			if *link != "" || *linkFile != "" || *localBundle != "" || *ca != "" || *sni != "" || *pin != "" || *nodePinsFile != "" || *bonded || *discover || len(fallbacks) > 0 {
-				log.Fatal("REALITY requires one explicit server without links, CA, SNI override, pins or Bond")
+			if *link != "" || *linkFile != "" || *localBundle != "" || *ca != "" || *sni != "" || *pin != "" || *nodePinsFile != "" {
+				log.Fatal("REALITY file cannot be combined with links, CA, SNI override or pins")
 			}
 			explicitQUIC := false
 			fs.Visit(func(f *flag.Flag) {
@@ -559,7 +566,9 @@ func main() {
 				log.Fatal(i18n.Text("choose either --link or --link-file"))
 			}
 			conflict := false
+			explicit := map[string]bool{}
 			fs.Visit(func(f *flag.Flag) {
+				explicit[f.Name] = true
 				switch f.Name {
 				case "tun-device", "tun-helper", "tun-mtu", "events-json", "shutdown-on-stdin-eof", "listen", "ca-cert", "local-bundle", "lang", "link", "link-file", "enable-udp", "udp-stream", "udp-multi-node", "max-connections", "h2-receive-profile", "tls-client-profile", "bond-lanes", "quic-backend", "h3-fallback", "quic-handshake-timeout", "engine", "necko-bundle", "browser-profile", "engine-status-interval", "node-pins-file", "socks-allow-lan", "bond-route", "bond-adaptive", "bond-autotune", "bond-traffic", "bond-metrics-interval", "node-status-interval":
 				default:
@@ -602,6 +611,18 @@ func main() {
 			*sni, *pin, *encryption = imported.SNI, imported.PinSHA256, imported.Encryption
 			*balance = imported.Balance
 			*bonded = imported.Bond
+			if imported.BondUDP && !explicit["enable-udp"] {
+				*enableUDP = true
+				if !explicit["udp-stream"] {
+					*udpStream = true
+				}
+			}
+			if imported.H3Fallback != "" {
+				if explicit["h3-fallback"] && *h3Fallback != imported.H3Fallback {
+					log.Fatal("H3 fallback conflicts with link")
+				}
+				*h3Fallback = imported.H3Fallback
+			}
 			*discover = imported.Discover
 			*bondPipeline = imported.Pipeline
 			*padding = imported.Padding
@@ -616,9 +637,6 @@ func main() {
 			*connectTimeout, _ = time.ParseDuration(imported.ConnectTimeout)
 			*attemptTimeout, _ = time.ParseDuration(imported.AttemptTimeout)
 			wirePolicy = imported.ProtocolPolicy
-		}
-		if *padding && *adaptivePadding {
-			log.Fatal("choose either --padding or --adaptive-padding")
 		}
 
 		if err := stealth.ValidateTimingJitter(*timingJitter, *adaptivePadding); err != nil {
@@ -650,7 +668,10 @@ func main() {
 			if *browserProfile == "none" {
 				*browserProfile = ""
 			}
-			shared := profile.Config{ProtocolPolicy: wirePolicy, Reality: inlineReality, BrowserProfile: *browserProfile, Servers: append([]string{*server}, fallbacks...), Username: user, Password: password, TLSBackend: *tlsBackend, Transport: *nativeTransport, XHTTPPath: *xhttpPath, XHTTPHost: *xhttpHost, SNI: *sni, PinSHA256: *pin, Encryption: *encryption, Balance: *balance, Bond: *bonded, Discover: *discover, Pipeline: *bondPipeline, Padding: *padding, AdaptivePadding: *adaptivePadding, ProbeKey: probeKey, AdaptiveFragmentation: *adaptiveFragmentation, TrafficShaping: *trafficShaping, TimingJitter: stealth.FormatTimingJitter(*timingJitter), ConnectTimeout: connectTimeout.String(), AttemptTimeout: attemptTimeout.String()}
+			if *enableUDP && !*bonded {
+				log.Fatal("share --enable-udp requires Bond")
+			}
+			shared := profile.Config{BondUDP: *enableUDP, H3Fallback: *h3Fallback, ProtocolPolicy: wirePolicy, Reality: inlineReality, BrowserProfile: *browserProfile, Servers: append([]string{*server}, fallbacks...), Username: user, Password: password, TLSBackend: *tlsBackend, Transport: *nativeTransport, XHTTPPath: *xhttpPath, XHTTPHost: *xhttpHost, SNI: *sni, PinSHA256: *pin, Encryption: *encryption, Balance: *balance, Bond: *bonded, Discover: *discover, Pipeline: *bondPipeline, Padding: *padding, AdaptivePadding: *adaptivePadding, ProbeKey: probeKey, AdaptiveFragmentation: *adaptiveFragmentation, TrafficShaping: *trafficShaping, TimingJitter: stealth.FormatTimingJitter(*timingJitter), ConnectTimeout: connectTimeout.String(), AttemptTimeout: attemptTimeout.String()}
 			shared.SelectVersion()
 			exported, err := profile.Encode(shared)
 			if err != nil {
@@ -689,9 +710,6 @@ func main() {
 		}
 		if *connectTimeout <= 0 {
 			log.Fatal(i18n.Text("--connect-timeout must be positive"))
-		}
-		if *enableUDP && *bonded {
-			log.Fatal("--enable-udp is not supported with bond/discovery")
 		}
 		if *udpStream && !*enableUDP {
 			log.Fatal("--udp-stream requires --enable-udp")
@@ -754,7 +772,7 @@ func main() {
 			Reality: inlineReality, RealityFile: *realityFile,
 			Engine: *engine, Transport: *nativeTransport, NeckoBundle: *neckoBundle,
 			BrowserProfile:    *browserProfile,
-			AutoNeckoExcluded: ((wirePolicy == contract.ProtocolStrict || *padding || *adaptivePadding) && !transportengine.NativeHTTPHeaders(*nativeTransport)),
+			AutoNeckoExcluded: (wirePolicy == contract.ProtocolStrict || !*bonded && (*padding || *adaptivePadding)) && !transportengine.NativeHTTPHeaders(*nativeTransport),
 			TLSBackend:        *tlsBackend, QUICBackend: *quicBackend,
 			H3Fallback: *h3Fallback, QUICHandshakeTimeout: *quicTimeout,
 			TLSClientProfile: *tlsProfile, HTTP2ReceiveProfile: *h2Profile,
@@ -783,9 +801,6 @@ func main() {
 			}
 			if !explicit["quic-backend"] {
 				intent.QUICBackend = ""
-			}
-			if !explicit["h3-fallback"] {
-				intent.H3Fallback = ""
 			}
 		}
 		plan, err := transportengine.Resolve(intent)

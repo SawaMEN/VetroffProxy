@@ -260,8 +260,8 @@ func TestBondAuthorizationAndConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Padding = true
-	if c.EnableBond() == nil {
-		t.Fatal("incompatible padding accepted")
+	if err := c.EnableBond(); err != nil {
+		t.Fatal(err)
 	}
 }
 

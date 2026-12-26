@@ -26,7 +26,7 @@ func (c *Client) dialBond(ctx context.Context, address string) (net.Conn, error)
 			return nil, err
 		}
 	}
-	stream, err := carrier.Open(lifetime, address)
+	stream, err := carrier.OpenMode(lifetime, address, c.bondMode())
 	stopped := stop()
 	if err != nil || !stopped || ctx.Err() != nil {
 		if stream != nil {
@@ -39,6 +39,7 @@ func (c *Client) dialBond(ctx context.Context, address string) (net.Conn, error)
 		return nil, err
 	}
 
+	download, upload := c.paddedStreams(lifetime, stream, stream)
 	up, upPeer := net.Pipe()
 	down, downPeer := net.Pipe()
 	conn := &bondNetConn{
@@ -46,7 +47,7 @@ func (c *Client) dialBond(ctx context.Context, address string) (net.Conn, error)
 		stream: stream, cancel: cancel, remote: virtualAddr(address),
 	}
 	go func() {
-		_, err := fastCopy(stream, upPeer)
+		_, err := fastCopy(upload, upPeer)
 		if err == nil {
 			_ = stream.CloseWrite()
 			_ = upPeer.Close()
@@ -54,7 +55,7 @@ func (c *Client) dialBond(ctx context.Context, address string) (net.Conn, error)
 		conn.finished(err)
 	}()
 	go func() {
-		_, err := fastCopy(downPeer, stream)
+		_, err := fastCopy(downPeer, download)
 		if err == nil {
 			_ = downPeer.Close()
 		}

@@ -399,6 +399,15 @@ type Stream struct {
 }
 
 func (c *Client) Open(ctx context.Context, target string) (*Stream, error) {
+	return c.OpenMode(ctx, target, Plain)
+}
+
+// OpenMode requires explicit confirmation from the common exit. Relays
+// forward the opaque request and never interpret or replay datagrams.
+func (c *Client) OpenMode(ctx context.Context, target string, mode Mode) (*Stream, error) {
+	if !mode.valid(target) {
+		return nil, errors.New("invalid bond mode or target")
+	}
 	switch c.TrafficMode {
 	case "", "builtin":
 	case "auto", "latency", "throughput":
@@ -473,10 +482,21 @@ func (c *Client) Open(ctx context.Context, target string) (*Stream, error) {
 	}
 	setup, stop := context.WithTimeout(streamCtx, setupTimeout)
 	defer stop()
-	opened, err := c.request(setup, s.token[:], c.ExpectedHub, opOpen, 0, 0, []byte(target))
+	op, payload := opOpen, []byte(target)
+	if mode != Plain {
+		op, payload = opOpenExtended, append([]byte{byte(mode)}, payload...)
+	}
+	opened, err := c.request(setup, s.token[:], c.ExpectedHub, op, 0, 0, payload)
 	if err != nil {
 		cancel()
 		return nil, err
+	}
+	if mode != Plain {
+		if len(opened.data) != 33 || opened.data[32] != byte(mode) {
+			cancel()
+			return nil, errors.New("unconfirmed bond mode")
+		}
+		opened.data = opened.data[:32]
 	}
 	if len(opened.data) != 32 {
 		cancel()
@@ -714,7 +734,7 @@ func (c *Client) attemptBudget(selected int, op byte) time.Duration {
 	if budget <= 0 {
 		budget = 3 * time.Second
 	}
-	if op == opOpen {
+	if op == opOpen || op == opOpenExtended {
 		return budget
 	}
 	c.mu.Lock()

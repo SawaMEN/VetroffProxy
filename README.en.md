@@ -29,7 +29,7 @@ Check for `build_flavor` set to `mozilla`, with only `nss` in `tls_backends` and
 ## Features
 
 - HTTP/2, HTTP/3, WebSocket and XHTTP. The Go client supports optional pre-request H2 fallback for H3.
-- UDP, multiple nodes, Bonding and SOCKS5 cascades.
+- UDP, multiple nodes, Bonding and SOCKS5 cascades. See [combined modes and upgrade order (Russian)](docs/COMBINATIONS.md).
 - The Mozilla client and server use NSS for TCP and Neqo for HTTP/3.
 - [Android ARM64](docs/ANDROID_MOZILLA.md) combines the SDK, TUN, NSS and Neqo in one experimental AAR.
 - [VPN links and QR codes](docs/REALITY.md#одна-ссылка-и-qr-для-vpn) can carry client REALITY settings and the Firefox preset in v2. Existing v1 links remain readable.

@@ -33,13 +33,15 @@ type fakeH2 struct {
 func (f fakeH2) RoundTrip(r *http.Request) (*http.Response, error) { return f.round(r) }
 func (f fakeH2) CloseIdleConnections()                             {}
 func TestQUICFallbackOnlyBeforeRequestAndOnlyNetwork(t *testing.T) {
-	for _, name := range []string{"network", "trust", "protocol", "canceled", "post-start", "http-status"} {
+	for _, name := range []string{"network", "denied", "trust", "protocol", "canceled", "post-start", "http-status"} {
 		t.Run(name, func(t *testing.T) {
 			h2Calls, h3Calls := 0, 0
 			probe := func(context.Context, *url.URL) error {
 				switch name {
 				case "network":
 					return &neqo.ReachabilityError{Err: context.DeadlineExceeded}
+				case "denied":
+					return &neqo.ReachabilityError{Err: errors.New("host rejected socket")}
 				case "trust":
 					return &tls.CertificateVerificationError{Err: errors.New("untrusted")}
 				case "protocol":

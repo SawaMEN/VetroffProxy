@@ -314,7 +314,7 @@ func TestServerJSONExplicitOptions(t *testing.T) {
 		{`,"padding":true`, true, false, true},
 		{`,"allow_private":true`, false, true, true},
 		{`,"allow_private":true,"padding":true`, true, true, true},
-		{`,"padding":true,"adaptive_padding":true`, false, false, false},
+		{`,"padding":true,"adaptive_padding":true`, true, false, true},
 		{`,"allow_private":false,"allow_private":true`, false, false, false},
 		{`,"allow_private":"true"`, false, false, false},
 	} {

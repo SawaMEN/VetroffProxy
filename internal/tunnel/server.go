@@ -6,7 +6,6 @@ import (
 	"crypto/subtle"
 	"crypto/tls"
 	"errors"
-	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -153,8 +152,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	paddingMode, err := paddingModeRequested(r.Header)
-	if err != nil || (paddingMode == paddingVersion && !s.Padding) ||
-		(paddingMode == adaptivePaddingVersion && !s.AdaptivePadding) {
+	if err != nil || !s.acceptsPadding(paddingMode) {
 		http.Error(w, "unsupported padding mode", http.StatusBadRequest)
 		return
 	}
@@ -196,16 +194,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	f.Flush()
 
-	var incoming io.Reader = r.Body
-	var outgoing io.Writer = flushingWriter{w: w, flusher: f}
-	switch paddingMode {
-	case paddingVersion:
-		incoming = newPaddingReader(r.Body)
-		outgoing = newPaddingWriter(outgoing)
-	case adaptivePaddingVersion:
-		incoming = newAdaptivePaddingReader(r.Body)
-		outgoing = newShapedAdaptivePaddingWriter(outgoing, r.Context(), s.TimingJitter, s.AdaptiveFragmentation, s.TrafficShaping)
-	}
+	incoming, outgoing := paddedStreams(r.Context(), paddingMode, r.Body, flushingWriter{w: w, flusher: f}, s.TimingJitter, s.AdaptiveFragmentation, s.TrafficShaping)
 	incomingDone := make(chan struct{})
 	go func() {
 		defer close(incomingDone)

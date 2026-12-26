@@ -71,7 +71,7 @@ func (h *Hub) serveLane(w http.ResponseWriter, r *http.Request) {
 		if _, err := io.ReadFull(r.Body, frame); err != nil {
 			return
 		}
-		if !bytes.Equal(frame[1:33], token[:]) || frame[0] == opOpen || frame[0] == opClose {
+		if !bytes.Equal(frame[1:33], token[:]) || frame[0] == opOpen || frame[0] >= opClose {
 			return
 		}
 		idle.Reset(lifetime)
