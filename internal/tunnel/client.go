@@ -108,6 +108,7 @@ type Client struct {
 	BondTraffic string
 	// BondRoute: builtin (default) or smart (discovered direct hub + relay).
 	BondRoute        string
+	vat              bool
 	bondClient       *bond.Client
 	bondDiscovery    *bondDiscovery
 	tlsConfig        *tls.Config
@@ -171,7 +172,11 @@ func (c *Client) SetProfileStatus(isReality bool, browser, tls, h2 string) {
 
 // TransportStatus returns aggregate, privacy-safe engine observations.
 func (c *Client) TransportStatus() enginestatus.Snapshot {
-	return c.status.Snapshot()
+	s := c.status.Snapshot()
+	if c.vat {
+		s.Transport = "vat"
+	}
+	return s
 }
 
 // SetEngineStatus is called after transport configuration succeeds.
@@ -279,6 +284,9 @@ func (c *Client) NotifyNetworkChange() {
 		c.nodeMetrics.InvalidateQuality()
 	}
 	c.schedulerMu.Unlock()
+	if c.bondClient != nil {
+		c.bondClient.ResetRouteQuality()
+	}
 	if c.bondDiscovery != nil {
 		c.bondDiscovery.mu.Lock()
 		current := c.bondDiscovery.current

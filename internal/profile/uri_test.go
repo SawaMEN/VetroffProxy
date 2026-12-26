@@ -183,3 +183,42 @@ func TestAdaptiveLinkRoundTrip(t *testing.T) {
 		t.Fatal("adaptive bond profile accepted")
 	}
 }
+
+func TestVATProfileWithBondExtensions(t *testing.T) {
+	vat := Config{Version: 1, Servers: []string{"https://vpn.example"}, Username: "alice", Password: "secret", Transport: "vat", Bond: true}
+	link, err := Encode(vat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	explicit := vat
+	explicit.H3Fallback = "h2"
+	if withH2, err := Encode(explicit); err != nil || withH2 != link {
+		t.Fatal("VAT must keep its implicit H2 recovery and portable link", err)
+	}
+	for _, change := range []func(*Config){
+		func(c *Config) { c.H3Fallback = "none" },
+		func(c *Config) { c.BondUDP = true },
+		func(c *Config) { c.Bond = false },
+		func(c *Config) { c.Padding = true },
+		func(c *Config) { c.AdaptivePadding = true },
+		func(c *Config) { c.Transport = "h2-connect" },
+	} {
+		bad := vat
+		change(&bad)
+		if _, err := Encode(bad); err == nil {
+			t.Fatal("invalid VAT settings or one-node static Bond accepted")
+		}
+	}
+	multi := vat
+	multi.Servers = append(multi.Servers, "https://relay.example")
+	multi.Transport = "h3-connect"
+	multi.BondUDP, multi.Padding, multi.AdaptivePadding, multi.H3Fallback = true, true, true, "h2"
+	link, err = Encode(multi)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Decode(link)
+	if err != nil || !got.BondUDP || !got.Padding || !got.AdaptivePadding || got.H3Fallback != "h2" {
+		t.Fatal("combined Bond options lost", err)
+	}
+}

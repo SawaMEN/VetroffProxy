@@ -94,7 +94,15 @@ func (c *Config) normalize() error {
 	if c.Transport == "" {
 		c.Transport = "h2-connect"
 	}
-	if c.Transport != "h2-connect" && c.Transport != "h2-post" && c.Transport != "wss" && c.Transport != "h3-post" && c.Transport != "h3-connect" && c.Transport != "xhttp-stream-one" && c.Transport != "xhttp-stream-up" && c.Transport != "xhttp-packet-up" {
+	if c.Transport == "vat" {
+		if !c.Bond || c.BondUDP || c.Padding || c.AdaptivePadding || c.Reality != nil ||
+			(c.H3Fallback != "" && c.H3Fallback != "h2") {
+			return invalid()
+		}
+		// VAT implies H2 recovery. Keep the link readable by the original VAT clients.
+		c.H3Fallback = ""
+	}
+	if c.Transport != "vat" && c.Transport != "h2-connect" && c.Transport != "h2-post" && c.Transport != "wss" && c.Transport != "h3-post" && c.Transport != "h3-connect" && c.Transport != "xhttp-stream-one" && c.Transport != "xhttp-stream-up" && c.Transport != "xhttp-packet-up" {
 		return invalid()
 	}
 	if c.BondUDP && !c.Bond {
@@ -154,7 +162,7 @@ func (c *Config) normalize() error {
 	if buildinfo.MozillaOnly && c.TLSBackend == "go" {
 		return invalid()
 	}
-	if c.Version == 1 && (c.Transport == "h3-post" || c.Transport == "h3-connect") && c.TLSBackend == "nss" && (!neqo.Available || !buildinfo.NSSAvailable) {
+	if c.Version == 1 && (c.Transport == "h3-post" || c.Transport == "h3-connect" || c.Transport == "vat") && c.TLSBackend == "nss" && (!neqo.Available || !buildinfo.NSSAvailable) {
 		return invalid()
 	}
 	if c.TLSBackend != "auto" && c.TLSBackend != "go" && c.TLSBackend != "nss" {
@@ -187,7 +195,7 @@ func (c *Config) normalize() error {
 	if c.Discover && (!c.Bond || len(c.Servers) != 1) {
 		return invalid()
 	}
-	if c.Bond && ((!c.Discover && len(c.Servers) < 2) || c.Balance == "adaptive") {
+	if c.Bond && ((!c.Discover && c.Transport != "vat" && len(c.Servers) < 2) || c.Balance == "adaptive") {
 		return invalid()
 	}
 	if c.ConnectTimeout == "" {

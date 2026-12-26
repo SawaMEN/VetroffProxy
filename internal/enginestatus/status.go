@@ -33,6 +33,7 @@ type Snapshot struct {
 	H3Unreachable       uint64     `json:"h3_unreachable"`
 	H3ProbeRejected     uint64     `json:"h3_probe_rejected"`
 	H3Selected          uint64     `json:"h3_selected"`
+	VATH2Attempts       uint64     `json:"vat_h2_attempts,omitempty"`
 	H2Selected          uint64     `json:"h2_selected"`
 	ActiveProbes        int        `json:"active_probes"`
 }
@@ -143,13 +144,16 @@ func (r *Recorder) Route(route, reason string) {
 		r.s.State = "h3-selected"
 	case "h2":
 		r.s.H2Selected++
+		if reason == "vat-recovery" {
+			r.s.VATH2Attempts++
+		}
 		r.s.State = "h2-selected"
 	default:
 		r.mu.Unlock()
 		return
 	}
 	r.s.LastRoute = route
-	r.s.LastReason = fixedName(reason, "direct", "cooldown", "unreachable", "probe", "network-change")
+	r.s.LastReason = fixedName(reason, "direct", "vat-recovery", "cooldown", "unreachable", "probe", "network-change")
 	r.s.UpdatedAt = time.Now().UTC()
 	r.mu.Unlock()
 }

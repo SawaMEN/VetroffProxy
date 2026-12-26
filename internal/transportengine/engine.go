@@ -120,6 +120,9 @@ func (p Plan) profiles() tunnel.MozillaProfiles {
 
 // Resolve selects a transport supported by the build and the requested policy.
 func Resolve(cfg Config) (Plan, error) {
+	if cfg.Transport == "vat" {
+		return resolveVAT(cfg)
+	}
 	cfg, err := resolveBrowserProfile(cfg)
 	if err != nil {
 		return Plan{}, err
@@ -332,6 +335,13 @@ func resolveMozillaTCPProfiles(cfg Config, nssVersion string) (Config, error) {
 // is installed before the final transport is used. The NSS/Neqo adapters
 // continue to enforce CA, SNI, SPKI, ALPN and request-before-fallback rules.
 func (p Plan) Apply(c *tunnel.Client, serverName, pin string) error {
+	if p.Transport == "vat" {
+		p.Transport = "h3-connect"
+		if err := p.apply(c, serverName, pin, nil); err != nil {
+			return err
+		}
+		return c.ConfigureVAT()
+	}
 	return p.apply(c, serverName, pin, nil)
 }
 

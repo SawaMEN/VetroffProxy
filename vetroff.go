@@ -75,7 +75,7 @@ type ClientConfig struct {
 	Engine                 string // Empty uses auto on NSS builds, builtin otherwise; Mozilla builds require native TLS for all engines.
 	BrowserProfile         string // Local firefox-162 or firefox-158 preset for H2, XHTTP or H3. Requires native Mozilla support.
 	TLSBackend             string // Empty selects auto; Mozilla builds reject Go TLS.
-	Transport              string // Empty selects h2-connect.
+	Transport              string // Empty selects h2-connect. "vat" includes TCP-only Bond over H3/H2.
 	QUICBackend            string // Empty selects the engine default; Mozilla builds reject quic-go.
 	H3Fallback             string // Empty/none or h2; only before HTTP request dispatch (quic-go or Neqo).
 	QUICHandshakeTimeout   time.Duration
@@ -128,7 +128,26 @@ func NewClient(config ClientConfig) (*Client, error) {
 	return newClient(config, false)
 }
 
+// applyVAT is shared by SDK construction, preflight and link export.
+func (c *ClientConfig) applyVAT() error {
+	if c.Transport != "vat" {
+		return nil
+	}
+	if c.RequireProtocolNegotiation || c.EnableUDP || c.UDPStreaming || c.UDPMultiNode ||
+		c.Padding || c.AdaptivePadding || c.Balance == "adaptive" || c.Reality != nil || c.RealityFile != "" ||
+		c.Engine == "necko" || c.NeckoBundle != "" || (c.H3Fallback != "" && c.H3Fallback != "h2") ||
+		(c.BondDiscover && (len(c.FallbackServers) != 0 || c.NodePinsFile != "")) ||
+		(c.FallbackAttemptTimeout != 0 && c.FallbackAttemptTimeout < 100*time.Millisecond) {
+		return errors.New("incompatible VAT client settings")
+	}
+	c.Bond = true
+	return nil
+}
+
 func newClient(config ClientConfig, validateOnly bool) (*Client, error) {
+	if err := config.applyVAT(); err != nil {
+		return nil, err
+	}
 	if (config.Reality != nil || config.RealityFile != "") && (config.NodePinsFile != "" || config.CACertFile != "") {
 		return nil, errors.New("REALITY cannot use CA files or node pins")
 	}
@@ -157,7 +176,13 @@ func newClient(config ClientConfig, validateOnly bool) (*Client, error) {
 			}
 			return nil
 		}}
-		config.OuterDialContext = d.DialContext
+		config.OuterDialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+			conn, err := d.DialContext(ctx, network, address)
+			if errors.Is(err, ErrSocketProtection) {
+				return nil, ErrSocketProtection
+			}
+			return conn, err
+		}
 		if !buildinfo.NSSAvailable && config.Engine == "" && config.NeckoBundle == "" && (config.TLSBackend == "" || config.TLSBackend == "auto") && config.BrowserProfile == "" && config.RealityFile == "" && config.Reality == nil {
 			config.TLSBackend = "go"
 		}
@@ -203,7 +228,7 @@ func newClient(config ClientConfig, validateOnly bool) (*Client, error) {
 	if config.MaxConnections < 0 || config.ConnectTimeout < 0 || config.FallbackAttemptTimeout < 0 {
 		return nil, errors.New("negative client limit or timeout")
 	}
-	if config.Bond && (config.BondDiscover == (len(config.FallbackServers) > 0)) {
+	if config.Bond && config.Transport != "vat" && (config.BondDiscover == (len(config.FallbackServers) > 0)) {
 		return nil, errors.New("Bond requires either explicit fallback servers or discovery")
 	}
 	if config.BondDiscover && !config.Bond || config.Bond && (config.RequireProtocolNegotiation || config.Balance == "adaptive" || config.UDPMultiNode ||
@@ -558,6 +583,7 @@ func (s *Server) Close() error {
 	}
 	return nil
 }
+
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.TLS == nil || r.TLS.Version < tls.VersionTLS13 {
 		http.NotFound(w, r)

@@ -81,6 +81,9 @@ func NewClientFromLink(link string) (*Client, error) {
 
 // ClientConfigToLink exports portable settings, excluding local resources and callbacks.
 func ClientConfigToLink(c ClientConfig) (string, error) {
+	if err := c.applyVAT(); err != nil {
+		return "", err
+	}
 	if c.CACertFile != "" || c.NodePinsFile != "" || c.RealityFile != "" && c.Reality != nil {
 		return "", errors.New("conflicting or local trust settings cannot be exported")
 	}
