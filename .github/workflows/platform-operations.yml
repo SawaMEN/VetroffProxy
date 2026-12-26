@@ -7,6 +7,7 @@ on:
       - 'scripts/deploy_cli.py'
       - 'scripts/test_deploy_cli.py'
       - 'scripts/operations_soak.py'
+      - 'scripts/test_operations_soak.py'
       - 'integration/operations-cert/**'
       - 'cmd/vetroff/**'
       - 'internal/tunnel/**'
@@ -20,6 +21,7 @@ on:
       - 'scripts/deploy_cli.py'
       - 'scripts/test_deploy_cli.py'
       - 'scripts/operations_soak.py'
+      - 'scripts/test_operations_soak.py'
       - 'integration/operations-cert/**'
       - 'cmd/vetroff/**'
       - 'internal/tunnel/**'
@@ -77,6 +79,8 @@ jobs:
           export VETROFF_INSTALL_LAB_COMMIT
           VETROFF_INSTALL_LAB_COMMIT=$(git rev-parse HEAD)
           python -m unittest discover -s scripts -p test_deploy_cli.py -v
+      - name: Check port reservations and recovery budgets
+        run: python -m unittest discover -s scripts -p test_operations_soak.py -v
       - name: Native H2/H3 process soak, resource budgets and restart recovery
         env:
           VETROFF_SOAK_SECONDS: ${{ inputs.soak_seconds || (contains(github.event.pull_request.labels.*.name, 'operations-long') && '1800') || '180' }}
