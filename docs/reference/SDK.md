@@ -77,7 +77,9 @@ without replaying requests or migrating existing destination state.
 
 ## UDP API
 
-Enable UDP on both ends. `ExchangeUDP(ctx, Datagram)` is a v1 request/response
+Enable UDP on both ends. With Bond, the hub must enable UDP. One-shot
+exchanges open a short-lived v2 stream through the same shared exit.
+Without Bond, `ExchangeUDP(ctx, Datagram)` is a v1 request/response
 with a budget of at most five seconds, further bounded by caller/setup timeouts.
 HTTP 204 maps to `ErrUDPNoResponse`; an empty UDP payload is a valid response.
 
@@ -205,7 +207,11 @@ Alternatively, `OuterDialContext` transfers ownership of a connected TCP or UDP
 socket to the SDK. It must honor cancellation and expose both local and remote
 addresses. The host owns bootstrap DNS. Native H2, XHTTP, WSS and HTTP/3
 pass their physical sockets through these hooks, including retries. REALITY
-supports H2, XHTTP and HTTP/3. Bond and managed Necko reject these callbacks.
+supports H2, XHTTP and HTTP/3. Both callback types work with explicit
+Bond origins and managed Linux Necko. Dynamic discovery is disabled with
+a host socket callback. Necko uses a per-origin loopback bridge and verifies
+the remote name. For a remote numeric IP specify a verified DNS name.
+See [combined modes](../COMBINATIONS.md) for deployment requirements.
 
 The default backend for `OuterDialContext` is NSS. A build without NSS
 rejects that default. An explicit legacy builtin Go backend remains supported

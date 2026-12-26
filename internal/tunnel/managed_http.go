@@ -22,7 +22,7 @@ func (c *Client) SetManagedHTTPTransport(mode string, factory func() (ManagedTra
 
 // SetManagedHTTPTransportWithIdentity delivers the immutable, validated node
 // policies to the native factory. Prepare invokes it under the managed lock.
-func (c *Client) SetManagedHTTPTransportWithIdentity(mode string, factory func(map[string]tlsidentity.Policy) (ManagedTransport, error)) {
+func (c *Client) SetManagedHTTPTransportWithIdentity(mode string, preflight func(map[string]tlsidentity.Policy) error, factory func(map[string]tlsidentity.Policy) (ManagedTransport, error)) {
 	var owner *managedTransport
 	c.SetManagedHTTPTransport(mode, func() (ManagedTransport, error) {
 		policies := make(map[string]tlsidentity.Policy, len(owner.nodePolicies))
@@ -33,6 +33,7 @@ func (c *Client) SetManagedHTTPTransportWithIdentity(mode string, factory func(m
 	})
 	owner = c.managed
 	owner.acceptsNodePolicies = true
+	owner.preflight = preflight
 }
 
 func (c *Client) configureManagedHTTP() {
@@ -57,21 +58,7 @@ func (t managedHTTPTransport) RoundTrip(r *http.Request) (*http.Response, error)
 		}
 		return nil, err
 	}
-	if r == nil || r.URL == nil || r.URL.Scheme != "https" || r.URL.User != nil {
-		return reject(errors.New("native HTTP requires a trusted HTTPS origin"))
-	}
-	origin, err := cluster.Origin("https://" + r.URL.Host)
-	if err != nil {
-		return reject(err)
-	}
-	allowed := sameBondOrigin(origin, c.ServerURL)
-	for _, u := range c.fallbackServers {
-		allowed = allowed || sameBondOrigin(origin, u)
-	}
-	if trusted, ok := r.Context().Value(managedOriginsKey{}).(map[string]bool); ok {
-		allowed = allowed || trusted[cluster.OriginKey(origin)]
-	}
-	if !allowed {
+	if !c.trustedOrigin(r) {
 		return reject(errors.New("native HTTP origin is not configured or authenticated by discovery"))
 	}
 	if err := c.Prepare(r.Context()); err != nil {
@@ -121,3 +108,23 @@ func (c *Client) fullManagedHTTP() bool { return c.managed != nil && c.managed.h
 type managedHTTPAdapter struct{ http.RoundTripper }
 
 func (managedHTTPAdapter) CloseIdleConnections() {}
+
+// Trust only explicit endpoints and the snapshot of the authenticated
+// coordinator used by this operation. This check precedes credential dispatch.
+func (c *Client) trustedOrigin(r *http.Request) bool {
+	if r == nil || r.URL == nil || r.URL.Scheme != "https" || r.URL.User != nil {
+		return false
+	}
+	origin, err := cluster.Origin("https://" + r.URL.Host)
+	if err != nil {
+		return false
+	}
+	allowed := sameBondOrigin(origin, c.ServerURL)
+	for _, u := range c.fallbackServers {
+		allowed = allowed || sameBondOrigin(origin, u)
+	}
+	if trusted, ok := r.Context().Value(managedOriginsKey{}).(map[string]bool); ok {
+		allowed = allowed || trusted[cluster.OriginKey(origin)]
+	}
+	return allowed
+}

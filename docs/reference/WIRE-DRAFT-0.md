@@ -117,7 +117,24 @@ small writes; it does not impose a total connection bandwidth budget. Framing
 changes the byte stream delivered inside authenticated HTTPS and can indirectly
 change network packet sizes; it neither modifies TLS/QUIC packets directly nor
 establishes browser fingerprint equivalence or TSPU bypass. Both peers must
-support the mode, and UDP relays, Bond and discovery are not padded by it.
+support the mode. UDP datagrams and discovery messages omit padding.
+
+## Combined TCP framing and Bond extensions
+
+`X-Vetroff-Padding: initial-adaptive-v1` requires an exact echo. In each
+direction, use the initial-v1 frame format for records 1 through 8 and
+adaptive-v1 from record 9 to EOF. There is one layer of framing. When
+shaping is enabled the cumulative budget includes the first eight records.
+
+On the authenticated Bond v1 endpoint, plain OPEN (opcode 0) stays unchanged.
+Extended OPEN (opcode 5) uses the existing 49-byte header. Its payload starts
+with one mode byte. Modes 1, 2 and 3 select initial, adaptive and combined
+framing respectively, followed by the TCP target. Mode 4 opens a UDP v2
+association and has no target bytes. The success body consists of the
+32-byte hub ID and the selected mode byte. Reject missing or mismatched
+confirmation. Every repeat of an OPEN token must match its target and mode.
+Apply framing to the logical stream before splitting into blocks. Retransmission
+and reassembly operate on those blocks. See [deployment notes](../COMBINATIONS.md).
 
 
 ### Optional local timing jitter

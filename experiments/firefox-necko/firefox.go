@@ -37,6 +37,8 @@ var clientScript []byte
 // Config selects native Necko policy in the dedicated helper. Server identity
 // applies to the configured primary origin; other origins retain their own identity.
 type Config struct {
+	Outer                  *OuterDialer `json:"-"` // SDK-only, managed helpers
+	outer                  *outerRoutes
 	NodePolicies           map[string]tlsidentity.Policy `json:"node_policies,omitempty"`
 	ServerName             string                        `json:"server_name,omitempty"`
 	SPKIPin                string                        `json:"spki_pin,omitempty"`
@@ -208,25 +210,32 @@ func ReadConfig(path string) (Config, error) {
 	return c.normalize()
 }
 
+// Include an empty pin explicitly for DNS-only routes. The helper passes
+// this field to a native string API, where an absent key isn't equivalent.
+type runtimePolicy struct {
+	SNI       string `json:"sni"`
+	PinSHA256 string `json:"pin_sha256"`
+}
+
 type runtimeConfig struct {
-	NodePolicies           map[string]tlsidentity.Policy `json:"node_policies,omitempty"`
-	ServerName             string                        `json:"server_name,omitempty"`
-	SPKIPin                string                        `json:"pin_sha256,omitempty"`
-	TLSClientProfile       string                        `json:"tls_client_profile,omitempty"`
-	HTTP2ReceiveProfile    string                        `json:"http2_receive_profile,omitempty"`
-	SOCKSToken             string                        `json:"socks_token,omitempty"`
-	ProxyHost              string                        `json:"proxy_host"`
-	ProxyPort              int                           `json:"proxy_port"`
-	Authorization          string                        `json:"authorization"`
-	Transport              string                        `json:"transport"`
-	ListenPort             int                           `json:"listen_port"`
-	MaxConnections         int                           `json:"max_connections"`
-	ConnectTimeoutMS       int                           `json:"connect_timeout_ms"`
-	CAPEM                  string                        `json:"ca_pem"`
-	IdleTimeoutMS          int                           `json:"idle_timeout_ms"`
-	DrainTimeoutMS         int                           `json:"drain_timeout_ms"`
-	MaxRetainedConnections int                           `json:"max_retained_connections"`
-	StatsIntervalMS        int                           `json:"stats_interval_ms"`
+	NodePolicies           map[string]runtimePolicy `json:"node_policies,omitempty"`
+	ServerName             string                   `json:"server_name,omitempty"`
+	SPKIPin                string                   `json:"pin_sha256,omitempty"`
+	TLSClientProfile       string                   `json:"tls_client_profile,omitempty"`
+	HTTP2ReceiveProfile    string                   `json:"http2_receive_profile,omitempty"`
+	SOCKSToken             string                   `json:"socks_token,omitempty"`
+	ProxyHost              string                   `json:"proxy_host"`
+	ProxyPort              int                      `json:"proxy_port"`
+	Authorization          string                   `json:"authorization"`
+	Transport              string                   `json:"transport"`
+	ListenPort             int                      `json:"listen_port"`
+	MaxConnections         int                      `json:"max_connections"`
+	ConnectTimeoutMS       int                      `json:"connect_timeout_ms"`
+	CAPEM                  string                   `json:"ca_pem"`
+	IdleTimeoutMS          int                      `json:"idle_timeout_ms"`
+	DrainTimeoutMS         int                      `json:"drain_timeout_ms"`
+	MaxRetainedConnections int                      `json:"max_retained_connections"`
+	StatsIntervalMS        int                      `json:"stats_interval_ms"`
 }
 
 // Run owns a fresh private profile and helper process. Credentials never appear
@@ -278,13 +287,30 @@ func runWithClient(ctx context.Context, runtimePath string, config Config, stdou
 	if err := os.Mkdir(filepath.Join(private, "profile"), 0700); err != nil {
 		return err
 	}
-	runtimeNodes := make(map[string]tlsidentity.Policy, len(c.NodePolicies))
+	runtimeNodes := make(map[string]runtimePolicy, len(c.NodePolicies))
 	for origin, policy := range c.NodePolicies {
 		endpoint, _ := cluster.Origin(origin)
 		key, _ := nativeOriginKey(endpoint)
-		runtimeNodes[key] = policy
+		runtimeNodes[key] = runtimePolicy(policy)
 	}
-	data, err := json.Marshal(runtimeConfig{NodePolicies: runtimeNodes, ServerName: c.ServerName, SPKIPin: c.SPKIPin, TLSClientProfile: c.TLSClientProfile, HTTP2ReceiveProfile: c.HTTP2ReceiveProfile, SOCKSToken: c.SOCKSToken, ProxyHost: u.Hostname(), ProxyPort: proxyPort, Authorization: "Basic " + base64.StdEncoding.EncodeToString([]byte(c.Username+":"+c.Password)), Transport: c.Transport, ListenPort: listenPort, MaxConnections: c.MaxConnections, ConnectTimeoutMS: c.ConnectTimeoutMS, CAPEM: string(ca), IdleTimeoutMS: c.IdleTimeoutMS, DrainTimeoutMS: c.DrainTimeoutMS, MaxRetainedConnections: c.MaxRetainedConnections, StatsIntervalMS: c.StatsIntervalMS})
+	proxyHost := u.Hostname()
+	if c.Outer != nil {
+		if c.outer == nil {
+			return errors.New("Necko outer dialer requires a managed helper")
+		}
+		var port string
+		proxyHost, port, _ = net.SplitHostPort(c.outer.primary.local)
+		proxyPort, _ = strconv.Atoi(port)
+		if proxyHost != "127.0.0.1" {
+			return errors.New("invalid Necko local endpoint")
+		}
+		clear(runtimeNodes)
+		for _, route := range c.outer.routes {
+			runtimeNodes[route.local] = runtimePolicy(route.policy)
+		}
+		c.ServerName, c.SPKIPin = "", ""
+	}
+	data, err := json.Marshal(runtimeConfig{NodePolicies: runtimeNodes, ServerName: c.ServerName, SPKIPin: c.SPKIPin, TLSClientProfile: c.TLSClientProfile, HTTP2ReceiveProfile: c.HTTP2ReceiveProfile, SOCKSToken: c.SOCKSToken, ProxyHost: proxyHost, ProxyPort: proxyPort, Authorization: "Basic " + base64.StdEncoding.EncodeToString([]byte(c.Username+":"+c.Password)), Transport: c.Transport, ListenPort: listenPort, MaxConnections: c.MaxConnections, ConnectTimeoutMS: c.ConnectTimeoutMS, CAPEM: string(ca), IdleTimeoutMS: c.IdleTimeoutMS, DrainTimeoutMS: c.DrainTimeoutMS, MaxRetainedConnections: c.MaxRetainedConnections, StatsIntervalMS: c.StatsIntervalMS})
 	if err != nil {
 		return err
 	}

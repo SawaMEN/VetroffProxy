@@ -13,6 +13,7 @@ import (
 	"github.com/SawaMEN/VetroffProxy/internal/access"
 	"github.com/SawaMEN/VetroffProxy/internal/bond"
 	"github.com/SawaMEN/VetroffProxy/internal/i18n"
+	"github.com/SawaMEN/VetroffProxy/internal/reality"
 )
 
 // BondMetrics returns a local snapshot of the current Bond ingress paths.
@@ -77,9 +78,6 @@ func (c *Client) EnableBond() error {
 	if c.FallbackAttemptTimeout > 0 && c.FallbackAttemptTimeout < 100*time.Millisecond {
 		return errors.New(i18n.Text("bond attempt timeout must be at least 100ms"))
 	}
-	if c.Padding || c.AdaptivePadding {
-		return errors.New(i18n.Text("bond and TCP padding cannot be combined"))
-	}
 	c.bondClient = &bond.Client{RetryableH3: retryableBondH3, Endpoints: append([]*url.URL{c.ServerURL}, c.fallbackServers...), Transport: c.transport, Username: c.Username, Password: c.Password, AttemptTimeout: c.FallbackAttemptTimeout, SetupTimeout: c.ConnectTimeout, Pipeline: c.BondPipeline, PersistentLanes: c.BondLanes, Adaptive: c.BondAdaptive, AutoTune: c.BondAutoTune, TrafficMode: c.BondTraffic}
 	return nil
 }
@@ -95,7 +93,7 @@ func (c *Client) handleBondContext(ctx context.Context, conn net.Conn, target st
 			return
 		}
 	}
-	stream, err := carrier.Open(ctx, target)
+	stream, err := carrier.OpenMode(ctx, target, c.bondMode())
 	if err != nil {
 		_ = socks5Reply(conn, 0x05)
 		return
@@ -105,10 +103,11 @@ func (c *Client) handleBondContext(ctx context.Context, conn net.Conn, target st
 		return
 	}
 	_ = conn.SetWriteDeadline(time.Time{})
+	download, upload := c.paddedStreams(ctx, stream, stream)
 	uploadDone := make(chan struct{})
 	go func() {
 		defer close(uploadDone)
-		_, err := io.Copy(stream, conn)
+		_, err := io.Copy(upload, conn)
 		if err == nil {
 			err = stream.CloseWrite()
 		}
@@ -116,7 +115,7 @@ func (c *Client) handleBondContext(ctx context.Context, conn net.Conn, target st
 			cancel()
 		}
 	}()
-	_, _ = io.Copy(conn, stream)
+	_, _ = io.Copy(conn, download)
 	cancel()
 	_ = conn.Close()
 	_ = stream.Close()
@@ -125,13 +124,28 @@ func (c *Client) handleBondContext(ctx context.Context, conn net.Conn, target st
 
 // NewBondHub uses the same resolved-IP policy as ordinary CONNECT.
 func (s *Server) NewBondHub() *bond.Hub {
-	return &bond.Hub{MaxSessions: s.MaxTunnels, Owner: access.Owner, SessionContext: access.Scope, Dial: func(ctx context.Context, target string) (net.Conn, error) {
+	hub := &bond.Hub{MaxSessions: s.MaxTunnels, Owner: access.Owner, SessionContext: access.Scope, Dial: func(ctx context.Context, target string) (net.Conn, error) {
 		host, port, err := splitTarget(target)
 		if err != nil {
 			return nil, err
 		}
 		return s.dialTarget(ctx, host, port)
 	}}
+	hub.DialExtended = func(dial, lifetime context.Context, target string, mode bond.Mode) (net.Conn, error) {
+		if mode == bond.UDPStream {
+			return s.bondUDP(lifetime)
+		}
+		padding := map[bond.Mode]string{bond.Initial: paddingVersion, bond.Adaptive: adaptivePaddingVersion, bond.InitialAdaptive: combinedPaddingVersion}[mode]
+		if padding == "" || !s.acceptsPadding(padding) {
+			return nil, errors.New("bond padding not enabled")
+		}
+		conn, err := hub.Dial(dial, target)
+		if err != nil {
+			return nil, err
+		}
+		return s.paddedBondConn(lifetime, conn, padding), nil
+	}
+	return hub
 }
 
 // NewBondRelayIdentity forwards only to one explicit trusted hub over verified TLS/h2.
@@ -145,6 +159,28 @@ func NewBondRelayIdentity(raw, user, password, ca, sni, pin string) (http.Handle
 		upstream.Close()
 		return nil, nil, err
 	}
+	return newBondRelay(upstream)
+}
+
+// NewBondRelayReality authenticates the hub independently of the relay's
+// incoming listener. No CA fallback or change of upstream is allowed.
+func NewBondRelayReality(raw, user, password, clientFile string) (http.Handler, func(), error) {
+	identity, err := reality.LoadClient(clientFile)
+	if err != nil {
+		return nil, nil, err
+	}
+	upstream, err := NewClient(raw, user, password, "")
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := upstream.ConfigureReality(identity, "h2-connect", MozillaProfiles{}, false, 0); err != nil {
+		upstream.Close()
+		return nil, nil, err
+	}
+	return newBondRelay(upstream)
+}
+
+func newBondRelay(upstream *Client) (http.Handler, func(), error) {
 	endpoint := *upstream.ServerURL
 	endpoint.Path = bond.Path
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

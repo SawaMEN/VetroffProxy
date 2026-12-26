@@ -69,7 +69,7 @@ type Client struct {
 	// Padding is an opt-in experiment; configure before Serve.
 	Padding bool
 	// AdaptivePadding enables continuous bounded frame padding (adaptive-v1).
-	// Mutually exclusive with Padding; configure before Serve.
+	// With Padding the first eight records use initial framing.
 	AdaptivePadding bool
 	// ProbeKey enables per-request expiring HMAC proof with replay protection
 	// on servers configured for strict probe guarding. Configure before Serve.
@@ -238,7 +238,7 @@ func (c *Client) SetTLSBackend(name string) error {
 // It is not safe to change during concurrent use.
 func (c *Client) SetOuterDialer(dial contextDial) error {
 	if dial == nil || c.managed != nil || (c.backend != "nss" && c.backend != "go") || c.bondClient != nil || c.bondDiscovery != nil {
-		return errors.New("outer dialer requires a native carrier without Bond")
+		return errors.New("configure the outer dialer on a native carrier before enabling Bond")
 	}
 	old := c.outerDial
 	c.outerDial = dial
@@ -287,7 +287,7 @@ func (c *Client) NotifyNetworkChange() {
 			current.ResetRouteQuality()
 		}
 	}
-	if pool, ok := c.transport.(*identityPool); ok {
+	if pool, ok := c.transport.(interface{ NetworkChanged() }); ok {
 		pool.NetworkChanged()
 	} else {
 		c.transport.CloseIdleConnections()
@@ -373,16 +373,7 @@ func (c *Client) handleContext(ctx context.Context, conn net.Conn) {
 	defer stream.close()
 	writer := stream.writer
 	resp := stream.response
-	var upload io.Writer = writer
-	var download io.Reader = resp.Body
-	switch c.paddingMode() {
-	case paddingVersion:
-		upload = newPaddingWriter(writer)
-		download = newPaddingReader(resp.Body)
-	case adaptivePaddingVersion:
-		upload = newShapedAdaptivePaddingWriter(writer, ctx, c.TimingJitter, c.AdaptiveFragmentation, c.TrafficShaping)
-		download = newAdaptivePaddingReader(resp.Body)
-	}
+	download, upload := c.paddedStreams(ctx, resp.Body, writer)
 	if err := socks5Reply(conn, 0x00); err != nil {
 		return
 	}

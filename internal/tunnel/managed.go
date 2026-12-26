@@ -21,6 +21,7 @@ type managedTransport struct {
 	sync.Mutex
 	acceptsNodePolicies bool
 	nodePolicies        map[string]tlsidentity.Policy
+	preflight           func(map[string]tlsidentity.Policy) error
 	factory             func() (ManagedTransport, error)
 	transport           ManagedTransport
 	closed              bool
@@ -33,7 +34,22 @@ func (c *Client) SetManagedTransport(transport string, factory func() (ManagedTr
 	c.managed = &managedTransport{factory: factory}
 }
 
-func (c *Client) validateManaged() error {
+// CheckManagedConfig checks a planned configuration without starting the
+// runtime, resolving DNS, opening listeners, or running the host callback.
+func (c *Client) CheckManagedConfig(bonded bool) error {
+	if err := c.validateManaged(bonded); err != nil {
+		return err
+	}
+	m := c.managed
+	if m == nil || m.preflight == nil {
+		return nil
+	}
+	m.Lock()
+	defer m.Unlock()
+	return m.preflight(m.nodePolicies)
+}
+
+func (c *Client) validateManaged(bonded bool) error {
 	if c.managed == nil {
 		return nil
 	}
@@ -42,7 +58,9 @@ func (c *Client) validateManaged() error {
 	}
 	if c.fullManagedHTTP() {
 		connect := c.nativeTransport == "h2-connect" || c.nativeTransport == "h3-connect"
-		if connect && (c.Padding || c.AdaptivePadding || c.RequireProtocolNegotiation) {
+		// Bond negotiates its own framing inside OPEN, without CONNECT headers.
+		directPadding := (c.Padding || c.AdaptivePadding) && !bonded
+		if connect && (directPadding || c.RequireProtocolNegotiation) {
 			return errors.New("Necko CONNECT does not forward extension headers; use h2-post or XHTTP for padding/strict negotiation")
 		}
 		return nil
@@ -59,11 +77,11 @@ func (c *Client) validateManaged() error {
 // Prepare starts the owned native process and waits for readiness. Legacy
 // transports need no process. Invoke after configuration, before serving.
 func (c *Client) Prepare(ctx context.Context) error {
-	if err := c.validateManaged(); err != nil {
-		return err
-	}
 	if c.managed == nil {
 		return nil
+	}
+	if err := c.validateManaged(c.bondClient != nil || c.bondDiscovery != nil); err != nil {
+		return err
 	}
 	m := c.managed
 	m.Lock()

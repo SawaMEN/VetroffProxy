@@ -35,8 +35,8 @@ func parseServerURL(raw string) (*url.URL, error) {
 // Every origin receives the configured proxy credentials, but only after TLS
 // verification. No discovery, redirects, cleartext fallback or protocol change.
 func (c *Client) SetFallbackServers(rawURLs []string) error {
-	if c.reality != nil && len(rawURLs) != 0 {
-		return errors.New("REALITY requires one origin")
+	if c.bondClient != nil || c.bondDiscovery != nil {
+		return errors.New("configure fallback origins before enabling bond")
 	}
 	if c.managed != nil && len(c.managed.nodePolicies) != 0 {
 		return errors.New("configure fallback servers before per-node SPKI pins")

@@ -27,7 +27,27 @@ const (
 	opRead
 	opFin
 	opClose
+	// Old hubs reject the new opcode before dialing. The mode is bound to
+	// the token and echoed after the hub ID, before any stream bytes flow.
+	opOpenExtended
 )
+
+type Mode byte
+
+const (
+	Plain Mode = iota
+	Initial
+	Adaptive
+	InitialAdaptive
+	UDPStream
+)
+
+func (m Mode) valid(target string) bool {
+	if m == UDPStream {
+		return target == ""
+	}
+	return m <= InitialAdaptive && len(target) > 0 && len(target) <= 512
+}
 
 type block struct {
 	data  []byte
@@ -41,6 +61,7 @@ type session struct {
 	idle                      *time.Timer
 	stopOwner                 func() bool
 	target                    string
+	mode                      Mode
 	conn                      net.Conn
 	err                       error
 	closed                    bool
@@ -82,6 +103,7 @@ type Hub struct {
 	identity       [32]byte
 	identityError  error
 	Dial           func(context.Context, string) (net.Conn, error)
+	DialExtended   func(dial, lifetime context.Context, target string, mode Mode) (net.Conn, error)
 	Owner          func(context.Context) string
 	SessionContext func(context.Context) context.Context
 	MaxSessions    int
@@ -98,6 +120,10 @@ func validToken(token []byte, now time.Time) bool {
 	return !created.After(now.Add(5*time.Second)) && now.Sub(created) < 30*time.Second
 }
 func (h *Hub) get(ctx context.Context, token []byte, target string) (*session, error) {
+	return h.getMode(ctx, token, target, Plain)
+}
+func (h *Hub) getMode(ctx context.Context, token []byte, target string, mode Mode) (*session, error) {
+	opening := target != "" || mode != Plain
 	now := time.Now()
 	key := hex.EncodeToString(token)
 	if h.Owner != nil {
@@ -128,7 +154,7 @@ func (h *Hub) get(ctx context.Context, token []byte, target string) (*session, e
 	s := h.sessions[key]
 	if s != nil {
 		h.mu.Unlock()
-		if target != "" && s.target != target {
+		if opening && (s.target != target || s.mode != mode) {
 			return nil, errors.New("session target mismatch")
 		}
 		select {
@@ -138,7 +164,7 @@ func (h *Hub) get(ctx context.Context, token []byte, target string) (*session, e
 		}
 		return s, nil
 	}
-	if target == "" || !validToken(token, now) {
+	if !opening || !validToken(token, now) {
 		h.mu.Unlock()
 		return nil, errors.New("unknown or expired session")
 	}
@@ -158,7 +184,7 @@ func (h *Hub) get(ctx context.Context, token []byte, target string) (*session, e
 		h.mu.Unlock()
 		return nil, errors.New("session capacity reached")
 	}
-	s = &session{target: target, changed: make(chan struct{}), ready: make(chan struct{}), touched: now, up: make(map[uint64]block), down: make(map[uint64]block)}
+	s = &session{mode: mode, target: target, changed: make(chan struct{}), ready: make(chan struct{}), touched: now, up: make(map[uint64]block), down: make(map[uint64]block)}
 	s.idle = time.AfterFunc(lifetime, func() { s.stop(context.DeadlineExceeded) })
 	sessionCtx := context.Background()
 	if h.SessionContext != nil {
@@ -179,7 +205,13 @@ func (h *Hub) get(ctx context.Context, token []byte, target string) (*session, e
 	go func() {
 		dialCtx, cancel := context.WithTimeout(sessionCtx, 10*time.Second)
 		defer cancel()
-		conn, err := h.Dial(dialCtx, target)
+		var conn net.Conn
+		var err error
+		if mode == Plain {
+			conn, err = h.Dial(dialCtx, target)
+		} else {
+			conn, err = h.DialExtended(dialCtx, sessionCtx, target, mode)
+		}
 		s.mu.Lock()
 		if s.closed {
 			if conn != nil {
@@ -253,6 +285,14 @@ func (h *Hub) serveFrame(w http.ResponseWriter, r *http.Request, body []byte) {
 	seq := binary.BigEndian.Uint64(body[33:41])
 	ack := binary.BigEndian.Uint64(body[41:49])
 	payload := body[49:]
+	mode := Plain
+	if op == opOpenExtended {
+		if len(payload) == 0 || Mode(payload[0]) == Plain || h.DialExtended == nil {
+			http.Error(w, "unsupported bond mode", 400)
+			return
+		}
+		mode, payload, op = Mode(payload[0]), payload[1:], opOpen
+	}
 	if op > opClose || (op != opOpen && op != opWrite && len(payload) != 0) || (op == opWrite && len(payload) == 0) {
 		http.Error(w, "bad operation", 400)
 		return
@@ -264,12 +304,12 @@ func (h *Hub) serveFrame(w http.ResponseWriter, r *http.Request, body []byte) {
 	target := ""
 	if op == opOpen {
 		target = string(payload)
-		if len(target) == 0 || len(target) > 512 {
+		if !mode.valid(target) {
 			http.Error(w, "bad target", 400)
 			return
 		}
 	}
-	s, err := h.get(r.Context(), token, target)
+	s, err := h.getMode(r.Context(), token, target, mode)
 	if err != nil {
 		http.Error(w, "session unavailable", 409)
 		return
@@ -297,7 +337,14 @@ func (h *Hub) serveFrame(w http.ResponseWriter, r *http.Request, body []byte) {
 	case opOpen:
 		w.Header().Set(LaneHeader, LaneVersion)
 		w.WriteHeader(200)
-		w.Write(h.identity[:])
+		if mode == Plain {
+			w.Write(h.identity[:])
+		} else {
+			var ack [33]byte
+			copy(ack[:], h.identity[:])
+			ack[32] = byte(mode)
+			w.Write(ack[:])
+		}
 	case opWrite, opFin:
 		if seq < s.nextUp {
 			w.WriteHeader(200)

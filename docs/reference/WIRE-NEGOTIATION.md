@@ -72,7 +72,8 @@ duplicates, CR/LF/control bytes and uppercase tokens are invalid.
 | padding-adaptive-v1 | continuous bounded frame padding; requires AdaptivePadding |
 
 Strict reference clients require tcp for TCP requests, adding
-padding-initial-v1 or padding-adaptive-v1 when that mode is selected;
+`padding-initial-v1` or `padding-adaptive-v1` for the selected mode.
+The combined mode requires both tokens and the exact `initial-adaptive-v1` echo.
 UDP requests require their exact UDP mode. The independent padding
 request/echo remains mandatory when padding is selected. Local timing
 jitter and adaptive fragmentation do not change the framed adaptive-v1

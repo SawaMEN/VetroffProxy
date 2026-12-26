@@ -24,7 +24,7 @@ func TestRealityRejectMixedPolicies(t *testing.T) {
 		func(c *ft.ClientConfig) { c.Engine = "necko" },
 		func(c *ft.ClientConfig) { c.QUICBackend = "neqo" },
 		func(c *ft.ClientConfig) { c.Transport = "h3-post"; c.QUICBackend = "quic-go" },
-		func(c *ft.ClientConfig) { c.Transport = "h3-connect"; c.H3Fallback = "h2" },
+		func(c *ft.ClientConfig) { c.Transport = "h3-connect"; c.H3Fallback = "go" },
 		func(c *ft.ClientConfig) { c.Transport = "h3-post"; c.HTTP2ReceiveProfile = "firefox-158" },
 		func(c *ft.ClientConfig) { c.Transport = "h3-post"; c.QUICHandshakeTimeout = time.Millisecond },
 		func(c *ft.ClientConfig) { c.Transport = "wss" },
@@ -36,7 +36,6 @@ func TestRealityRejectMixedPolicies(t *testing.T) {
 		func(c *ft.ClientConfig) { c.ServerName = "other.example" },
 		func(c *ft.ClientConfig) { c.SPKIPin = "pin" },
 		func(c *ft.ClientConfig) { c.NodePinsFile = "pins.json" },
-		func(c *ft.ClientConfig) { c.FallbackServers = []string{"https://other.example"} },
 		func(c *ft.ClientConfig) { c.Bond = true },
 	} {
 		c := ft.ClientConfig{Credentials: ft.Credentials{Username: "test", Password: "secret"}, ServerURL: "https://test.example", RealityFile: "missing"}

@@ -154,7 +154,7 @@ func TestManagedNodePoliciesAreImmutableAndReachNativeFactory(t *testing.T) {
 	}
 	defer c.Close()
 	var snapshot map[string]tlsidentity.Policy
-	c.SetManagedHTTPTransportWithIdentity("h2-post", func(policies map[string]tlsidentity.Policy) (ManagedTransport, error) {
+	c.SetManagedHTTPTransportWithIdentity("h2-post", nil, func(policies map[string]tlsidentity.Policy) (ManagedTransport, error) {
 		snapshot = policies
 		return nil, nil
 	})

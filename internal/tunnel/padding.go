@@ -17,6 +17,7 @@ import (
 const (
 	paddingHeader          = "X-Vetroff-Padding"
 	paddingVersion         = "initial-v1"
+	combinedPaddingVersion = "initial-adaptive-v1"
 	adaptivePaddingVersion = "adaptive-v1"
 	initialPaddingRecords  = 8
 	maxPaddingPayload      = 16 << 10
@@ -35,13 +36,16 @@ func paddingModeRequested(h http.Header) (string, error) {
 	if !present {
 		return "", nil
 	}
-	if mode != paddingVersion && mode != adaptivePaddingVersion {
+	if mode != paddingVersion && mode != adaptivePaddingVersion && mode != combinedPaddingVersion {
 		return "", errors.New(i18n.Text("unsupported padding mode"))
 	}
 	return mode, nil
 }
 
 func (c *Client) paddingMode() string {
+	if c.AdaptivePadding && c.Padding {
+		return combinedPaddingVersion
+	}
 	if c.AdaptivePadding {
 		return adaptivePaddingVersion
 	}
@@ -49,6 +53,42 @@ func (c *Client) paddingMode() string {
 		return paddingVersion
 	}
 	return ""
+}
+
+func (s *Server) acceptsPadding(mode string) bool {
+	switch mode {
+	case "":
+		return true
+	case paddingVersion:
+		return s.Padding
+	case adaptivePaddingVersion:
+		return s.AdaptivePadding
+	case combinedPaddingVersion:
+		return s.Padding && s.AdaptivePadding
+	}
+	return false
+}
+
+// Both directions count records independently. A combined stream has one
+// framing layer and switches at record nine, even in the middle of a Write.
+func paddedStreams(ctx context.Context, mode string, r io.Reader, w io.Writer, jitter time.Duration, fragment, shape bool) (io.Reader, io.Writer) {
+	switch mode {
+	case paddingVersion:
+		return newPaddingReader(r), newPaddingWriter(w)
+	case adaptivePaddingVersion, combinedPaddingVersion:
+		reader := newAdaptivePaddingReader(r)
+		writer := newShapedAdaptivePaddingWriter(w, ctx, jitter, fragment, shape)
+		if mode == combinedPaddingVersion {
+			reader.records, writer.records = initialPaddingRecords, initialPaddingRecords
+		}
+		return reader, writer
+	default:
+		return r, w
+	}
+}
+
+func (c *Client) paddedStreams(ctx context.Context, r io.Reader, w io.Writer) (io.Reader, io.Writer) {
+	return paddedStreams(ctx, c.paddingMode(), r, w, c.TimingJitter, c.AdaptiveFragmentation, c.TrafficShaping)
 }
 
 func adaptivePaddingLimit(payloadLength int) int {
@@ -85,7 +125,7 @@ func shapedPaddingLength(payload int, sample byte, allowance uint64) int {
 }
 
 func (w *paddingWriter) nextPayloadSize(remaining int) (int, error) {
-	if !w.adaptive || !w.fragment || remaining <= stealth.MaxFragmentSize {
+	if w.records > 0 || !w.adaptive || !w.fragment || remaining <= stealth.MaxFragmentSize {
 		return min(remaining, maxPaddingPayload), nil
 	}
 	var draw [2]byte
@@ -180,7 +220,12 @@ func (w *paddingWriter) Write(p []byte) (int, error) {
 			return total, err
 		}
 		pad := int(buffer[2])
-		if w.adaptive {
+		if w.adaptive && w.records > 0 && w.shaping {
+			// Respect the cumulative shaping ceiling even during initial records.
+			allowance := (w.shapePayload+uint64(n))/stealth.PaddingBudgetDivisor - w.shapePadding
+			pad = int(uint64(pad) % (1 + min(allowance, uint64(maxPaddingBytes))))
+			buffer[2] = byte(pad)
+		} else if w.adaptive && w.records == 0 {
 			if w.shaping {
 				// Optional zero-fill is <=12.5% of useful bytes per sender
 				// stream; mandatory 3-byte frame headers are not included.
@@ -197,7 +242,7 @@ func (w *paddingWriter) Write(p []byte) (int, error) {
 		// A pooled buffer can contain another stream's plaintext. Never transmit it
 		// as padding. Padding is zero-filled inside the encrypted TLS connection.
 		clear(buffer[3+n : 3+n+pad])
-		if interactive {
+		if interactive && w.records == 0 {
 			if err := w.delaySmallRecord(n); err != nil {
 				w.err = err
 				return total, err
@@ -213,7 +258,7 @@ func (w *paddingWriter) Write(p []byte) (int, error) {
 		}
 		total += n
 		p = p[n:]
-		if !w.adaptive {
+		if w.records > 0 {
 			w.records--
 		}
 	}
@@ -292,7 +337,7 @@ func (r *paddingReader) Read(p []byte) (int, error) {
 	}
 	n := int(binary.BigEndian.Uint16(header[:2]))
 	pad := int(header[2])
-	if n == 0 || n > maxPaddingPayload || (r.adaptive && pad > adaptivePaddingLimit(n)) {
+	if n == 0 || n > maxPaddingPayload || (r.adaptive && r.records == 0 && pad > adaptivePaddingLimit(n)) {
 		r.err = errors.New(i18n.Text("invalid padding record length"))
 		r.buffer = nil
 		return 0, r.err
@@ -314,7 +359,7 @@ func (r *paddingReader) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	r.pending = r.buffer[:n]
-	if !r.adaptive {
+	if r.records > 0 {
 		r.records--
 	}
 	count := copy(p, r.pending)

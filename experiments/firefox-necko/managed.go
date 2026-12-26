@@ -17,6 +17,7 @@ import (
 // Managed owns one verified Necko helper. Canceling a DialContext only cancels
 // that setup; Close terminates and joins the helper and removes its profile.
 type Managed struct {
+	outer       *outerRoutes
 	mu          sync.Mutex
 	cancel      context.CancelFunc
 	lifetime    context.Context
@@ -52,6 +53,17 @@ func newManagedRuntime(runtimePath string, config Config) (*Managed, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Managed{lifetime: ctx, cancel: cancel, ready: make(chan struct{}), done: make(chan struct{}), timeout: time.Duration(config.ConnectTimeoutMS) * time.Millisecond, token: config.SOCKSToken}
+	if config.Outer != nil {
+		config.outer, err = newOuterRoutes(ctx, config, config.Outer)
+		if err != nil {
+			cancel()
+			if config.outer != nil {
+				config.outer.workers.Wait()
+			}
+			return nil, err
+		}
+		m.outer = config.outer
+	}
 	r, w := io.Pipe()
 	go func() {
 		defer r.Close()
@@ -85,6 +97,10 @@ func newManagedRuntime(runtimePath string, config Config) (*Managed, error) {
 	}()
 	go func() {
 		defer close(m.done)
+		if m.outer != nil {
+			defer m.outer.workers.Wait()
+			defer cancel()
+		}
 		// Raw Gecko diagnostics can contain headers or destinations. They are
 		// never mixed with the CLI's process-event protocol or SDK status.
 		err := Run(ctx, runtimePath, config, w, io.Discard)

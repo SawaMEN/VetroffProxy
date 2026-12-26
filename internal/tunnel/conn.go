@@ -3,7 +3,6 @@ package tunnel
 import (
 	"context"
 	"errors"
-	"io"
 	"net"
 	"strconv"
 	"strings"
@@ -53,16 +52,7 @@ func (c *Client) DialContext(ctx context.Context, network, address string) (net.
 	up, upPeer := net.Pipe()
 	down, downPeer := net.Pipe()
 	conn := &streamConn{up: up, down: down, upPeer: upPeer, downPeer: downPeer, stream: stream, cancel: cancel, remote: virtualAddr(address)}
-	var upload io.Writer = stream.writer
-	var download io.Reader = stream.response.Body
-	switch c.paddingMode() {
-	case paddingVersion:
-		upload = newPaddingWriter(upload)
-		download = newPaddingReader(download)
-	case adaptivePaddingVersion:
-		upload = newShapedAdaptivePaddingWriter(upload, lifetime, c.TimingJitter, c.AdaptiveFragmentation, c.TrafficShaping)
-		download = newAdaptivePaddingReader(download)
-	}
+	download, upload := c.paddedStreams(lifetime, stream.response.Body, stream.writer)
 	go func() {
 		_, err := fastCopy(upload, upPeer)
 		if err != nil {

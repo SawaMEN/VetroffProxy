@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
@@ -215,7 +216,11 @@ func (t *h3Selector) selectTransport(ctx context.Context, target *url.URL, check
 func (t *neqoFallbackTransport) check(ctx context.Context, target *url.URL) (bool, error) {
 	err := t.h3.Probe(ctx, target)
 	var unreachable *neqo.ReachabilityError
-	if errors.As(err, &unreachable) && ctx.Err() == nil {
+	// A host-supplied UDP dialer can return a policy rejection, which the
+	// Neqo actor also wraps as ReachabilityError. Do not retry that over TCP.
+	if errors.As(err, &unreachable) && ctx.Err() == nil && (errors.Is(unreachable.Err, context.DeadlineExceeded) || errors.Is(unreachable.Err, syscall.ETIMEDOUT) ||
+		errors.Is(unreachable.Err, syscall.ECONNREFUSED) || errors.Is(unreachable.Err, syscall.ENETUNREACH) ||
+		errors.Is(unreachable.Err, syscall.EHOSTUNREACH)) {
 		t.h3.CloseIdleConnections()
 		return true, nil
 	}

@@ -12,11 +12,10 @@ import (
 	"github.com/SawaMEN/VetroffProxy/internal/xhttp"
 )
 
-// ConfigureReality is single-origin and cannot install a conventional TLS
-// identity pool. Keep subsequent XHTTP settings changes on the same backend.
-func (c *Client) ConfigureReality(cfg *reality.Client, mode string, profiles MozillaProfiles, timeout time.Duration) error {
-	if cfg == nil || c.reality != nil || c.managed != nil || c.CACertFile != "" || c.bondClient != nil || c.bondDiscovery != nil ||
-		len(c.fallbackServers) > 0 {
+// Every configured ingress must authenticate as the same REALITY identity.
+// The transport retains its per-origin HTTP pools and never tries PKI.
+func (c *Client) ConfigureReality(cfg *reality.Client, mode string, profiles MozillaProfiles, fallback bool, timeout time.Duration) error {
+	if cfg == nil || c.reality != nil || c.managed != nil || c.CACertFile != "" || c.bondClient != nil || c.bondDiscovery != nil || validateQUICHandshakeTimeout(timeout) != nil {
 		return reality.ErrConfig
 	}
 	if p, ok := c.transport.(*identityPool); ok && len(p.nodePolicies) > 0 {
@@ -26,9 +25,12 @@ func (c *Client) ConfigureReality(cfg *reality.Client, mode string, profiles Moz
 	oldTLS := c.tlsClientProfile
 	quicBackend := "none"
 	if isH3Transport(mode) {
+		if fallback && timeout == 0 {
+			timeout = 2 * time.Second
+		}
 		quicBackend = "neqo"
-		c.quic = quicSettings{backend: quicBackend, timeout: timeout, status: c.status, profile: profiles.QUIC}
-	} else if profiles.QUIC != "" || timeout != 0 {
+		c.quic = quicSettings{backend: quicBackend, fallback: fallback, timeout: timeout, status: c.status, profile: profiles.QUIC}
+	} else if profiles.QUIC != "" || timeout != 0 || fallback {
 		return reality.ErrConfig
 	}
 	c.reality, c.nativeTransport, c.h2ReceiveProfile = cfg, mode, profiles.HTTP2
@@ -38,13 +40,17 @@ func (c *Client) ConfigureReality(cfg *reality.Client, mode string, profiles Moz
 		c.tlsClientProfile = oldTLS
 		return err
 	}
-	c.SetEngineStatus("mozilla", mode, "nss", quicBackend, "none")
+	fallbackStatus := "none"
+	if fallback {
+		fallbackStatus = "h2"
+	}
+	c.SetEngineStatus("mozilla", mode, "nss", quicBackend, fallbackStatus)
 	return nil
 }
 
 func (c *Client) installReality(backend string) error {
 	mode := c.nativeTransport
-	if backend != "nss" || c.identity != (tlsidentity.Policy{}) || c.quic.fallback {
+	if backend != "nss" || c.identity != (tlsidentity.Policy{}) || c.bondClient != nil || c.bondDiscovery != nil {
 		return reality.ErrConfig
 	}
 	var outer tlsTransport
@@ -55,7 +61,19 @@ func (c *Client) installReality(backend string) error {
 			return reality.ErrConfig
 		}
 		route = "h3"
-		outer, err = neqo.NewRealityTransport(c.reality, c.quic.timeout, c.quic.profile, c.outerDial)
+		h3, err := neqo.NewRealityTransport(c.reality, c.quic.timeout, c.quic.profile, c.outerDial)
+		if err != nil {
+			return err
+		}
+		outer = h3
+		if c.quic.fallback {
+			h2, err := nsstls.NewRealityTransport(c.reality, c.quic.profile, c.quic.profile, c.outerDial)
+			if err != nil {
+				h3.CloseIdleConnections()
+				return err
+			}
+			outer = &neqoFallbackTransport{h3: h3, h2: h2, h3Selector: h3Selector{status: c.status}}
+		}
 	} else {
 		if c.quic.backend != "" || c.quic.timeout != 0 || (mode != "h2-connect" && mode != "h2-post" && !xhttp.IsMode(mode)) {
 			return reality.ErrConfig
@@ -65,7 +83,10 @@ func (c *Client) installReality(backend string) error {
 	if err != nil {
 		return err
 	}
-	var transport tlsTransport = observedTransport{tlsTransport: outer, status: c.status, route: route}
+	transport := outer
+	if !c.quic.fallback {
+		transport = observedTransport{tlsTransport: outer, status: c.status, route: route}
+	}
 	if mode == "h2-post" || mode == "h3-post" {
 		transport = postTransport{tlsTransport: transport, host: c.reality.Name()}
 	} else if xhttp.IsMode(mode) {
@@ -73,18 +94,33 @@ func (c *Client) installReality(backend string) error {
 	}
 	c.transport.CloseIdleConnections()
 	c.backend = backend
-	c.transport = realityOrigin{transport, c.ServerURL.Scheme + "://" + c.ServerURL.Host}
+	c.transport = realityOrigin{transport, c}
 	return nil
 }
 
 type realityOrigin struct {
 	tlsTransport
-	origin string
+	client *Client
+}
+
+func (t realityOrigin) NetworkChanged() {
+	if n, ok := t.tlsTransport.(interface{ NetworkChanged() }); ok {
+		n.NetworkChanged()
+	} else {
+		t.CloseIdleConnections()
+	}
 }
 
 func (t realityOrigin) RoundTrip(req *http.Request) (*http.Response, error) {
-	if !sameIdentityOrigin(t.origin, req.URL.Scheme+"://"+req.URL.Host) {
+	if !t.client.trustedOrigin(req) {
+		if req != nil && req.Body != nil {
+			req.Body.Close()
+		}
 		return nil, reality.ErrConfig
 	}
-	return t.tlsTransport.RoundTrip(req)
+	if req.Method != http.MethodConnect {
+		req = req.Clone(req.Context())
+		req.Host = t.client.reality.Name()
+	}
+	return monitoredRoundTrip(t.client.nodeMetrics, t.tlsTransport, req)
 }

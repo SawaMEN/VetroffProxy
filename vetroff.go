@@ -129,8 +129,8 @@ func NewClient(config ClientConfig) (*Client, error) {
 }
 
 func newClient(config ClientConfig, validateOnly bool) (*Client, error) {
-	if (config.Reality != nil || config.RealityFile != "") && (config.Bond || config.BondDiscover || len(config.FallbackServers) != 0 || config.NodePinsFile != "" || config.CACertFile != "") {
-		return nil, errors.New("REALITY requires one origin without CA, node pins or Bond")
+	if (config.Reality != nil || config.RealityFile != "") && (config.NodePinsFile != "" || config.CACertFile != "") {
+		return nil, errors.New("REALITY cannot use CA files or node pins")
 	}
 	// Native distributions use the same fail-closed default engine as the
 	// CLI. Preserve the SDK's documented default H2 transport; automatic
@@ -158,18 +158,23 @@ func newClient(config ClientConfig, validateOnly bool) (*Client, error) {
 			return nil
 		}}
 		config.OuterDialContext = d.DialContext
-		if !buildinfo.NSSAvailable && config.Engine == "" && (config.TLSBackend == "" || config.TLSBackend == "auto") && config.BrowserProfile == "" && config.RealityFile == "" && config.Reality == nil {
+		if !buildinfo.NSSAvailable && config.Engine == "" && config.NeckoBundle == "" && (config.TLSBackend == "" || config.TLSBackend == "auto") && config.BrowserProfile == "" && config.RealityFile == "" && config.Reality == nil {
 			config.TLSBackend = "go"
 		}
 	}
 	if config.OuterDialContext != nil {
-		if config.Bond || config.BondDiscover || config.NeckoBundle != "" || config.Engine == "necko" {
-			return nil, errors.New("outer dialer cannot be used with Bond or Necko")
+		if config.BondDiscover {
+			return nil, errors.New("outer dialer requires explicitly configured origins")
+		}
+		if config.NeckoBundle != "" && (config.Engine == "" || config.Engine == "auto") {
+			config.Engine = "necko"
 		}
 		if config.Transport == "" {
 			config.Transport = "h2-connect"
 		}
 		switch config.Engine {
+		case "necko":
+			// The verified helper owns TLS and QUIC. The SDK owns only its carriers.
 		case "", "builtin", "auto", "mozilla":
 			if config.TLSBackend == "go" && !buildinfo.MozillaOnly && config.Engine != "mozilla" {
 				config.Engine = "builtin"
@@ -195,13 +200,14 @@ func newClient(config ClientConfig, validateOnly bool) (*Client, error) {
 	if err := stealth.ValidateProbeKey(config.ProbeKey, config.RequireProtocolNegotiation); err != nil {
 		return nil, err
 	}
-	if config.Padding && config.AdaptivePadding {
-		return nil, errors.New("initial and adaptive padding are mutually exclusive")
-	}
 	if config.MaxConnections < 0 || config.ConnectTimeout < 0 || config.FallbackAttemptTimeout < 0 {
 		return nil, errors.New("negative client limit or timeout")
 	}
-	if config.BondDiscover && !config.Bond || config.Bond && (config.EnableUDP || config.Padding || config.AdaptivePadding) ||
+	if config.Bond && (config.BondDiscover == (len(config.FallbackServers) > 0)) {
+		return nil, errors.New("Bond requires either explicit fallback servers or discovery")
+	}
+	if config.BondDiscover && !config.Bond || config.Bond && (config.RequireProtocolNegotiation || config.Balance == "adaptive" || config.UDPMultiNode ||
+		config.FallbackAttemptTimeout > 0 && config.FallbackAttemptTimeout < 100*time.Millisecond) ||
 		(config.BondPipeline != 0 && config.BondPipeline != 4 && config.BondPipeline != 8) {
 		return nil, errors.New("invalid bond or UDP combination")
 	}
@@ -226,7 +232,7 @@ func newClient(config ClientConfig, validateOnly bool) (*Client, error) {
 	plan, err := transportengine.Resolve(transportengine.Config{
 		Reality: config.Reality, RealityFile: config.RealityFile, Engine: config.Engine, Transport: config.Transport, NeckoBundle: config.NeckoBundle,
 		BrowserProfile:    config.BrowserProfile,
-		AutoNeckoExcluded: ((config.RequireProtocolNegotiation || config.Padding || config.AdaptivePadding) && !transportengine.NativeHTTPHeaders(config.Transport)),
+		AutoNeckoExcluded: (config.RequireProtocolNegotiation || !config.Bond && (config.Padding || config.AdaptivePadding)) && !transportengine.NativeHTTPHeaders(config.Transport),
 		TLSBackend:        config.TLSBackend, QUICBackend: config.QUICBackend,
 		H3Fallback: config.H3Fallback, QUICHandshakeTimeout: config.QUICHandshakeTimeout,
 		TLSClientProfile: config.TLSClientProfile, HTTP2ReceiveProfile: config.HTTP2ReceiveProfile,
@@ -234,16 +240,11 @@ func newClient(config ClientConfig, validateOnly bool) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = plan.Apply(core, config.ServerName, config.SPKIPin); err != nil {
+	if err = plan.ApplyWithDialer(core, config.ServerName, config.SPKIPin, config.OuterDialContext, config.FallbackServers); err != nil {
 		return nil, err
 	}
 	if err = core.SetXHTTPSettings(config.XHTTPPath, config.XHTTPHost); err != nil {
 		return nil, err
-	}
-	if config.OuterDialContext != nil {
-		if err = core.SetOuterDialer(config.OuterDialContext); err != nil {
-			return nil, err
-		}
 	}
 	if err = core.SetFallbackServers(config.FallbackServers); err != nil {
 		return nil, err
@@ -280,7 +281,7 @@ func newClient(config ClientConfig, validateOnly bool) (*Client, error) {
 	// Stop before discovery or managed backend startup. Deferred cleanup
 	// releases any local transport created by preflight.
 	if validateOnly {
-		return nil, nil
+		return nil, core.CheckManagedConfig(config.Bond)
 	}
 	if config.Bond {
 		if config.BondDiscover {
@@ -495,6 +496,7 @@ type ServerConfig struct {
 	Credentials              Credentials
 	XHTTPPath, XHTTPHost     string
 	AllowPrivateDestinations bool // False rejects private/loopback/link-local targets.
+	BondHub                  bool // Serve authenticated Bond sessions with one common exit. Call Server.Close when done.
 	EnableUDP                bool // Experimental authenticated HTTPS datagram relay; off by default.
 	MaxTunnels               int  // 0 uses 256.
 	DialTimeout              time.Duration
@@ -538,7 +540,23 @@ func NewServer(config ServerConfig) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{core: &tunnel.Server{Egress: exit, RequireProtocolNegotiation: config.RequireProtocolNegotiation, Access: config.Access, Username: config.Credentials.Username, Password: config.Credentials.Password, XHTTPSettings: settings, AllowPrivate: config.AllowPrivateDestinations, EnableUDP: config.EnableUDP, MaxTunnels: config.MaxTunnels, DialTimeout: config.DialTimeout, Padding: config.Padding, AdaptivePadding: config.AdaptivePadding, ProbeKey: config.ProbeKey, AdaptiveFragmentation: config.AdaptiveFragmentation, TrafficShaping: config.TrafficShaping, TimingJitter: config.TimingJitter, Cover: config.Cover}}, nil
+	if config.BondHub && config.RequireProtocolNegotiation {
+		return nil, errors.New("strict protocol policy is not supported with Bond")
+	}
+	core := &tunnel.Server{Egress: exit, RequireProtocolNegotiation: config.RequireProtocolNegotiation, Access: config.Access, Username: config.Credentials.Username, Password: config.Credentials.Password, XHTTPSettings: settings, AllowPrivate: config.AllowPrivateDestinations, EnableUDP: config.EnableUDP, MaxTunnels: config.MaxTunnels, DialTimeout: config.DialTimeout, Padding: config.Padding, AdaptivePadding: config.AdaptivePadding, ProbeKey: config.ProbeKey, AdaptiveFragmentation: config.AdaptiveFragmentation, TrafficShaping: config.TrafficShaping, TimingJitter: config.TimingJitter, Cover: config.Cover}
+	if config.BondHub {
+		core.Bond = core.NewBondHub()
+	}
+	return &Server{core: core}, nil
+}
+
+// Close terminates active Bond sessions. Listener lifetime remains owned by
+// the caller of ServeHTTPSContext or ServeHTTP3Context.
+func (s *Server) Close() error {
+	if hub, ok := s.core.Bond.(interface{ Close() error }); ok {
+		return hub.Close()
+	}
+	return nil
 }
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.TLS == nil || r.TLS.Version < tls.VersionTLS13 {

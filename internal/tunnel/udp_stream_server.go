@@ -46,26 +46,37 @@ func (s *Server) serveUDPStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.activeTunnels.Add(-1)
-	flusher, ok := w.(http.Flusher)
+	_, ok := w.(http.Flusher)
 	if !ok {
 		http.Error(w, "streaming unavailable", http.StatusInternalServerError)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), udpStreamLifetime)
+	controller := http.NewResponseController(w)
+	w.Header().Set("Content-Type", "application/octet-stream")
+	// Flush headers inside the bounded association lifetime.
+	w.WriteHeader(http.StatusOK)
+	if err := s.runUDPStream(r.Context(), r.Body, w, controller.Flush, controller.SetWriteDeadline); err != nil && r.Context().Err() == nil {
+		panic(http.ErrAbortHandler)
+	}
+}
+
+// Both the HTTP and Bond carriers enforce the same UDP destination, lifetime,
+// accounting, queue and source-port policies. Only HTTP owns a response writer.
+func (s *Server) runUDPStream(parent context.Context, body io.ReadCloser, w io.Writer, flush func() error, deadline func(time.Time) error) (frameError error) {
+	ctx, cancel := context.WithTimeout(parent, udpStreamLifetime)
 	defer cancel()
 	writerDone := make(chan struct{})
-	controller := http.NewResponseController(w)
 	abortDone := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
 		defer close(abortDone)
 		// A peer that stops reading must not strand the response writer while
 		// teardown waits for it. Go H2 and quic-go H3 expose write deadlines.
-		_ = r.Body.Close()
+		_ = body.Close()
 		select {
 		case <-writerDone:
 			// Preserve clean END_STREAM if the writer can exit normally.
 		case <-time.After(100 * time.Millisecond):
-			_ = controller.SetWriteDeadline(time.Now())
+			_ = deadline(time.Now())
 		}
 	})
 	defer func() {
@@ -75,11 +86,11 @@ func (s *Server) serveUDPStream(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
+	if err := flush(); err != nil {
+		close(writerDone)
+		return err
+	}
 	out := make(chan []byte, udpStreamQueued)
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
-
 	// The request handler remains alive for the whole duplex exchange.
 	// Only this goroutine writes/flushes response data.
 	go func() {
@@ -96,7 +107,7 @@ func (s *Server) serveUDPStream(w http.ResponseWriter, r *http.Request) {
 					cancel()
 					return
 				}
-				if err := controller.Flush(); err != nil {
+				if err := flush(); err != nil {
 					cancel()
 					return
 				}
@@ -106,7 +117,6 @@ func (s *Server) serveUDPStream(w http.ResponseWriter, r *http.Request) {
 
 	flows := make(map[udpStreamKey]*udpStreamFlow)
 	var readers sync.WaitGroup
-	var frameError error
 	defer func() {
 		cancel()
 		for _, f := range flows {
@@ -115,17 +125,13 @@ func (s *Server) serveUDPStream(w http.ResponseWriter, r *http.Request) {
 		readers.Wait()
 		close(out)
 		<-writerDone
-		if frameError != nil && r.Context().Err() == nil {
-			// A malformed/truncated frame is not a clean association EOF.
-			panic(http.ErrAbortHandler)
-		}
 	}()
 
 	// This handler consumes the packet synchronously; queued replies own
 	// separate allocations, so the receive scratch never crosses goroutines.
 	scratch := make([]byte, udpproto.MaxDatagram)
 	for {
-		raw, err := udpproto.ReadFrameInto(r.Body, scratch)
+		raw, err := udpproto.ReadFrameInto(body, scratch)
 		if err != nil {
 			if !errors.Is(err, io.EOF) {
 				frameError = err

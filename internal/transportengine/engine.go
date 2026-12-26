@@ -3,9 +3,11 @@
 package transportengine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	firefox "github.com/SawaMEN/VetroffProxy/experiments/firefox-necko"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -137,9 +139,9 @@ func Resolve(cfg Config) (Plan, error) {
 			(cfg.Engine != "" && cfg.Engine != "auto" && cfg.Engine != "mozilla") ||
 			(cfg.TLSBackend != "" && cfg.TLSBackend != "auto" && cfg.TLSBackend != "nss") ||
 			nsstls.ValidateClientProfile(cfg.TLSClientProfile) != nil || (h3 && cfg.TLSClientProfile != "") ||
-			(cfg.H3Fallback != "" && cfg.H3Fallback != "none") ||
+			(cfg.H3Fallback != "" && cfg.H3Fallback != "none" && (!h3 || cfg.H3Fallback != "h2")) ||
 			cfg.NeckoBundle != "" || h2profile.Validate(cfg.HTTP2ReceiveProfile) != nil {
-			return Plan{}, errors.New("REALITY requires explicit Mozilla H2, H3 or XHTTP without fallback")
+			return Plan{}, errors.New("REALITY requires Mozilla H2, H3 or XHTTP with H2 fallback only on H3")
 		}
 		if h3 {
 			if (cfg.QUICBackend != "" && cfg.QUICBackend != "auto" && cfg.QUICBackend != "neqo") ||
@@ -150,7 +152,10 @@ func Resolve(cfg Config) (Plan, error) {
 			if !neqo.Available || !nsstls.RealityQUICAvailable() {
 				return Plan{}, reality.ErrUnavailable
 			}
-			cfg.QUICBackend, cfg.H3Fallback, cfg.HTTP2ReceiveProfile = "neqo", "none", ""
+			cfg.QUICBackend, cfg.HTTP2ReceiveProfile = "neqo", ""
+			if cfg.H3Fallback == "" {
+				cfg.H3Fallback = "none"
+			}
 		} else if cfg.QUICHandshakeTimeout != 0 || cfg.QUICBackend != "" {
 			return Plan{}, reality.ErrConfig
 		}
@@ -327,6 +332,25 @@ func resolveMozillaTCPProfiles(cfg Config, nssVersion string) (Config, error) {
 // is installed before the final transport is used. The NSS/Neqo adapters
 // continue to enforce CA, SNI, SPKI, ALPN and request-before-fallback rules.
 func (p Plan) Apply(c *tunnel.Client, serverName, pin string) error {
+	return p.apply(c, serverName, pin, nil)
+}
+
+// ApplyWithDialer transfers physical connections to the host without
+// moving TLS verification out of the selected runtime.
+func (p Plan) ApplyWithDialer(c *tunnel.Client, serverName, pin string, dial func(context.Context, string, string) (net.Conn, error), fallbacks []string) error {
+	if dial == nil {
+		return p.Apply(c, serverName, pin)
+	}
+	if p.Engine == "necko" {
+		return p.apply(c, serverName, pin, &firefox.OuterDialer{DialContext: dial, Fallbacks: append([]string(nil), fallbacks...)})
+	}
+	if err := p.Apply(c, serverName, pin); err != nil {
+		return err
+	}
+	return c.SetOuterDialer(dial)
+}
+
+func (p Plan) apply(c *tunnel.Client, serverName, pin string, outer *firefox.OuterDialer) error {
 	c.SetProfileStatus(p.Reality != nil || p.RealityFile != "", p.BrowserProfile, p.TLSClientProfile, p.HTTP2ReceiveProfile)
 	if p.Reality != nil || p.RealityFile != "" {
 		if serverName != "" || pin != "" {
@@ -342,7 +366,7 @@ func (p Plan) Apply(c *tunnel.Client, serverName, pin string) error {
 		if err != nil {
 			return err
 		}
-		return c.ConfigureReality(cfg, p.Transport, p.profiles(), p.QUICHandshakeTimeout)
+		return c.ConfigureReality(cfg, p.Transport, p.profiles(), p.H3Fallback == "h2", p.QUICHandshakeTimeout)
 	}
 	if p.Engine == "necko" {
 		identity, err := tlsidentity.Normalize(serverName, pin)
@@ -354,7 +378,7 @@ func (p Plan) Apply(c *tunnel.Client, serverName, pin string) error {
 			return err
 		}
 		bundle := filepath.Dir(filepath.Dir(verified))
-		c.SetManagedHTTPTransportWithIdentity(p.Transport, func(nodePolicies map[string]tlsidentity.Policy) (tunnel.ManagedTransport, error) {
+		config := func(nodePolicies map[string]tlsidentity.Policy) firefox.Config {
 			nativeMode := p.Transport
 			if nativeMode == "h3-post" {
 				nativeMode = "h3-connect"
@@ -367,7 +391,12 @@ func (p Plan) Apply(c *tunnel.Client, serverName, pin string) error {
 			// applying that same limit here can reject a flow's own GET/POST pair.
 			// The helper keeps its separate bounded default of 256 operations;
 			// SDK/SOCKS admission continues to enforce the user's logical limit.
-			return firefox.NewManaged(bundle, firefox.Config{NodePolicies: nodePolicies, ServerName: identity.SNI, SPKIPin: identity.PinSHA256, TLSClientProfile: p.TLSClientProfile, HTTP2ReceiveProfile: p.HTTP2ReceiveProfile, Server: c.ServerURL.String(), Username: c.Username, Password: c.Password, CACert: c.CACertFile, Transport: nativeMode, ConnectTimeoutMS: int(c.ConnectTimeout / time.Millisecond)})
+			return firefox.Config{Outer: outer, NodePolicies: nodePolicies, ServerName: identity.SNI, SPKIPin: identity.PinSHA256, TLSClientProfile: p.TLSClientProfile, HTTP2ReceiveProfile: p.HTTP2ReceiveProfile, Server: c.ServerURL.String(), Username: c.Username, Password: c.Password, CACert: c.CACertFile, Transport: nativeMode, ConnectTimeoutMS: int(c.ConnectTimeout / time.Millisecond)}
+		}
+		c.SetManagedHTTPTransportWithIdentity(p.Transport, func(nodes map[string]tlsidentity.Policy) error {
+			return config(nodes).ValidateManaged()
+		}, func(nodes map[string]tlsidentity.Policy) (tunnel.ManagedTransport, error) {
+			return firefox.NewManaged(bundle, config(nodes))
 		})
 		c.SetEngineStatus("necko", p.Transport, "nss", "necko", "none")
 		return nil

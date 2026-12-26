@@ -142,6 +142,19 @@ func (m *Managed) RoundTrip(req *http.Request) (result *http.Response, resultErr
 		return nil, errors.New("unsupported native HTTP request")
 	}
 	meta := httpIPCRequest{Origin: "https://" + req.URL.Host, Headers: make([][2]string, 0), Method: req.Method, Path: req.URL.RequestURI(), Host: req.Host, Body: req.Body != nil && req.Body != http.NoBody}
+	if m.outer != nil {
+		key, err := nativeOriginKey(req.URL)
+		route := m.outer.routes[key]
+		if err != nil || route == nil {
+			return nil, errors.New("unconfigured Necko outer origin")
+		}
+		meta.Origin = "https://" + route.local
+		if meta.Host == "" {
+			meta.Host = req.URL.Host
+		}
+		route.opening.Add(1)
+		defer route.opening.Add(-1)
+	}
 	if meta.Body {
 		meta.Length = -1
 		if req.ContentLength > 0 && req.ContentLength <= 1<<20 {

@@ -47,6 +47,8 @@ type Config struct {
 	PinSHA256             string                  `json:"pin_sha256,omitempty"`
 	Encryption            string                  `json:"encryption,omitempty"`
 	Balance               string                  `json:"balance,omitempty"`
+	BondUDP               bool                    `json:"bond_udp,omitempty"`
+	H3Fallback            string                  `json:"h3_fallback,omitempty"`
 	Bond                  bool                    `json:"bond,omitempty"`
 	Discover              bool                    `json:"discover,omitempty"`
 	Pipeline              string                  `json:"pipeline,omitempty"`
@@ -95,6 +97,12 @@ func (c *Config) normalize() error {
 	if c.Transport != "h2-connect" && c.Transport != "h2-post" && c.Transport != "wss" && c.Transport != "h3-post" && c.Transport != "h3-connect" && c.Transport != "xhttp-stream-one" && c.Transport != "xhttp-stream-up" && c.Transport != "xhttp-packet-up" {
 		return invalid()
 	}
+	if c.BondUDP && !c.Bond {
+		return invalid()
+	}
+	if c.H3Fallback != "" && c.H3Fallback != "none" && (c.H3Fallback != "h2" || c.Transport != "h3-connect" && c.Transport != "h3-post") {
+		return invalid()
+	}
 	if c.XHTTPPath != "" || c.XHTTPHost != "" {
 		settings, err := xhttp.Normalize(c.XHTTPPath, c.XHTTPHost)
 		if err != nil || !xhttp.IsMode(c.Transport) {
@@ -127,7 +135,7 @@ func (c *Config) normalize() error {
 				return invalid()
 			}
 		case "reality":
-			if c.Reality == nil || len(c.Servers) != 1 || c.Bond || c.Discover || c.SNI != "" || c.PinSHA256 != "" || c.Transport == "wss" || c.TLSBackend == "go" {
+			if c.Reality == nil || c.SNI != "" || c.PinSHA256 != "" || c.Transport == "wss" || c.TLSBackend == "go" {
 				return invalid()
 			}
 			if _, err := c.Reality.Client(); err != nil {
@@ -164,9 +172,6 @@ func (c *Config) normalize() error {
 	if c.Pipeline != "auto" && c.Pipeline != "4" && c.Pipeline != "8" {
 		return invalid()
 	}
-	if c.Padding && c.AdaptivePadding {
-		return invalid()
-	}
 	if _, err := stealth.ParseTimingJitter(c.TimingJitter, c.AdaptivePadding); err != nil {
 		return invalid()
 	}
@@ -182,7 +187,7 @@ func (c *Config) normalize() error {
 	if c.Discover && (!c.Bond || len(c.Servers) != 1) {
 		return invalid()
 	}
-	if c.Bond && ((!c.Discover && len(c.Servers) < 2) || c.Padding || c.AdaptivePadding || c.Balance == "adaptive") {
+	if c.Bond && ((!c.Discover && len(c.Servers) < 2) || c.Balance == "adaptive") {
 		return invalid()
 	}
 	if c.ConnectTimeout == "" {

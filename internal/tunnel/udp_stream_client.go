@@ -38,6 +38,9 @@ func (s *udpStream) close() {
 }
 
 func (c *Client) openUDPStream(parent context.Context) (*udpStream, error) {
+	if c.bondClient != nil || c.bondDiscovery != nil {
+		return c.openBondUDP(parent)
+	}
 	return c.openUDPStreamTo(parent, c.ServerURL)
 }
 
