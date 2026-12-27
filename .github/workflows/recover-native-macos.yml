@@ -1,0 +1,55 @@
+name: Recover queued native macOS job
+
+on:
+  workflow_run:
+    workflows: ['Native platform operations']
+    types: [requested]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  recover:
+    if: github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # No checkout or execution of PR code. "requested" excludes reruns.
+      - name: Retry once only if macOS never started
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"
+          for i in {1..16}; do
+            info=$(gh api "$run")
+            jq -e '.run_attempt == 1 and .conclusion != "cancelled"' <<<"$info" >/dev/null || exit 0
+            jobs=$(gh api "$run/attempts/1/jobs")
+            jq -e '[.jobs[] | select(.name == "operations (macos-latest)" and (.status == "in_progress" or ((.steps // []) | length > 0)))] | length == 0' <<<"$jobs" >/dev/null || exit 0
+            if jq -e '.jobs | length == 3 and
+              ([.[] | select(.conclusion == "success")] | length == 2) and
+              any(.[]; .name == "operations (macos-latest)" and
+                (.status == "queued" or .status == "waiting" or .conclusion == "cancelled"))' <<<"$jobs" >/dev/null; then
+              if [[ $(jq -r .status <<<"$info") == completed || $i == 16 ]]; then
+                break
+              fi
+            fi
+            if (( i == 16 )); then exit 0; fi
+            sleep 60
+          done
+
+          branch=$(jq -r '.head_branch | @uri' <<<"$info")
+          head=$(gh api "repos/$GITHUB_REPOSITORY/branches/$branch" --jq .commit.sha)
+          [[ "$head" == "$(jq -r .head_sha <<<"$info")" ]] || exit 0
+          if [[ $(jq -r .status <<<"$info") != completed ]]; then
+            gh api -X POST "$run/cancel"
+            for i in {1..30}; do
+              [[ $(gh api "$run" --jq .status) == completed ]] && break
+              sleep 5
+            done
+          fi
+          gh api "$run" | jq -e '.status == "completed" and .run_attempt == 1' >/dev/null
+          gh api -X POST "$run/rerun-failed-jobs"

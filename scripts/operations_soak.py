@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+from contextlib import ExitStack
 import datetime as dt
+import errno
 import hashlib
 import json
 import os
@@ -73,10 +75,24 @@ class EchoServer(socketserver.ThreadingTCPServer):
     daemon_threads = True
 
 
-def free_port():
-    with socket.socket() as sock:
-        sock.bind(('127.0.0.1', 0))
-        return sock.getsockname()[1]
+def reserve_port(stack, *, h3=False):
+    """Keep the loopback listeners reserved until the child is launched."""
+    for _ in range(32):
+        with ExitStack() as sockets:
+            tcp = sockets.enter_context(socket.socket())
+            tcp.bind(('127.0.0.1', 0))
+            address = tcp.getsockname()
+            if h3:
+                udp = sockets.enter_context(socket.socket(type=socket.SOCK_DGRAM))
+                try:
+                    udp.bind(address)
+                except OSError as exc:
+                    if exc.errno != errno.EADDRINUSE:
+                        raise
+                    continue
+            reservation = stack.enter_context(sockets.pop_all())
+            return address[1], reservation
+    raise RuntimeError('no common TCP/UDP loopback port available')
 
 
 def wait_local(process, port):
@@ -124,17 +140,19 @@ def run(args):
     binary, cert, key = (p.resolve(strict=True) for p in (args.binary, args.cert, args.key))
     env = {k: v for k, v in os.environ.items() if not k.startswith('VETROFF_')}
     env.update(VETROFF_USER='operations-lab', VETROFF_PASSWORD=secrets.token_hex(32))
-    ports = {name: free_port() for name in ('server', 'h2', 'h3')}
-    if len(set(ports.values())) != 3:
-        raise RuntimeError('ephemeral port collision; retry')
     processes = {}
-    with tempfile.TemporaryDirectory(prefix='vetroff-operations-') as directory, EchoServer(('127.0.0.1', 0), Echo) as echo:
+    with tempfile.TemporaryDirectory(prefix='vetroff-operations-') as directory, EchoServer(('127.0.0.1', 0), Echo) as echo, ExitStack() as stack:
+        ports, reservations = {}, {}
+        for name in ('server', 'h2', 'h3'):
+            ports[name], reservations[name] = reserve_port(stack, h3=name == 'server')
         threading.Thread(target=echo.serve_forever, daemon=True).start()
         destination = bench.Address('127.0.0.1', echo.server_address[1])
         logs = []
         def launch(name, command):
             log = open(Path(directory) / (name + '.log'), 'wb')
             logs.append(log)
+            # The restart reuses the original server address.
+            reservations[name].close()
             p = subprocess.Popen([str(binary), *command], env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
             processes[name] = p
             return p

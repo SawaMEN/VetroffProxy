@@ -1,8 +1,46 @@
-"""Recovery-budget regressions without real process or socket timeouts."""
+"""Loopback port reservations and recovery budgets."""
+from contextlib import ExitStack
+import errno
+import socket
 import unittest
 from unittest.mock import patch
 
 import operations_soak as soak
+
+
+class PortReservation(unittest.TestCase):
+    def test_ports_are_distinct_and_released_independently(self):
+        with ExitStack() as stack:
+            server, reservation = soak.reserve_port(stack, h3=True)
+            h2, _ = soak.reserve_port(stack)
+            h3, _ = soak.reserve_port(stack)
+            self.assertEqual(len({server, h2, h3}), 3)
+            with socket.socket() as tcp, socket.socket(type=socket.SOCK_DGRAM) as udp:
+                for sock in (tcp, udp):
+                    with self.assertRaises(OSError):
+                        sock.bind(('127.0.0.1', server))
+                reservation.close()
+                for sock in (tcp, udp):
+                    sock.bind(('127.0.0.1', server))
+            with socket.socket() as client:
+                with self.assertRaises(OSError):
+                    client.bind(('127.0.0.1', h2))
+
+    def test_busy_udp_port_is_retried(self):
+        bind = socket.socket.bind
+        attempts = []
+
+        def collide_once(sock, address):
+            if sock.type == socket.SOCK_DGRAM:
+                attempts.append(address)
+                if len(attempts) == 1:
+                    raise OSError(errno.EADDRINUSE, 'busy')
+            return bind(sock, address)
+
+        with ExitStack() as stack, patch.object(socket.socket, 'bind', collide_once):
+            port, _ = soak.reserve_port(stack, h3=True)
+            self.assertEqual(len(attempts), 2)
+            self.assertEqual(attempts[-1], ('127.0.0.1', port))
 
 
 class RecoveryBudget(unittest.TestCase):
