@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/cloudflare/circl v1.6.5
 	github.com/coder/websocket v1.8.17
-	github.com/quic-go/quic-go v0.66.0
+	github.com/quic-go/quic-go v0.67.0
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	golang.org/x/crypto v0.62.0
 	golang.org/x/net v0.65.0
