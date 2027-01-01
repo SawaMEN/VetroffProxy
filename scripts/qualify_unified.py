@@ -16,6 +16,34 @@ import unified_archive
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def check_sender_profiles(executable):
+    """Check selection on the installed NSS + Necko bundle without dialing."""
+    with tempfile.TemporaryDirectory(prefix='vetroff-senders-') as tmp:
+        folder = Path(tmp) / 'fixture'
+        subprocess.run([executable, 'setup', '--out', folder, '--auto-cert',
+                        '--server', 'https://127.0.0.1:443', '--transport', 'h3-connect',
+                        '--quic-congestion', 'brutal-fixed:20'],
+                       stdout=subprocess.DEVNULL, check=True, timeout=30)
+        check = [executable, 'check-config', '--json']
+        server = json.loads(subprocess.check_output(
+            [*check, '--config', folder / 'server.json'], timeout=30))
+        if not server.get('ok') or server['settings']['quic_congestion'] != 'brutal-fixed:20':
+            raise ValueError('server sender profile not retained')
+        client = [*check, '--link-file', folder / 'connection.txt', '--ca-cert', folder / 'cert.pem']
+        for name, backend in (('', 'necko'), ('bbr', 'quic-go'), ('brutal:20', 'quic-go')):
+            flags = ['--quic-congestion', name] if name else []
+            report = json.loads(subprocess.check_output([*client, *flags], timeout=60))
+            settings = report.get('settings', {})
+            if (not report.get('ok') or settings.get('quic_backend') != backend
+                    or settings.get('quic_congestion') != name):
+                raise ValueError('unexpected HTTP/3 sender on installed archive')
+        invalid = subprocess.run([*client, '--quic-congestion', 'brutal:0'],
+                                 capture_output=True, timeout=30)
+        if (invalid.returncode == 0 or not any(c.get('reason') == 'invalid_brutal_rate'
+                for c in json.loads(invalid.stdout)['checks'] if not c['ok'])):
+            raise ValueError('missing invalid Brutal rate diagnostic')
+
+
 def qualify(a):
     if host_platform() != 'linux-' + a.arch:
         raise ValueError('unified native qualification requires its own architecture')
@@ -52,6 +80,7 @@ def qualify(a):
         raise ValueError('actual combined binary differs from source/version/backends')
     subprocess.run([str(bundle/'vetroff-necko'), '--bundle', str(bundle), '--verify'],
                    timeout=60, check=True)
+    check_sender_profiles(executable)
     result = dict(schema=1, status='verified-before-transfer-gates', platform='linux-'+a.arch,
                   version=a.version, commit=a.commit, archive=a.archive.name,
                   archive_sha256=merge.sha(a.archive), archive_bytes=a.archive.stat().st_size,
@@ -60,7 +89,7 @@ def qualify(a):
                   checks=['offline-full-manifest', 'all-ELF-architectures', 'NSS-input-contract',
                           'exact-Necko-source-and-helper', 'deterministic-archive', 'native-build-identity',
                           'NSS-install', 'unified-install', 'rollback', 'immutable-reinstall',
-                          'native-helper-verification'], binary=info,
+                          'native-helper-verification', 'installed-sender-profiles'], binary=info,
                   scope='Actual archived and installed files; transfer gates run next on this installed bundle.')
     with a.report.open('x') as f:
         json.dump(result, f, indent=2, sort_keys=True)

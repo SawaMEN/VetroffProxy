@@ -104,3 +104,39 @@ func TestNativeProfileEngineSelection(t *testing.T) {
 		}
 	}
 }
+
+func TestManualQUICAutoSelection(t *testing.T) {
+	for _, transport := range []string{"h3-connect", "h3-post"} {
+		for _, cc := range []string{"bbr", "brutal:20", "vegas"} {
+			cfg := Config{Engine: "auto", Transport: transport, QUICCongestion: cc, TLSBackend: "auto", QUICBackend: "auto", H3Fallback: "none"}
+			p, err := Resolve(cfg)
+			if err != nil || p.Transport != transport || p.QUICCongestion != cc || p.H3Fallback != "none" {
+				t.Fatalf("sender selection: %+v %v", p, err)
+			}
+			if neqo.Available {
+				if p.Engine != "mozilla" || p.QUICBackend != "neqo" || p.TLSBackend != "nss" {
+					t.Fatalf("native QUIC was not preserved: %+v", p)
+				}
+			} else if p.Engine != "builtin" || p.QUICBackend != "quic-go" || p.TLSBackend != "go" {
+				t.Fatalf("missing builtin QUIC: %+v", p)
+			}
+		}
+	}
+}
+
+func TestManualQUICRespectsEnginePolicy(t *testing.T) {
+	for _, cfg := range []Config{
+		{Engine: "auto", TLSBackend: "nss"},
+		{Engine: "auto", QUICBackend: "neqo"},
+		{Engine: "auto", BrowserProfile: "firefox-162"},
+		{Engine: "mozilla"},
+		{Engine: "necko"},
+		{Engine: "auto", NeckoBundle: "/explicit/bundle"},
+	} {
+		cfg.QUICCongestion, cfg.Transport = "bbr", "h3-post"
+		p, err := Resolve(cfg)
+		if err == nil && (p.TLSBackend == "go" || p.QUICBackend == "quic-go" || p.Engine == "necko") {
+			t.Fatalf("overrode an explicit backend: %+v -> %+v", cfg, p)
+		}
+	}
+}

@@ -9,6 +9,7 @@ import (
 )
 
 var (
+	ErrManaged     = errors.New("Necko owns congestion control; use auto profiles or a native engine")
 	ErrTCP         = errors.New("unknown TCP congestion profile")
 	ErrUnavailable = errors.New("TCP congestion profile unavailable or not permitted on this host")
 	ErrQUIC        = errors.New("unsupported QUIC congestion profile for this backend")

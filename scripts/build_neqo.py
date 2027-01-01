@@ -185,6 +185,17 @@ def source_headers(destination, commit):
     return destination
 
 
+def license_root(base, source):
+    """Allow shared license files only within the package's source tree."""
+    if base == CRATE:
+        return ROOT  # also works when the bridge is staged with git archive
+    if source and source.startswith('git+'):
+        for directory in (base, *base.parents):
+            if (directory / '.git').exists():
+                return directory
+    return base
+
+
 def export_licenses(out, env, target_platform='x86_64-unknown-linux-gnu'):
     metadata = json.loads(subprocess.check_output(['cargo', 'metadata', '--locked', '--format-version=1', '--filter-platform=' + target_platform], cwd=CRATE, env=env))
     selected = {node['id'] for node in metadata['resolve']['nodes']}
@@ -193,19 +204,22 @@ def export_licenses(out, env, target_platform='x86_64-unknown-linux-gnu'):
         if package['id'] not in selected:
             continue
         name = package['name'] + '-' + package['version']
-        base = Path(package['manifest_path']).parent
+        base = Path(package['manifest_path']).resolve().parent
+        root = license_root(base, package.get('source'))
         license_files = []
-        for directory in [base, *list(base.parents)[:3]]:
-            found=[]
+        for directory in (base, *base.parents):
             for entry in directory.iterdir():
                 if entry.name.upper().startswith(('LICENSE', 'COPYING', 'NOTICE')):
-                    if entry.is_file():found.append(entry)
-                    elif entry.is_dir():found.extend(p for p in entry.rglob('*') if p.is_file())
-            if found:
-                license_files = found
+                    if entry.is_symlink():
+                        raise ValueError('invalid license path: ' + str(entry))
+                    if entry.is_file():
+                        license_files.append(entry)
+                    elif entry.is_dir():
+                        license_files.extend(p for p in entry.rglob('*') if p.is_file())
+            if license_files or directory == root:
                 break
         if package.get('license_file'):
-            license_path=Path(package['license_file'])
+            license_path = Path(package['license_file'])
             license_files.append(license_path if license_path.is_absolute() else base / license_path)
         if not license_files:
             raise ValueError('missing license text for ' + name)
@@ -213,7 +227,8 @@ def export_licenses(out, env, target_platform='x86_64-unknown-linux-gnu'):
         target.mkdir(parents=True, exist_ok=True)
         license_digests = {}
         for path in sorted(set(license_files)):
-            if not path.is_file() or path.is_symlink() or not 0 < path.stat().st_size <= 2 << 20:
+            if (not path.resolve().is_relative_to(root) or not path.is_file()
+                    or path.is_symlink() or not 0 < path.stat().st_size <= 2 << 20):
                 raise ValueError('invalid license file: ' + str(path))
             digest = mozilla_runtime.digest(path)
             if path.name in license_digests and license_digests[path.name] != digest:
@@ -223,7 +238,7 @@ def export_licenses(out, env, target_platform='x86_64-unknown-linux-gnu'):
         # Preserve authors/attribution where a REUSE-style crate puts generic
         # SPDX license texts in LICENSES and copyright notices in its README.
         for readme in base.glob('README*'):
-            if readme.is_file() and readme.stat().st_size < 128 << 10:
+            if not readme.is_symlink() and readme.is_file() and readme.stat().st_size < 128 << 10:
                 shutil.copyfile(readme,target / readme.name)
         packages.append(dict(name=package['name'], version=package['version'], license=package['license'], source=package['source'], license_files=license_digests))
     (out / 'rust-dependencies.json').write_text(json.dumps(dict(schema=1, packages=packages), indent=2) + '\n')

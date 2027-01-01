@@ -46,6 +46,10 @@ type doctorCheck struct {
 }
 
 type doctorReport struct {
+	TCPCongestion  string                  `json:"tcp_congestion,omitempty"`
+	QUICCongestion string                  `json:"quic_congestion,omitempty"`
+	QUICBackend    string                  `json:"quic_backend,omitempty"`
+	LastRoute      string                  `json:"last_route,omitempty"`
 	ProtocolPolicy contract.ProtocolPolicy `json:"protocol_policy,omitempty"`
 	Schema         int                     `json:"schema"`
 	OK             bool                    `json:"ok"`
@@ -98,6 +102,18 @@ func doctorCommand(parent context.Context, args []string, out io.Writer) error {
 			return errors.New("cannot write diagnosis report")
 		}
 	} else {
+		if r.TCPCongestion != "" || r.QUICCongestion != "" {
+			for _, field := range []struct{ name, value string }{
+				{"tcp_congestion", r.TCPCongestion}, {"quic_congestion", r.QUICCongestion},
+				{"quic_backend", r.QUICBackend}, {"last_route", r.LastRoute},
+			} {
+				if field.value != "" {
+					if _, err := fmt.Fprintf(out, "%s=%s\n", field.name, field.value); err != nil {
+						return errors.New("cannot write diagnosis report")
+					}
+				}
+			}
+		}
 		for _, check := range r.Checks {
 			status := "PASS"
 			if !check.OK {
@@ -133,6 +149,9 @@ func doctorTargetValid(address string) bool {
 func doctorReason(err error, fallback string) string {
 	if err == nil {
 		return "ok"
+	}
+	if reason, _ := congestionFailure(err); reason != "" {
+		return reason
 	}
 	if errors.Is(err, tunnel.ErrProtocolNegotiation) {
 		return "protocol_negotiation_failed"
@@ -226,6 +245,16 @@ func runDoctor(ctx context.Context, o doctorOptions, lookup func(context.Context
 		return r
 	}
 	r.Transport, r.Engine = plan.Transport, plan.Engine
+	// Read validated policy names and the final routing observation before
+	// closing the client. Never echo the user's unvalidated arguments.
+	defer func() {
+		status := client.TransportStatus()
+		r.TCPCongestion, r.QUICCongestion = status.TCPCongestion, status.QUICCongestion
+		if status.QUICBackend != "none" {
+			r.QUICBackend = status.QUICBackend
+		}
+		r.LastRoute = status.LastRoute
+	}()
 	client.RequireProtocolNegotiation = c.ProtocolPolicy == contract.ProtocolStrict
 	client.Padding = c.Padding
 	client.AdaptivePadding = c.AdaptivePadding

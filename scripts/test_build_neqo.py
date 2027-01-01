@@ -183,11 +183,44 @@ class NeqoBuildIntegrity(unittest.TestCase):
             self.assertEqual(manifest['packages'][0]['license_files'],
                              {'MIT.txt': hashlib.sha256(b'MIT license text').hexdigest()})
 
+    def test_license_collection_stops_at_source_boundary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            checkout = root / 'checkout'
+            crate = checkout / 'member'
+            crate.mkdir(parents=True)
+            (checkout / '.git').mkdir()
+            (root / 'NOTICE').write_text('unrelated notice')
+            (checkout / 'LICENSE').write_text('workspace license')
+            package = dict(id='crate', name='fixture', version='1', license='MIT',
+                           manifest_path=str(crate / 'Cargo.toml'), source='git+https://example.invalid/repo')
+            metadata = {'resolve': {'nodes': [{'id': 'crate'}]}, 'packages': [package]}
+
+            def collect(name):
+                out = root / name
+                out.mkdir()
+                with mock.patch('subprocess.check_output', return_value=json.dumps(metadata).encode()):
+                    build_neqo.export_licenses(out, {})
+                return out / 'licenses/fixture-1'
+
+            self.assertEqual((collect('git') / 'LICENSE').read_text(), 'workspace license')
+            package['source'] = 'registry+https://example.invalid'
+            with self.assertRaisesRegex(ValueError, 'missing license'):
+                collect('registry')
+            package['license_file'] = '../../NOTICE'
+            with self.assertRaisesRegex(ValueError, 'invalid license'):
+                collect('escape')
+            package.update(source='git+https://example.invalid/repo', license_file=None)
+            (checkout / 'LICENSE').unlink()
+            with self.assertRaisesRegex(ValueError, 'missing license'):
+                collect('no-license')
+
     def test_explicit_cargo_license_file_with_nonstandard_name(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             crate = root / 'crate'
             crate.mkdir()
+            (root / 'notice.log').write_text('unrelated build log')
             (crate / 'legal.txt').write_text('fixture license text')
             metadata = {'resolve': {'nodes': [{'id': 'crate'}]},
                         'packages': [{'id': 'crate', 'name': 'fixture', 'version': '1',

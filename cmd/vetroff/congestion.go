@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -15,6 +16,31 @@ import (
 func congestionFlags(fs *flag.FlagSet) (*string, *string) {
 	return fs.String("tcp-congestion", "auto", i18n.Text("TCP sender profile for HTTPS (see vetroff congestion)")),
 		fs.String("quic-congestion", "auto", i18n.Text("QUIC sender profile for HTTP/3 over UDP (see vetroff congestion)"))
+}
+
+// Only fixed, allowlisted errors may enter diagnostics. Wrapped errors
+// can include credentials, certificate paths or a raw flag value.
+func congestionFailure(err error) (reason, message string) {
+	if err == nil {
+		return "", ""
+	}
+	for _, issue := range []struct {
+		cause error
+		code  string
+	}{
+		{congestion.ErrRate, "invalid_brutal_rate"},
+		{congestion.ErrTCP, "unknown_tcp_profile"},
+		{congestion.ErrUnavailable, "tcp_profile_unavailable"},
+		{congestion.ErrQUIC, "unsupported_quic_profile"},
+		{congestion.ErrNoQUIC, "quic_transport_required"},
+		{congestion.ErrNoTCP, "tcp_transport_required"},
+		{congestion.ErrManaged, "managed_congestion"},
+	} {
+		if errors.Is(err, issue.cause) {
+			return issue.code, i18n.Text(issue.cause.Error())
+		}
+	}
+	return "", ""
 }
 
 func printCongestion(out io.Writer, asJSON bool) error {

@@ -124,9 +124,10 @@ func (p Plan) profiles() tunnel.MozillaProfiles {
 func Resolve(cfg Config) (Plan, error) {
 	cfg.TCPCongestion = congestion.Canonical(cfg.TCPCongestion)
 	cfg.QUICCongestion = congestion.Canonical(cfg.QUICCongestion)
-	if cfg.TCPCongestion != "" || cfg.QUICCongestion != "" {
+	manualSender := cfg.TCPCongestion != "" || cfg.QUICCongestion != ""
+	if manualSender {
 		if cfg.Engine == "necko" || cfg.NeckoBundle != "" {
-			return Plan{}, errors.New("Necko owns congestion control; use auto profiles or a native engine")
+			return Plan{}, congestion.ErrManaged
 		}
 		cfg.AutoNeckoExcluded = true
 	}
@@ -224,8 +225,21 @@ func Resolve(cfg Config) (Plan, error) {
 			return Resolve(cfg)
 		}
 		cfg.NeckoBundle = ""
-		// Native selection must fail closed when Neqo is unavailable.
 		h3 := isH3(cfg.Transport)
+		// Packaged Linux builds include NSS and managed Necko, but not
+		// necessarily native Neqo. Manual senders need native QUIC. Select
+		// the builtin pair only when both backends are automatic, before
+		// dialing. An explicit Mozilla, Firefox or REALITY policy never
+		// reaches this branch. No retries on verification errors.
+		if h3 && manualSender && !neqo.Available && !buildinfo.MozillaOnly &&
+			(cfg.TLSBackend == "" || cfg.TLSBackend == "auto") &&
+			(cfg.QUICBackend == "" || cfg.QUICBackend == "auto") &&
+			(cfg.TLSClientProfile == "" || cfg.TLSClientProfile == "default") &&
+			(cfg.HTTP2ReceiveProfile == "" || cfg.HTTP2ReceiveProfile == "default") {
+			cfg.Engine, cfg.TLSBackend, cfg.QUICBackend = "builtin", "go", "quic-go"
+			return Plan{Config: cfg}, nil
+		}
+		// Native selection must fail closed when Neqo is unavailable.
 		if buildinfo.MozillaOnly || buildinfo.NSSAvailable && cfg.TLSBackend != "go" &&
 			(!h3 || cfg.QUICBackend == "" || cfg.QUICBackend == "auto" || cfg.QUICBackend == "neqo") {
 			cfg.Engine = "mozilla"

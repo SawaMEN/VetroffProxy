@@ -28,6 +28,7 @@ var errCheckConfig = errors.New("configuration check failed")
 // Reports deliberately contain neither input paths nor arbitrary parser errors.
 // Even unknown JSON fields and filesystem errors can contain credentials.
 type configCheck struct {
+	Reason  string `json:"reason,omitempty"`
 	Code    string `json:"code"`
 	OK      bool   `json:"ok"`
 	Message string `json:"message"`
@@ -42,7 +43,11 @@ type configReport struct {
 }
 
 func (r *configReport) add(code, message string, err error) {
-	r.Checks = append(r.Checks, configCheck{Code: code, OK: err == nil, Message: message})
+	reason, detail := congestionFailure(err)
+	if reason != "" {
+		message = detail
+	}
+	r.Checks = append(r.Checks, configCheck{Code: code, OK: err == nil, Message: message, Reason: reason})
 	if err != nil {
 		r.OK = false
 	}

@@ -15,6 +15,26 @@ TLS-файлы, но не подключается к серверу. Успех
 Профиль задаёт настройки протокола: несовместимые ручные overrides отклоняются.
 Для своего CA добавьте `--ca-cert ca.pem`, сохраняя проверку имени сертификата.
 
+## Диагностика профиля отправителя
+
+Для проверки [профилей TCP и QUIC](CONGESTION.md) передайте те же флаги, что и при запуске клиента. Команда не изменяет файл со ссылкой.
+
+```sh
+./vetroff check-config --link-file connection.txt --quic-congestion brutal:20 --json
+```
+
+При успехе смотрите `settings.engine`, `settings.quic_backend` и `settings.quic_congestion`. Пустое имя алгоритма соответствует режиму `auto`. При ошибке `checks[].code` сохраняет имя этапа, а необязательное поле `reason` уточняет причину. Эти же причины использует `doctor`.
+
+| Причина | Что сделать |
+|---|---|
+| `invalid_brutal_rate` | Укажите целое число от 1 до 10 000 Мбит/с на соединение, например `brutal-fixed:20` |
+| `unknown_tcp_profile` | Проверьте имя по списку `vetroff congestion` |
+| `tcp_profile_unavailable` | Выберите доступный в текущей ОС алгоритм или `auto` |
+| `unsupported_quic_profile` | Проверьте поле `backends` в `vetroff congestion --json` |
+| `quic_transport_required` | Для клиента нужен HTTP/3 или VAT, для сервера задайте `h3_listen` |
+| `tcp_transport_required` | Выберите TCP-транспорт или включите резервный HTTP/2 на клиенте |
+| `managed_congestion` | Оставьте профили `auto` в Necko либо выберите совместимый встроенный движок |
+
 ## Проверка соединения
 
 `doctor` требует **ваш echo-сервис**, который возвращает полученные байты.
@@ -24,6 +44,8 @@ TLS-файлы, но не подключается к серверу. Успех
 ./vetroff doctor --link-file connection.txt --target echo.example.net:9000 --json
 ./vetroff doctor --link-file connection.txt --target echo.example.net:9000 --network udp --json
 ```
+
+Для HTTP/3 с ручным профилем попробуйте `./vetroff doctor --link-file connection.txt --target echo.example.net:9000 --quic-congestion bbr --json`, подставив адрес своего эхо-сервиса. После проверки настроек отчёт показывает заданные вручную `tcp_congestion` и `quic_congestion`. Поле `quic_backend` указывает реализацию QUIC, а `last_route` показывает последнее наблюдение о маршруте, если оно доступно. Команда проверяет передачу короткого сообщения и не измеряет пропускную способность.
 
 Для UDP он должен быть разрешён на обеих сторонах. `--server-index` проверяет
 отдельную ноду; `--timeout` ограничивает ожидание. Ошибка trust не разрешает downgrade.
