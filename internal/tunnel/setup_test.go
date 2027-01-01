@@ -27,14 +27,34 @@ func closedProxy(t *testing.T) string {
 }
 func setupEndpoint(t testing.TB, c *Client, handler http.Handler) *httptest.Server {
 	t.Helper()
-	s := httptest.NewUnstartedServer(handler)
+	s, _ := setupNativeEndpoint(t, c, handler, false)
+	return s
+}
+
+func setupH3Endpoint(t testing.TB, c *Client, server *Server) *httptest.Server {
+	t.Helper()
+	s, udp := setupNativeEndpoint(t, c, server, true)
+	startNativeH3On(t, s, server, udp)
+	return s
+}
+
+func setupNativeEndpoint(t testing.TB, c *Client, handler http.Handler, reserveUDP bool) (*httptest.Server, net.PacketConn) {
+	t.Helper()
+	var s *httptest.Server
+	var udp net.PacketConn
+	if reserveUDP {
+		// A free TCP port may already be occupied by an unrelated UDP socket.
+		s, udp = pairedNativeEndpoint(t, handler)
+	} else {
+		s = httptest.NewUnstartedServer(handler)
+	}
 	s.EnableHTTP2 = true
 	s.TLS = &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{"h2", "http/1.1"}}
 	s.StartTLS()
 	// Carriers are active outer HTTP requests even when inner H2 is idle.
 	t.Cleanup(func() { c.Close(); s.Close() })
 	c.tlsConfig.RootCAs.AddCert(s.Certificate())
-	return s
+	return s, udp
 }
 func usePrimary(t *testing.T, c *Client, raw string) {
 	t.Helper()

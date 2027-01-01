@@ -36,8 +36,7 @@ func TestStage10LongLivedH2H3(t *testing.T) {
 			server := &Server{Username: "alice", Password: "secret", AllowPrivate: true}
 			client, addr := testClient(t, server)
 			if mode == "h3-post" {
-				node := setupEndpoint(t, client, server)
-				startNativeH3(t, node, server)
+				node := setupH3Endpoint(t, client, server)
 				usePrimary(t, client, node.URL)
 			}
 			if err := client.SetTransport(mode); err != nil {

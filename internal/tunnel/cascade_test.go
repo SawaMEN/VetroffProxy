@@ -165,8 +165,7 @@ func TestCascadeTCPTransports(t *testing.T) {
 			// TCP carriers include WSS, which requires HTTP/1.1 ALPN.
 			c, _ := testClient(t, server)
 			if isH3Transport(mode) {
-				node := setupEndpoint(t, c, server)
-				startNativeH3(t, node, server)
+				node := setupH3Endpoint(t, c, server)
 				usePrimary(t, c, node.URL)
 			}
 			if err := c.SetTransport(mode); err != nil {

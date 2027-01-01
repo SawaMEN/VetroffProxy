@@ -26,8 +26,7 @@ func testNeqoNativeSOCKSLargeHalfClose(t *testing.T, mode string) {
 	target := testDestination(t, func(conn net.Conn) { dials.Add(1); data, _ := io.ReadAll(conn); _, _ = conn.Write(data) })
 	server := &Server{Username: "alice", Password: "secret", AllowPrivate: true}
 	client, addr := testClient(t, server)
-	node := setupEndpoint(t, client, server)
-	startNativeH3(t, node, server)
+	node := setupH3Endpoint(t, client, server)
 	usePrimary(t, client, node.URL)
 	if err := client.SetServerIdentity("example.com", tlsidentity.Pin(node.Certificate())); err != nil {
 		t.Fatal(err)
@@ -145,8 +144,7 @@ func TestNeqoTrustFailureDoesNotDowngrade(t *testing.T) {
 	var tcpCalls atomic.Int64
 	server := &Server{Username: "alice", Password: "secret", AllowPrivate: true}
 	client, _ := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { tcpCalls.Add(1); server.ServeHTTP(w, r) }))
-	node := setupEndpoint(t, client, server)
-	startNativeH3(t, node, server)
+	node := setupH3Endpoint(t, client, server)
 	usePrimary(t, client, node.URL)
 	if err := client.SetServerIdentity("wrong.example", ""); err != nil {
 		t.Fatal(err)

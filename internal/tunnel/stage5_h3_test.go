@@ -37,8 +37,7 @@ func TestStage5CoverAndTunnelRealQUIC(t *testing.T) {
 		MaxCoverRequests: 2, MaxTunnels: 2, Cover: cover,
 	}
 	client, socks := testClient(t, server)
-	endpoint := setupEndpoint(t, client, server)
-	startNativeH3(t, endpoint, server)
+	endpoint := setupH3Endpoint(t, client, server)
 	usePrimary(t, client, endpoint.URL)
 	if err := client.SetTLSBackend("go"); err != nil {
 		t.Fatal(err)

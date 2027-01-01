@@ -31,8 +31,7 @@ func testNativeTransports(t *testing.T, backend string, clientProfiles ...string
 			server := &Server{RequireProtocolNegotiation: true, Username: "alice", Password: "secret", AllowPrivate: true, Padding: true}
 			client, addr, start, _ := testClientWithDeferredStart(t, server)
 			if isH3Transport(mode) {
-				node := setupEndpoint(t, client, server)
-				startNativeH3(t, node, server)
+				node := setupH3Endpoint(t, client, server)
 				usePrimary(t, client, node.URL)
 			}
 			if backend == "managed" {
@@ -104,8 +103,7 @@ func testNativeVerificationBeforeCredentials(t *testing.T, backend string, recei
 				c, _ := testClient(t, handler)
 				if isH3Transport(mode) {
 					server := &Server{Username: "alice", Password: "secret", Cover: handler}
-					node := setupEndpoint(t, c, server)
-					startNativeH3(t, node, server)
+					node := setupH3Endpoint(t, c, server)
 					usePrimary(t, c, node.URL)
 				}
 				if failure == "ca" {
@@ -161,9 +159,9 @@ func TestNativePolicyAndCancellation(t *testing.T) {
 			s := &Server{Username: "alice", Password: "secret", AllowPrivate: true}
 			c, _ := testClient(t, s)
 			// A separate origin gets a fresh verified SNI/pin transport, including WSS.
-			node := setupEndpoint(t, c, s)
-			if isH3Transport(mode) {
-				startNativeH3(t, node, s)
+			node, udp := setupNativeEndpoint(t, c, s, isH3Transport(mode))
+			if udp != nil {
+				startNativeH3On(t, node, s, udp)
 				usePrimary(t, c, node.URL)
 			}
 			if err := c.SetTransport(mode); err != nil {
@@ -214,15 +212,6 @@ func pairedNativeEndpoint(t testing.TB, handler http.Handler) (*httptest.Server,
 	return endpoint, udp
 }
 
-func startNativeH3(t testing.TB, endpoint *httptest.Server, server *Server) {
-	t.Helper()
-	udp, err := net.ListenPacket("udp", endpoint.Listener.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	startNativeH3On(t, endpoint, server, udp)
-}
-
 func startNativeH3On(t testing.TB, endpoint *httptest.Server, server *Server, udp net.PacketConn) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -253,8 +242,7 @@ func TestNativeSetupTimeout(t *testing.T) {
 			c, _ := testClient(t, handler)
 			if isH3Transport(mode) {
 				s := &Server{Username: "alice", Password: "secret", Cover: handler}
-				node := setupEndpoint(t, c, s)
-				startNativeH3(t, node, s)
+				node := setupH3Endpoint(t, c, s)
 				usePrimary(t, c, node.URL)
 				c.Password = "wrong"
 			}

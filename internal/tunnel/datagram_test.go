@@ -21,8 +21,7 @@ func datagramFixture(t *testing.T, mode, backend string) (*Client, *Server) {
 	s := &Server{Username: "alice", Password: "secret", AllowPrivate: true, EnableUDP: true, RequireProtocolNegotiation: true}
 	c, _ := testClient(t, s)
 	if mode == "h3-post" {
-		node := setupEndpoint(t, c, s)
-		startNativeH3(t, node, s)
+		node := setupH3Endpoint(t, c, s)
 		usePrimary(t, c, node.URL)
 	}
 	selected := backend

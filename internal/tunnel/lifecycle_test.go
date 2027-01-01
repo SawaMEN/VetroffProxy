@@ -232,8 +232,7 @@ func benchmarkNativeOptions(b *testing.B, backend string, padding bool, mode str
 	server := &Server{Username: "alice", Password: "secret", AllowPrivate: true, Padding: padding}
 	client, addr := testClient(b, server)
 	if isH3Transport(mode) {
-		node := setupEndpoint(b, client, server)
-		startNativeH3(b, node, server)
+		node := setupH3Endpoint(b, client, server)
 		client.ServerURL = nodeURL(b, node.URL)
 	}
 	client.Padding = padding

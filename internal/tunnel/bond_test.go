@@ -73,7 +73,11 @@ func testBondedSOCKSNativeLanes(t *testing.T, backend string, depth int, discove
 	ready := make(chan struct{})
 	// Publish all server settings before a handler can read them. QUIC's
 	// goroutines must not race test-only late cluster initialization.
-	hubServer := setupEndpoint(t, client, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-ready; exit.ServeHTTP(w, r) }))
+	hubHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-ready
+		exit.ServeHTTP(w, r)
+	})
+	hubServer, hubUDP := setupNativeEndpoint(t, client, hubHandler, isH3Transport(mode))
 	var calls [2]atomic.Int64
 	var lost, lostOpen, failed atomic.Bool
 	makeRelay := func(index int) *httptest.Server {
@@ -114,11 +118,10 @@ func testBondedSOCKSNativeLanes(t *testing.T, backend string, depth int, discove
 				relay.ServeHTTP(w, r)
 			}
 		})
-		endpoint := setupEndpoint(t, client, node)
 		if isH3Transport(mode) {
-			startNativeH3(t, endpoint, node)
+			return setupH3Endpoint(t, client, node)
 		}
-		return endpoint
+		return setupEndpoint(t, client, node)
 	}
 	a, b := makeRelay(0), makeRelay(1)
 	usePrimary(t, client, a.URL)
@@ -168,18 +171,16 @@ func testBondedSOCKSNativeLanes(t *testing.T, backend string, depth int, discove
 		if err := client.SetServerIdentity("example.com", tlsidentity.Pin(hubServer.Certificate())); err != nil {
 			t.Fatal(err)
 		}
-		close(ready)
-		if isH3Transport(mode) {
-			startNativeH3(t, hubServer, exit)
-		}
+	}
+	close(ready)
+	if hubUDP != nil {
+		startNativeH3On(t, hubServer, exit, hubUDP)
+	}
+	if discover {
 		if err := client.EnableBondDiscovery(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 	} else {
-		close(ready)
-		if isH3Transport(mode) {
-			startNativeH3(t, hubServer, exit)
-		}
 		if err := client.EnableBond(); err != nil {
 			t.Fatal(err)
 		}

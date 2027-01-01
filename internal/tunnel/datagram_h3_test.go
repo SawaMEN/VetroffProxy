@@ -96,11 +96,7 @@ func (c *stage4LossyPacketConn) WriteTo(p []byte, a net.Addr) (int, error) {
 
 func TestStage4H3UDPLossAndDelay(t *testing.T) {
 	c, s := datagramFixture(t, "h2-connect", "go")
-	node := setupEndpoint(t, c, s)
-	socket, err := net.ListenPacket("udp4", node.Listener.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	node, socket := setupNativeEndpoint(t, c, s, true)
 	lossy := &stage4LossyPacketConn{PacketConn: socket}
 	serverCtx, stop := context.WithCancel(context.Background())
 	defer stop()
@@ -116,7 +112,7 @@ func TestStage4H3UDPLossAndDelay(t *testing.T) {
 		}
 	}()
 	usePrimary(t, c, node.URL)
-	if err = c.SetTransport("h3-post"); err != nil {
+	if err := c.SetTransport("h3-post"); err != nil {
 		t.Fatal(err)
 	}
 	c.ConnectTimeout = 4 * time.Second

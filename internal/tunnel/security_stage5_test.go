@@ -29,8 +29,7 @@ func testSecurityStage5ManagedUDPIsolation(t *testing.T, backend string) {
 				s := &Server{Access: ctrl, AllowPrivate: true, EnableUDP: true}
 				alice, _ := testClient(t, s)
 				if mode == "h3-post" {
-					node := setupEndpoint(t, alice, s)
-					startNativeH3(t, node, s)
+					node := setupH3Endpoint(t, alice, s)
 					usePrimary(t, alice, node.URL)
 				}
 				configure := func(c *Client, name, password string) {
@@ -261,8 +260,7 @@ func TestSecurityStage5UDPBodyBudgetReleasesAdmission(t *testing.T) {
 			s := &Server{Username: "alice", Password: "secret", EnableUDP: true, MaxTunnels: 1, DialTimeout: 40 * time.Millisecond}
 			c, _ := testClient(t, s)
 			if mode == "h3-post" {
-				node := setupEndpoint(t, c, s)
-				startNativeH3(t, node, s)
+				node := setupH3Endpoint(t, c, s)
 				usePrimary(t, c, node.URL)
 			}
 			if err := c.SetTransport(mode); err != nil {

@@ -82,8 +82,7 @@ func testAccessRevocationIsolationAllTransports(t *testing.T, backend string) {
 			s := &Server{Access: ctrl, AllowPrivate: true, Padding: true}
 			alice, addr := testClient(t, s)
 			if mode == "h3-post" {
-				endpoint := setupEndpoint(t, alice, s)
-				startNativeH3(t, endpoint, s)
+				endpoint := setupH3Endpoint(t, alice, s)
 				usePrimary(t, alice, endpoint.URL)
 			}
 			accessClient(t, alice, "alice", accessAlice, mode, backend)

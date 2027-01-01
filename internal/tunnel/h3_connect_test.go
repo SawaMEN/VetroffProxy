@@ -6,9 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"io"
-	"net"
 	"net/http"
-	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -33,13 +31,9 @@ func TestH3ClassicCONNECTWire(t *testing.T) {
 		_ = http.NewResponseController(w).Flush()
 		_, _ = io.Copy(flushingWriter{w: w, flusher: w.(http.Flusher)}, r.Body)
 	})
-	tcp := httptest.NewTLSServer(handler)
+	tcp, udp := pairedNativeEndpoint(t, handler)
+	tcp.StartTLS()
 	defer tcp.Close()
-	udp, err := net.ListenPacket("udp", tcp.Listener.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer udp.Close()
 	server := &http3.Server{TLSConfig: tcp.TLS.Clone(), Handler: handler}
 	defer server.Close()
 	go func() { _ = server.Serve(udp) }()
