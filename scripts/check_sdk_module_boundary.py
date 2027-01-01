@@ -6,6 +6,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = 'github.com/SawaMEN/VetroffProxy'
 DATA_MODULES = {
+    'android/necko-host': MODULE + '/android/necko-host',
     'docs': MODULE + '/docs',
     'scripts': MODULE + '/scripts',
     'experiments/necko-bootstrap': MODULE + '/experiments/necko-bootstrap',
