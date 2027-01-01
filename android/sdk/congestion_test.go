@@ -11,7 +11,7 @@ import (
 
 func TestCongestionAndroid(t *testing.T) {
 	var profiles []vetroff.CongestionProfile
-	if err := json.Unmarshal([]byte(CongestionProfilesJSON("ru")), &profiles); err != nil || len(profiles) != 16 || profiles[0].Name != "Авто" {
+	if err := json.Unmarshal([]byte(CongestionProfilesJSON("ru")), &profiles); err != nil || len(profiles) != 22 || profiles[0].Name != "Авто" {
 		t.Fatal("missing SDK catalogue", err)
 	}
 	tls := "auto"

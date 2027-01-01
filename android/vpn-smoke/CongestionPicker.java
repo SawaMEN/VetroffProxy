@@ -2,6 +2,9 @@ package com.vetroff.vpnsmoke;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.app.AlertDialog;
+import android.text.InputType;
+import android.widget.EditText;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -29,6 +32,7 @@ final class CongestionPicker extends Button {
     private final String kind, title;
     private final List<JSONObject> profiles = new ArrayList<>();
     private String selected = "auto";
+    private int mbps;
 
     CongestionPicker(Activity activity, JSONArray catalog, String transport) {
         super(activity);
@@ -37,6 +41,7 @@ final class CongestionPicker extends Button {
         title = kind.equals("tcp") ? "TCP" : "UDP (QUIC)";
         preferences = host.getSharedPreferences("congestion", Activity.MODE_PRIVATE);
         String saved = preferences.getString(kind, "auto");
+        mbps = preferences.getInt("mbps", 20);
         for (int i = 0; i < catalog.length(); i++) {
             JSONObject profile = catalog.optJSONObject(i);
             if (profile == null || !kind.equals(profile.optString("transport"))) continue;
@@ -57,13 +62,45 @@ final class CongestionPicker extends Button {
     }
 
     boolean hasChoices() { return !profiles.isEmpty(); }
-    String selection() { return selected; }
+    String selection() { return selected.startsWith("brutal") ? selected + ":" + mbps : selected; }
+
+    private void choose(String id, Dialog sheet) {
+        selected = id;
+        preferences.edit().putString(kind, id).putInt("mbps", mbps).apply();
+        refresh();
+        sheet.dismiss();
+    }
+
+    private void chooseRate(String id, Dialog sheet) {
+        EditText input = new EditText(host);
+        input.setInputType(InputType.TYPE_CLASS_NUMBER);
+        input.setText(String.valueOf(mbps));
+        input.selectAll();
+        AlertDialog prompt = new AlertDialog.Builder(host)
+                .setTitle("Скорость отправки, Мбит/с")
+                .setMessage("От 1 до 10000 на одно соединение")
+                .setView(input).setNegativeButton("Отмена", null)
+                .setPositiveButton("Применить", null).show();
+        prompt.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            int value;
+            try { value = Integer.parseInt(input.getText().toString()); }
+            catch (NumberFormatException e) { value = 0; }
+            if (value < 1 || value > 10000) {
+                input.setError("Укажите число от 1 до 10000");
+                return;
+            }
+            mbps = value;
+            prompt.dismiss();
+            choose(id, sheet);
+        });
+    }
 
     private void refresh() {
         for (JSONObject p : profiles) {
             if (selected.equals(p.optString("id"))) {
-                setText(title + "    ·    " + p.optString("name") + "    ▾");
-                setContentDescription("Профиль " + title + ", " + p.optString("name"));
+                String value = p.optString("name") + (p.optBoolean("requires_mbps") ? "  " + mbps + " Мбит/с" : "");
+                setText(title + "    ·    " + value + "    ▾");
+                setContentDescription("Профиль " + title + ", " + value);
                 return;
             }
         }
@@ -133,10 +170,8 @@ final class CongestionPicker extends Button {
             if (available) {
                 row.setFocusable(true);
                 row.setOnClickListener(v -> {
-                    selected = id;
-                    preferences.edit().putString(kind, selected).apply();
-                    refresh();
-                    sheet.dismiss();
+                    if (p.optBoolean("requires_mbps")) chooseRate(id, sheet);
+                    else choose(id, sheet);
                 });
             }
             list.addView(row);

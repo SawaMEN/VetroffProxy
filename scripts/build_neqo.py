@@ -79,6 +79,7 @@ def validate_lock(lock):
         raise ValueError('unexpected Neqo source patch path')
     if [f['source_path'] for f in patch.get('additional_sources', [])] != [
         'neqo-transport/src/connection/mod.rs', 'neqo-transport/src/server.rs', 'neqo-http3/src/server.rs',
+        'neqo-transport/src/lib.rs', 'neqo-transport/src/connection/params.rs', 'neqo-transport/src/sender.rs',
     ]:
         raise ValueError('unexpected Neqo server patch targets')
     mozilla_runtime.check_hash(ROOT / patch['path'], patch['sha256'])

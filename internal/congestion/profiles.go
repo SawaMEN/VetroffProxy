@@ -4,12 +4,15 @@ package congestion
 import (
 	"errors"
 	"slices"
+	"strconv"
+	"strings"
 )
 
 var (
 	ErrTCP         = errors.New("unknown TCP congestion profile")
 	ErrUnavailable = errors.New("TCP congestion profile unavailable or not permitted on this host")
 	ErrQUIC        = errors.New("unsupported QUIC congestion profile for this backend")
+	ErrRate        = errors.New("Brutal requires a whole number of Mbps from 1 to 10000, e.g. brutal:20")
 	ErrNoQUIC      = errors.New("QUIC congestion requires HTTP/3 or VAT")
 	ErrNoTCP       = errors.New("TCP congestion requires a TCP carrier or HTTP/2 fallback")
 )
@@ -23,6 +26,7 @@ type Profile struct {
 	Description    string   `json:"description"`
 	Recommendation string   `json:"recommendation"`
 	Available      bool     `json:"available"`
+	RequiresMbps   bool     `json:"requires_mbps,omitempty"`
 	Backends       []string `json:"backends,omitempty"`
 }
 
@@ -81,6 +85,24 @@ var quic = []entry{
 	{"newreno-search", "NewReno + SEARCH",
 		"Detects a plateau in delivery rate before switching to linear growth.", "Compare with CUBIC + SEARCH when sharing a long link with other users.",
 		"По скорости доставки определяет момент перехода от разгона к линейному росту окна.", "Сравните с CUBIC + SEARCH на дальнем канале, которым пользуются несколько человек.", []string{"neqo"}},
+	{"bbr", "BBR",
+		"Estimates bottleneck bandwidth and minimum RTT to control pacing and the send window.", "Start here on a long route or a mobile link with occasional losses.",
+		"Измеряет скорость доставки и минимальную задержку, регулирует темп и объём данных в пути.", "Первый вариант для дальнего сервера и мобильной сети с потерями. Сравните с «Авто» под нагрузкой.", []string{"neqo", "quic-go"}},
+	{"bbr-conservative", "BBR · Conservative",
+		"Probes for extra capacity more gently and keeps a smaller window.", "Try on a shared network if calls or games suffer during downloads.",
+		"Плавнее проверяет запас пропускной способности и держит меньше данных в пути.", "Попробуйте на общем Wi-Fi, если во время загрузки растёт пинг в играх или прерываются звонки.", []string{"neqo", "quic-go"}},
+	{"bbr-aggressive", "BBR · Aggressive",
+		"Uses a faster startup and a larger window.", "Try for long transfers on a dedicated link. Watch for queues and increased latency.",
+		"Быстрее разгоняется и держит больше данных в пути.", "Для крупных файлов на выделенной линии. На общем канале может увеличить задержку у других пользователей.", []string{"neqo", "quic-go"}},
+	{"brutal", "Brutal",
+		"Paces each QUIC connection at a target rate with up to 25% extra to compensate for loss.", "Set 1–10000 Mbps, e.g. brutal:20. Start below sustained upload capacity. Avoid on shared links.",
+		"Поддерживает заданную скорость каждого соединения. Для компенсации потерь может отправлять до 25% сверх цели.", "Укажите 1–10000 Мбит/с, например brutal:20. Начните ниже устойчивой скорости отдачи. Избегайте на общем канале.", []string{"neqo", "quic-go"}},
+	{"brutal-fixed", "Brutal · Fixed",
+		"Paces at the configured rate without extra loss compensation.", "Set 1–10000 Mbps, e.g. brutal-fixed:20. Useful when you want predictable bandwidth per connection.",
+		"Задаёт темп отправки без дополнительной компенсации потерь.", "Для предсказуемой нагрузки на одно соединение. Укажите 1–10000 Мбит/с, например brutal-fixed:20.", []string{"neqo", "quic-go"}},
+	{"vegas", "QUIC Vegas",
+		"Adjusts the window using the estimated queue size and round-trip delay.", "Try on a narrow shared channel. Competing flows can take bandwidth.",
+		"По росту задержки оценивает очередь и меняет окно отправки.", "Для узкого канала со звонками и играми. При конкуренции с другими потоками скорость может снизиться.", []string{"neqo", "quic-go"}},
 	{"prague", "Prague",
 		"Uses ECN congestion marks. quic-go falls back to NewReno when ECN is unavailable.", "Test on an L4S network with native UDP sockets. Avoid for host-provided connected UDP sockets.",
 		"Учитывает метки перегрузки ECN. Без поддержки ECN библиотека quic-go переходит на NewReno.", "Для проверки сети с L4S и штатным UDP-сокетом. Для сокетов, переданных приложением, выберите NewReno.", []string{"quic-go"}},
@@ -94,9 +116,21 @@ func Canonical(id string) string {
 	return id
 }
 
+func requiresMbps(id string) bool { return id == "brutal" || id == "brutal-fixed" }
+
 func ValidateQUIC(id, backend string) error {
 	if Canonical(id) == "" {
 		return nil
+	}
+	name, raw, hasRate := strings.Cut(id, ":")
+	if requiresMbps(name) {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 10000 || strconv.Itoa(n) != raw {
+			return ErrRate
+		}
+		id = name
+	} else if hasRate {
+		return ErrQUIC
 	}
 	for _, p := range quic {
 		if p.id == id && slices.Contains(p.backends, backend) {
@@ -110,7 +144,7 @@ func ValidateQUIC(id, backend string) error {
 func Profiles(lang string, backends []string) []Profile {
 	result := make([]Profile, 0, len(tcp)+len(quic))
 	add := func(kind string, e entry, ok bool) {
-		p := Profile{Transport: kind, ID: e.id, Name: e.name, Description: e.en, Recommendation: e.hint, Available: ok, Backends: slices.Clone(e.backends)}
+		p := Profile{Transport: kind, RequiresMbps: kind == "quic" && requiresMbps(e.id), ID: e.id, Name: e.name, Description: e.en, Recommendation: e.hint, Available: ok, Backends: slices.Clone(e.backends)}
 		if lang == "ru" {
 			p.Description, p.Recommendation = e.ru, e.tip
 			if e.id == "auto" {

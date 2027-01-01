@@ -86,7 +86,7 @@ def run(apk):
     print(adb("install", str(apk), timeout=90))
     adb("logcat", "-c")
     print(adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.Check"))
-    # Exercise the picker before asking for VPN consent. The second QUIC row
+    # Exercise the picker before asking for VPN consent. The selected QUIC profile
     # is available on every Neqo build, regardless of kernel TCP support.
     tap_control(PACKAGE, "Профиль UDP (QUIC), Авто")
     tap_control(PACKAGE, "CUBIC", "android.widget.TextView")

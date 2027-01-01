@@ -23,6 +23,9 @@ func TestCongestionQUICProfiles(t *testing.T) {
 		if p.Transport != "quic" || !p.Available {
 			continue
 		}
+		if p.RequiresMbps {
+			p.ID += ":20"
+		}
 		t.Run(backend+"/"+p.ID, func(t *testing.T) {
 			target := startUDPEcho(t)
 			s := &Server{Username: "alice", Password: "secret", AllowPrivate: true, EnableUDP: true, QUICCongestion: p.ID}

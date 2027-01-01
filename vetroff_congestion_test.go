@@ -58,9 +58,9 @@ func TestCongestionSDK(t *testing.T) {
 		}
 	}
 	cfg.Transport = "h3-post"
-	cfg.QUICCongestion = "bbr"
+	cfg.QUICCongestion = "bbr3"
 	if err := ft.ValidateClientConfig(cfg); !errors.Is(err, congestion.ErrQUIC) {
-		t.Fatal("unimplemented BBR accepted on QUIC", err)
+		t.Fatal("unimplemented BBRv3 accepted on QUIC", err)
 	}
 }
 

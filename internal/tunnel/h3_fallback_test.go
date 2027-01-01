@@ -15,7 +15,7 @@ import (
 	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
 	"github.com/SawaMEN/VetroffProxy/internal/neqo"
 	"github.com/SawaMEN/VetroffProxy/internal/tlsidentity"
-	"github.com/quic-go/quic-go/http3"
+	"github.com/apernet/quic-go/http3"
 )
 
 // Reserve TCP and UDP together. Until startH3 runs, the UDP socket silently

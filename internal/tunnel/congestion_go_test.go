@@ -7,10 +7,16 @@ import (
 	"testing"
 
 	"github.com/SawaMEN/VetroffProxy/internal/congestion"
-	"github.com/quic-go/quic-go"
+	"github.com/apernet/quic-go"
 )
 
 func TestCongestionGoFallback(t *testing.T) {
+	for _, id := range []string{"", "prague", "bbr", "brutal:20"} {
+		cfg := quicConfig(id)
+		if cfg.ChromeParrot || cfg.Allow0RTT || cfg.EnableDatagrams {
+			t.Fatal("sender changed TLS or datagram policy")
+		}
+	}
 	if quicConfig("prague").CongestionControl != quic.CongestionControlPrague ||
 		quicConfig("newreno").CongestionControl != quic.CongestionControlNewReno ||
 		quicConfig("").CongestionControl != quic.CongestionControlNewReno {

@@ -17,8 +17,9 @@ import (
 	"github.com/SawaMEN/VetroffProxy/internal/bond"
 	"github.com/SawaMEN/VetroffProxy/internal/congestion"
 	"github.com/SawaMEN/VetroffProxy/internal/enginestatus"
-	"github.com/quic-go/quic-go"
-	"github.com/quic-go/quic-go/http3"
+	"github.com/SawaMEN/VetroffProxy/internal/quicsender"
+	"github.com/apernet/quic-go"
+	"github.com/apernet/quic-go/http3"
 	"golang.org/x/net/idna"
 )
 
@@ -160,6 +161,7 @@ func (p *goH3Pool) check(ctx context.Context, target *url.URL) (bool, error) {
 			return false, errors.New("HTTP/3 origin capacity reached")
 		}
 	}
+	quicsender.Apply(conn, p.congestion)
 	h3 := http3.Transport{DisableCompression: true, MaxResponseHeaderBytes: 32 << 10}
 	p.clients[target.Host] = h3.NewClientConn(conn)
 	return false, nil

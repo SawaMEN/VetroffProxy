@@ -15,7 +15,7 @@ import (
 func TestCongestionCLI(t *testing.T) {
 	var out bytes.Buffer
 	var catalog []congestion.Profile
-	if printCongestion(&out, true) != nil || json.Unmarshal(out.Bytes(), &catalog) != nil || len(catalog) != 16 {
+	if printCongestion(&out, true) != nil || json.Unmarshal(out.Bytes(), &catalog) != nil || len(catalog) != 22 {
 		t.Fatal("missing profiles")
 	}
 	path := filepath.Join(t.TempDir(), "link")

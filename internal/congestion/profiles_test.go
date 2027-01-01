@@ -12,7 +12,7 @@ import (
 func TestCongestionCatalog(t *testing.T) {
 	ru := Profiles("ru", []string{"neqo"})
 	en := Profiles("en", []string{"quic-go"})
-	if len(ru) != 16 || len(ru) != len(en) {
+	if len(ru) != 22 || len(ru) != len(en) {
 		t.Fatalf("catalog sizes %d %d", len(ru), len(en))
 	}
 	seen := map[string]bool{}
@@ -30,6 +30,9 @@ func TestCongestionCatalog(t *testing.T) {
 		case "quic":
 			if p.Available != slices.Contains(p.Backends, "neqo") || en[i].Available != slices.Contains(p.Backends, "quic-go") {
 				t.Fatalf("QUIC availability %s", k)
+			}
+			if p.RequiresMbps {
+				p.ID += ":30"
 			}
 			for _, b := range []string{"neqo", "quic-go"} {
 				if (ValidateQUIC(p.ID, b) == nil) != slices.Contains(p.Backends, b) {
@@ -66,5 +69,18 @@ func TestCongestionCustomDialerClosedOnError(t *testing.T) {
 	}
 	if err := a.SetDeadline(time.Now()); err == nil {
 		t.Fatal("failed connection left open")
+	}
+}
+
+func TestCongestionBrutal(t *testing.T) {
+	for _, id := range []string{"brutal:1", "brutal:10000", "brutal-fixed:21"} {
+		if ValidateQUIC(id, "neqo") != nil || ValidateQUIC(id, "quic-go") != nil {
+			t.Fatal(id)
+		}
+	}
+	for _, id := range []string{"brutal", "brutal:", "brutal:0", "brutal:+5", "brutal:001", "brutal:-1", "brutal:25.5", "brutal-fixed:10001", "brutal:2:1", "bbr:20", "auto:1", "newreno:1"} {
+		if ValidateQUIC(id, "neqo") == nil {
+			t.Fatal(id)
+		}
 	}
 }

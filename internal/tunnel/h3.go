@@ -16,8 +16,9 @@ import (
 	"github.com/SawaMEN/VetroffProxy/internal/i18n"
 	"github.com/SawaMEN/VetroffProxy/internal/neqo"
 	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
-	"github.com/quic-go/quic-go"
-	"github.com/quic-go/quic-go/http3"
+	"github.com/SawaMEN/VetroffProxy/internal/quicsender"
+	"github.com/apernet/quic-go"
+	"github.com/apernet/quic-go/http3"
 )
 
 // Portable builds can also link NSS and Neqo. A native failure is final.
@@ -142,7 +143,11 @@ func newH3ConnectTransport(config *tls.Config, timeout time.Duration, cc string,
 				ctx, cancel = context.WithTimeout(ctx, timeout)
 				defer cancel()
 			}
-			return dialQUIC(ctx, addr, tlsCfg, qCfg, dial)
+			conn, err := dialQUIC(ctx, addr, tlsCfg, qCfg, dial)
+			if err == nil {
+				quicsender.Apply(conn, cc)
+			}
+			return conn, err
 		}
 		return t
 	}}
@@ -181,7 +186,10 @@ func (s *Server) ServeHTTP3(ctx context.Context, packetConn net.PacketConn, conf
 		return err
 	}
 	defer listener.Close()
-	server := &http3.Server{Handler: s, MaxHeaderBytes: 32 << 10, IdleTimeout: 90 * time.Second}
+	server := &http3.Server{ConnContext: func(ctx context.Context, conn *quic.Conn) context.Context {
+		quicsender.Apply(conn, s.QUICCongestion)
+		return ctx
+	}, Handler: s, MaxHeaderBytes: 32 << 10, IdleTimeout: 90 * time.Second}
 	defer server.Close()
 	stop := context.AfterFunc(ctx, func() { server.Close(); listener.Close() })
 	defer stop()

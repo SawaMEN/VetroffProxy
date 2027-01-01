@@ -168,3 +168,201 @@ index 03da732..36c629c 100644
                  self.setup_connection(&mut c, initial, orig_dcid, now);
                  let out = c.process(Some(dgram), now);
                  self.connections.push(Rc::new(RefCell::new(c)));
+--- a/neqo-transport/src/lib.rs
++++ b/neqo-transport/src/lib.rs
+@@ -47,4 +47,5 @@
+ pub mod send_stream;
+ mod sender;
++pub use sender::{RateControl, RateFactory};
+ pub mod server;
+ mod sni;
+--- a/neqo-transport/src/connection/params.rs
++++ b/neqo-transport/src/connection/params.rs
+@@ -131,4 +131,5 @@
+ pub struct ConnectionParameters {
+     versions: version::Config,
++    pub(crate) rate_factory: Option<(crate::RateFactory, u64)>,
+     congestion_control: CongestionControl,
+     slow_start: SlowStart,
+@@ -185,4 +186,5 @@
+         Self {
+             versions: version::Config::default(),
++            rate_factory: None,
+             congestion_control: CongestionControl::Cubic,
+             slow_start: SlowStart::Classic,
+@@ -254,4 +256,10 @@
+
+     #[must_use]
++    pub const fn rate_controller(mut self, factory: crate::RateFactory, policy: u64) -> Self {
++        self.rate_factory = Some((factory, policy));
++        self
++    }
++
++    #[must_use]
+     pub const fn get_slow_start(&self) -> SlowStart {
+         self.slow_start
+--- a/neqo-transport/src/sender.rs
++++ b/neqo-transport/src/sender.rs
+@@ -29,6 +29,26 @@
+ pub const PACING_BURST_SIZE: usize = 2;
+
++/// One controller per path. ACK-only and previously retired packets are excluded.
++/// Neqo still owns loss detection, probing, path MTU and anti-amplification.
++pub type RateFactory = fn(u64, usize, Instant) -> Box<dyn RateControl>;
++pub trait RateControl: std::fmt::Debug + Send + Sync {
++    fn window(&self) -> usize;
++    fn mtu(&mut self, mtu: usize);
++    fn next_send(&self) -> Instant;
++    fn sent(&mut self, id: u64, size: usize, now: Instant, flight: usize);
++    fn retire(&mut self, id: u64, ack: bool);
++    fn acked(&mut self, now: Instant, rtt: Duration, srtt: Duration, flight: usize);
++    fn lost(&mut self, now: Instant, bytes: usize, ecn: bool) -> bool;
++    fn reset(&mut self, mtu: usize, now: Instant);
++}
++
++fn packet_key(p: &sent::Packet) -> u64 {
++    (p.pn() << 2) | (p.space() as u64)
++}
++
+ #[derive(Debug)]
+ pub struct PacketSender {
++    rate: Option<Box<dyn RateControl>>,
++    flight: usize,
+     cc: CongestionControlImplementation,
+     pacer: Pacer,
+@@ -42,4 +62,6 @@
+         let spurious_recovery = conn_params.spurious_recovery_enabled();
+         Self {
++            rate: conn_params.rate_factory.map(|(f, p)| f(p, mtu, now)),
++            flight: 0,
+             cc: match (
+                 conn_params.get_congestion_control(),
+@@ -132,15 +154,15 @@
+     #[must_use]
+     pub fn cwnd(&self) -> usize {
+-        self.cc.cwnd()
++        self.rate.as_ref().map_or_else(|| self.cc.cwnd(), |r| r.window())
+     }
+
+     #[must_use]
+     pub fn cwnd_avail(&self) -> usize {
+-        self.cc.cwnd_avail()
++        self.rate.as_ref().map_or_else(|| self.cc.cwnd_avail(), |r| r.window().saturating_sub(self.flight))
+     }
+
+     #[must_use]
+     pub fn bytes_in_flight(&self) -> usize {
+-        self.cc.bytes_in_flight()
++        if self.rate.is_some() { self.flight } else { self.cc.bytes_in_flight() }
+     }
+
+@@ -166,4 +188,5 @@
+             );
+             self.pacer.set_mtu(current_mtu);
++            if let Some(rate) = &mut self.rate { rate.mtu(current_mtu); }
+         }
+     }
+@@ -176,7 +199,18 @@
+         stats: &mut Stats,
+     ) {
+-        self.cc
+-            .on_packets_acked(acked_pkts, rtt_est, now, &mut stats.cc);
+-        self.maybe_qlog_pacing_rate(rtt_est.estimate(), now);
++        if let Some(rate) = &mut self.rate {
++            let mut delivered = false;
++            for p in acked_pkts.iter().filter(|p| p.cc_outstanding()) {
++                self.flight = self.flight.saturating_sub(p.len());
++                rate.retire(packet_key(p), true);
++                delivered = true;
++            }
++            if delivered {
++                rate.acked(now, rtt_est.latest_rtt(), rtt_est.estimate(), self.flight);
++            }
++        } else {
++            self.cc.on_packets_acked(acked_pkts, rtt_est, now, &mut stats.cc);
++            self.maybe_qlog_pacing_rate(rtt_est.estimate(), now);
++        }
+         self.pmtud_mut().on_packets_acked(acked_pkts, now, stats);
+         self.maybe_update_pacer_mtu();
+@@ -193,5 +227,16 @@
+         now: Instant,
+     ) -> bool {
+-        let ret = self.cc.on_packets_lost(
++        let ret = if let Some(rate) = &mut self.rate {
++            let mut lost = 0;
++            for p in lost_packets.iter().filter(|p| p.cc_in_flight()) {
++                self.flight = self.flight.saturating_sub(p.len());
++                rate.retire(packet_key(p), false);
++                if !p.is_pmtud_probe() {
++                    lost += p.len();
++                }
++            }
++            lost > 0 && rate.lost(now, lost, false)
++        } else {
++            self.cc.on_packets_lost(
+             first_rtt_sample_time,
+             prev_largest_acked_sent,
+@@ -200,5 +245,6 @@
+             now,
+             &mut stats.cc,
+-        );
++            )
++        };
+         // Call below may change the size of MTU probes, so it needs to happen after the CC
+         // reaction above, which needs to ignore probes based on their size.
+@@ -215,8 +261,18 @@
+         cc_stats: &mut CongestionControlStats,
+     ) -> bool {
++        if let Some(rate) = &mut self.rate {
++            return rate.lost(now, 0, true);
++        }
+         self.cc.on_ecn_ce_received(largest_acked_pkt, now, cc_stats)
+     }
+
+     pub fn discard(&mut self, pkt: &sent::Packet, now: Instant) {
++        if let Some(rate) = &mut self.rate {
++            if pkt.cc_outstanding() {
++                self.flight = self.flight.saturating_sub(pkt.len());
++                rate.retire(packet_key(pkt), false);
++            }
++            return;
++        }
+         self.cc.discard(pkt, now);
+     }
+@@ -225,8 +281,21 @@
+     /// all bytes in flight.
+     pub fn discard_in_flight(&mut self, now: Instant) {
++        let mtu = self.pmtud().plpmtu();
++        if let Some(rate) = &mut self.rate {
++            self.flight = 0;
++            rate.reset(mtu, now);
++            return;
++        }
+         self.cc.discard_in_flight(now);
+     }
+
+     pub fn on_packet_sent(&mut self, pkt: &sent::Packet, rtt: Duration, now: Instant) {
++        if let Some(rate) = &mut self.rate {
++            if pkt.cc_in_flight() {
++                rate.sent(packet_key(pkt), pkt.len(), pkt.time_sent(), self.flight);
++                self.flight += pkt.len();
++            }
++            return;
++        }
+         self.pacer
+             .spend(pkt.time_sent(), rtt, self.cc.cwnd(), pkt.len());
+@@ -236,4 +305,7 @@
+     #[must_use]
+     pub fn next_paced(&self, rtt: Duration) -> Option<Instant> {
++        if let Some(rate) = &self.rate {
++            return Some(rate.next_send());
++        }
+         // Only pace if there are bytes in flight.
+         (self.cc.bytes_in_flight() > 0).then(|| self.pacer.next(rtt, self.cc.cwnd()))
+@@ -242,5 +314,5 @@
+     #[must_use]
+     pub fn recovery_packet(&self) -> bool {
+-        self.cc.recovery_packet()
++        self.rate.is_none() && self.cc.recovery_packet()
+     }
+ }

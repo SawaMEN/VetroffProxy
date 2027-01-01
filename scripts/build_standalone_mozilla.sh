@@ -47,7 +47,7 @@ for item in lock["source_patch"]["additional_sources"]:
     assert digest(src / item["source_path"]) == item["before_sha256"]
 before = digest(target)
 assert before == 'cd54ee71fd630bd217171a0135aeb0a7bb4fd794cf924a215065c4de7e6dc0a1'
-assert digest(patch) == 'd7f350274c872fb7cbd51ad84e1dd9110a22a971e3f4a3f79d0b2f172c9b503e'
+assert digest(patch) == '63a88fc87f84b92551ed3a82848e61d4cc405bfd455be2d72525b5b2d0531cf2'
 subprocess.run(["git", "-C", str(src), "apply", "--check", str(patch)], check=True)
 subprocess.run(["git", "-C", str(src), "apply", str(patch)], check=True)
 subprocess.run(["git", "-C", str(src), "diff", "--check"], check=True)

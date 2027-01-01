@@ -32,7 +32,11 @@ func printCongestion(out io.Writer, asJSON bool) error {
 			}
 			fmt.Fprintln(&b, i18n.Text(heading))
 		}
-		fmt.Fprintf(&b, "\n  %s  [%s]", p.Name, p.ID)
+		id := p.ID
+		if p.RequiresMbps {
+			id += ":<Mbps>"
+		}
+		fmt.Fprintf(&b, "\n  %s  [%s]", p.Name, id)
 		if len(p.Backends) > 0 {
 			fmt.Fprint(&b, "  ", strings.Join(p.Backends, " / "))
 		}

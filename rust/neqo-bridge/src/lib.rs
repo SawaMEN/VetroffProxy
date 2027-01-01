@@ -1,5 +1,6 @@
 //! Minimal synchronous ABI 2. The Go actor pins an OS thread and owns UDP,
 //! deadlines, trust verification, bounded queues and the lifetime of this engine.
+mod rate;
 use neqo_common::{Datagram, Header, event::Provider};
 use neqo_http3::{Http3Client, Http3ClientEvent, Http3Parameters, Http3State, Priority};
 use neqo_transport::{
@@ -90,7 +91,11 @@ impl<'a> Fields<'a> {
         if !self.consume("cc-v1")? {
             return Ok(params);
         }
-        let (algorithm, startup) = match self.text()? {
+        let id = self.text()?;
+        if let Some(policy) = rate::policy(id) {
+            return Ok(params.rate_controller(rate::create, policy));
+        }
+        let (algorithm, startup) = match id {
             "cubic" => (CongestionControl::Cubic, SlowStart::Classic),
             "cubic-hystart" => (CongestionControl::Cubic, SlowStart::HyStart),
             "cubic-search" => (CongestionControl::Cubic, SlowStart::Search),

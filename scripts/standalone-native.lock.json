@@ -13,7 +13,7 @@
   "initial_target": "linux/amd64",
   "source_patch": {
     "path": "rust/patches/neqo-classic-connect-half-close.patch",
-    "sha256": "d7f350274c872fb7cbd51ad84e1dd9110a22a971e3f4a3f79d0b2f172c9b503e",
+    "sha256": "63a88fc87f84b92551ed3a82848e61d4cc405bfd455be2d72525b5b2d0531cf2",
     "source_path": "neqo-http3/src/connection.rs",
     "before_sha256": "cd54ee71fd630bd217171a0135aeb0a7bb4fd794cf924a215065c4de7e6dc0a1",
     "after_sha256": "041d9350adbdd8f14b4d43d9e7ff6db0126c307ad811bc7b0aa44cbd49abe7da",
@@ -32,6 +32,21 @@
         "source_path": "neqo-http3/src/server.rs",
         "before_sha256": "dc7f3e40598463ae1b53d24010e3b6a2980953d183ce293953e8a54c38af1804",
         "after_sha256": "c4727f004f57b7f6eb6146db53658450846d9aef7259bbe54a764925a0e0d0b5"
+      },
+      {
+        "source_path": "neqo-transport/src/lib.rs",
+        "before_sha256": "1f510cf8bfcdff32ab6180441bbdeb8329c8a8124eab643fbf3eddf93ba0a574",
+        "after_sha256": "93f6b8ff43f2daa386d56e4da99b4767c1c6ecf262662f0302046c6f6816f141"
+      },
+      {
+        "source_path": "neqo-transport/src/connection/params.rs",
+        "before_sha256": "0c83eedc7d2e9d6ad608584f792d46e2c4d15193522079d73e543e97ab5e7c61",
+        "after_sha256": "1f89477b9c4f63383f0984b07b185fb0399ddf1f5ae90e8dfc69128704135aff"
+      },
+      {
+        "source_path": "neqo-transport/src/sender.rs",
+        "before_sha256": "2b061d7e5d9753341c2983e5c6c7f6af33a1eba2c1e8f06e133998302bfde269",
+        "after_sha256": "abc908b052500d90cfe4320b9e7464bd1d4e382b90528c14056f204641a415cb"
       }
     ]
   }

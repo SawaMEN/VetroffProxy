@@ -48,7 +48,7 @@ class NeqoBuildIntegrity(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(patch.read_bytes()).hexdigest(), pins['sha256'])
                 paths = [line[6:] for line in patch.read_text().splitlines() if line.startswith('+++ b/')]
                 self.assertCountEqual(paths, [item['source_path'] for item in [pins, *pins['additional_sources']]])
-                self.assertEqual(len(set(paths)), 4)
+                self.assertEqual(len(set(paths)), 7)
                 for item in pins['additional_sources']:
                     self.assertNotEqual(item['before_sha256'], item['after_sha256'])
 
