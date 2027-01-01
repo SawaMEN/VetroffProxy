@@ -24,7 +24,23 @@ func (h *Hub) serveLane(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "lane requires verified hub and h2/h3", 400)
 		return
 	}
-	idle := time.AfterFunc(lifetime, func() { r.Body.Close() })
+	controller := http.NewResponseController(w)
+	var writerMu sync.Mutex
+	handlerDone := false
+	abortLane := func() {
+		_ = r.Body.Close()
+		writerMu.Lock()
+		if !handlerDone {
+			_ = controller.SetWriteDeadline(time.Now())
+		}
+		writerMu.Unlock()
+	}
+	defer func() {
+		writerMu.Lock()
+		handlerDone = true
+		writerMu.Unlock()
+	}()
+	idle := time.AfterFunc(lifetime, abortLane)
 	defer idle.Stop()
 	var token [32]byte
 	if _, err := io.ReadFull(r.Body, token[:]); err != nil {
@@ -37,22 +53,22 @@ func (h *Hub) serveLane(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	if s.closed || len(s.lanes) >= 2*window {
+	if s.closed.Load() || len(s.lanes) >= 2*window {
 		s.mu.Unlock()
 		http.Error(w, "lane capacity reached", 429)
 		return
 	}
 	if s.lanes == nil {
-		s.lanes = make(map[io.ReadCloser]struct{})
+		s.lanes = make(map[io.ReadCloser]func())
 	}
-	s.lanes[r.Body] = struct{}{}
+	s.lanes[r.Body] = abortLane
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); delete(s.lanes, r.Body); s.mu.Unlock() }()
 	// Idle bodies cannot retain an authenticated handler forever. Session stop
 	// also closes every lane; an active record refreshes the session timer.
 	w.Header().Set(LaneHeader, LaneVersion)
 	w.WriteHeader(http.StatusOK)
-	if err := http.NewResponseController(w).Flush(); err != nil {
+	if err := controller.Flush(); err != nil {
 		return
 	}
 	reply := &laneReply{header: make(http.Header)}
@@ -75,19 +91,18 @@ func (h *Hub) serveLane(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		idle.Reset(lifetime)
-		wait := time.Duration(binary.BigEndian.Uint32(size[4:])) * time.Millisecond
-		r.Header.Set("X-Vetroff-Bond-Wait", max(20*time.Millisecond, min(time.Second, wait)).String())
+		wait := max(20*time.Millisecond, min(time.Second, time.Duration(binary.BigEndian.Uint32(size[4:]))*time.Millisecond))
 		reply.status = 0
 		reply.data = reply.data[:0]
 		clear(reply.header)
-		h.serveFrame(reply, r, frame)
+		h.serveFrameWait(reply, r, frame, wait)
 		var header [6]byte
 		binary.BigEndian.PutUint16(header[:2], uint16(reply.status))
 		binary.BigEndian.PutUint32(header[2:], uint32(len(reply.data)))
 		if writeFull(w, header[:]) != nil || writeFull(w, reply.data) != nil {
 			return
 		}
-		if err := http.NewResponseController(w).Flush(); err != nil {
+		if err := controller.Flush(); err != nil {
 			return
 		}
 	}
@@ -230,6 +245,12 @@ func (t *laneTransport) acquire(r *http.Request) (*clientLane, error) {
 			if stopped {
 				resp.Body.Close()
 			}
+			// If the server rejected or refused lane upgrade without reading
+			// the request body, close the pipe reader immediately so an
+			// in-progress token write in exchange() does not block until timeout.
+			if resp.StatusCode != http.StatusOK || resp.Header.Get(LaneHeader) != LaneVersion {
+				reader.CloseWithError(io.EOF)
+			}
 		}
 		l.ready <- laneResponse{resp, err}
 		if err != nil {
@@ -253,27 +274,41 @@ func (t *laneTransport) release(l *clientLane, failed bool) {
 		l.busy = false
 	}
 }
-func (t *laneTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	return t.roundTripInto(r, nil)
+
+type laneExchangeResult struct {
+	response *http.Response
+	data     []byte
+	direct   bool
+	err      error
 }
-func (t *laneTransport) roundTripInto(r *http.Request, buffer []byte) (*http.Response, error) {
+
+func (t *laneTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, _, _, err := t.roundTripData(r, nil)
+	return resp, err
+}
+
+func (t *laneTransport) roundTripData(r *http.Request, buffer []byte) (*http.Response, []byte, bool, error) {
 	t.mu.Lock()
 	builtin := t.builtin[r.URL.String()]
 	t.mu.Unlock()
 	if builtin {
-		return t.base.RoundTrip(r)
+		resp, err := t.base.RoundTrip(r)
+		return resp, nil, false, err
 	}
 	// Session creation/close remain builtin operations, including tombstones.
 	if r.ContentLength < headerSize {
-		return nil, errors.New("invalid bond request")
+		return nil, nil, false, errors.New("invalid bond request")
 	}
 	l, err := t.acquire(r)
 	if err != nil {
-		return nil, err
+		return nil, nil, false, err
 	}
-	done := make(chan laneResponse, 1)
-	go func() { resp, err := l.exchange(r, buffer); done <- laneResponse{resp, err} }()
-	var result laneResponse
+	done := make(chan laneExchangeResult, 1)
+	go func() {
+		resp, data, direct, err := l.exchange(r, buffer)
+		done <- laneExchangeResult{response: resp, data: data, direct: direct, err: err}
+	}()
+	var result laneExchangeResult
 	select {
 	case result = <-done:
 	case <-r.Context().Done():
@@ -300,59 +335,67 @@ func (t *laneTransport) roundTripInto(r *http.Request, buffer []byte) (*http.Res
 		t.builtin[r.URL.String()] = true
 		t.mu.Unlock()
 		if r.GetBody == nil {
-			return nil, errLaneUnsupported
+			return nil, nil, false, errLaneUnsupported
 		}
 		body, err := r.GetBody()
 		if err != nil {
-			return nil, err
+			return nil, nil, false, err
 		}
 		retry := r.Clone(r.Context())
 		retry.Body = body
-		return t.base.RoundTrip(retry)
+		resp, err := t.base.RoundTrip(retry)
+		return resp, nil, false, err
 	}
-	return result.response, result.err
+	return result.response, result.data, result.direct, result.err
 }
-func (l *clientLane) exchange(r *http.Request, buffer []byte) (*http.Response, error) {
+func (l *clientLane) exchange(r *http.Request, buffer []byte) (*http.Response, []byte, bool, error) {
 	if l.reader == nil {
 		// Token is the first field after the operation in the builtin request body.
 		var first [headerSize]byte
 		if _, err := io.ReadFull(r.Body, first[:]); err != nil {
-			return nil, err
+			return nil, nil, false, err
 		}
-		if err := writeFull(l.writer, first[1:33]); err != nil {
-			return nil, err
+		writeErr := writeFull(l.writer, first[1:33])
+		if writeErr != nil {
+			// An early HTTP response (e.g. 503/429/409/404 or non-lane 200)
+			// closes the request pipe before consuming the 32-byte token.
+			// Surface the real response or transport error from l.ready.
+			_ = l.writer.Close()
 		}
 		// Restore the header without retaining caller memory past this exchange.
 		rbody := io.MultiReader(bytes.NewReader(first[:]), r.Body)
 		ready := <-l.ready
 		if ready.err != nil {
-			return nil, ready.err
+			return nil, nil, false, ready.err
 		}
 		if ready.response.ProtoMajor != 2 && ready.response.ProtoMajor != 3 {
-			return nil, errors.New("bond lane requires h2/h3")
+			return nil, nil, false, errors.New("bond lane requires h2/h3")
 		}
 		if ready.response.StatusCode == 200 && ready.response.Header.Get(LaneHeader) != LaneVersion {
-			return nil, errLaneUnsupported
+			return nil, nil, false, errLaneUnsupported
 		}
 		if ready.response.StatusCode != 200 || ready.response.Header.Get(LaneHeader) != LaneVersion {
 			// Preserve terminal authentication/hub statuses; never fall back on TLS errors.
-			return &http.Response{StatusCode: ready.response.StatusCode, ProtoMajor: ready.response.ProtoMajor, Body: http.NoBody, ContentLength: 0}, nil
+			return &http.Response{StatusCode: ready.response.StatusCode, ProtoMajor: ready.response.ProtoMajor, Body: http.NoBody, ContentLength: 0}, nil, true, nil
+		}
+		if writeErr != nil {
+			return nil, nil, false, writeErr
 		}
 		l.reader = ready.response.Body
 		if err := l.send(rbody, r.ContentLength, r.Header.Get("X-Vetroff-Bond-Wait")); err != nil {
-			return nil, err
+			return nil, nil, false, err
 		}
 	} else if err := l.send(r.Body, r.ContentLength, r.Header.Get("X-Vetroff-Bond-Wait")); err != nil {
-		return nil, err
+		return nil, nil, false, err
 	}
 	var header [6]byte
 	if _, err := io.ReadFull(l.reader, header[:]); err != nil {
-		return nil, err
+		return nil, nil, false, err
 	}
 	status := int(binary.BigEndian.Uint16(header[:2]))
 	n := binary.BigEndian.Uint32(header[2:])
 	if status < 200 || status > 599 || n > chunkSize {
-		return nil, errors.New("invalid lane reply")
+		return nil, nil, false, errors.New("invalid lane reply")
 	}
 	data := buffer
 	if cap(data) < int(n) {
@@ -361,9 +404,9 @@ func (l *clientLane) exchange(r *http.Request, buffer []byte) (*http.Response, e
 		data = data[:int(n)]
 	}
 	if _, err := io.ReadFull(l.reader, data); err != nil {
-		return nil, err
+		return nil, nil, false, err
 	}
-	return &http.Response{StatusCode: status, ProtoMajor: 2, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(data)), ContentLength: int64(n)}, nil
+	return &http.Response{StatusCode: status, ProtoMajor: 2, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(data)), ContentLength: int64(n)}, data, true, nil
 }
 func (l *clientLane) send(r io.Reader, n int64, waitHeader string) error {
 	if n < headerSize || n > headerSize+chunkSize {

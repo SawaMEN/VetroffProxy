@@ -115,6 +115,26 @@ class Publication(unittest.TestCase):
         self.assertEqual(self.full_names, [self.assets[1], self.assets[2]])
         self.assertFalse(any('DELETE' in args for args in self.calls))
 
+    def test_rollback_continues_when_one_patch_fails(self):
+        self.fail = 'notes'
+        failed_once = {'done': False}
+        orig_gh = self.gh
+
+        def flaky_gh(*args):
+            if (not failed_once['done'] and len(args) >= 6
+                    and args[:3] == ('api', '--method', 'PATCH')
+                    and '.pending.' in args[5]):
+                failed_once['done'] = True
+                raise RuntimeError('transient rollback error')
+            return orig_gh(*args)
+
+        with patch.object(publisher, 'gh', flaky_gh):
+            with self.assertRaisesRegex(RuntimeError, 'edit failed'):
+                publisher.publish('v0.1.0', NEW, 'replacement', OLD, self.notes, self.root, False)
+        self.assertEqual(OLD, self.sha)
+        # Even though one unpromote failed, tag and non-colliding backup were still restored.
+        self.assertIn(self.full_names[1], self.assets.values())
+
     def test_changed_tag_aborts_before_upload(self):
         self.sha = 'c' * 40
         with self.assertRaisesRegex(ValueError, 'tag changed'):

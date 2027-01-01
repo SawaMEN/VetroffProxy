@@ -60,6 +60,20 @@ public final class NeckoRuntimeHost {
         }
         claimed = true;
         applicationContext = application;
+        if (Build.VERSION.SDK_INT >= 28
+                && Application.getProcessName().equals(
+                        application.getPackageName() + ":vetroff_necko")) {
+            // Set the dedicated-helper marker before GeckoRuntime.create spawns
+            // native threads, avoiding a concurrent POSIX setenv/getenv race.
+            try {
+                String root = application.getFilesDir().getAbsolutePath();
+                if (!root.equals(Os.getenv("VETROFF_FIREVETROFF_ROOT"))) {
+                    Os.setenv("VETROFF_FIREVETROFF_ROOT", root, true);
+                }
+            } catch (ErrnoException | RuntimeException ignored) {
+                // Verified explicitly before dispatching schema-2 transport start.
+            }
+        }
         control.start(application);
     }
 
@@ -141,7 +155,9 @@ public final class NeckoRuntimeHost {
             transportCheckpoint = "identity-marker-setting";
             try {
                 String root = applicationContext.getFilesDir().getAbsolutePath();
-                Os.setenv("VETROFF_FIREVETROFF_ROOT", root, true);
+                if (!root.equals(Os.getenv("VETROFF_FIREVETROFF_ROOT"))) {
+                    Os.setenv("VETROFF_FIREVETROFF_ROOT", root, true);
+                }
                 if (!root.equals(Os.getenv("VETROFF_FIREVETROFF_ROOT"))) {
                     throw new IllegalStateException("Native identity marker unavailable");
                 }

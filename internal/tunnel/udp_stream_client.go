@@ -116,10 +116,17 @@ func (c *Client) handleUDPStream(parent context.Context, control net.Conn, socke
 		return
 	}
 	ctx, cancel := context.WithCancel(parent)
-	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = socket.Close(); _ = control.Close() })
-	defer stop()
+	controlDone := make(chan struct{})
+	defer func() {
+		cancel()
+		_ = socket.Close()
+		_ = control.Close()
+		stop()
+		<-controlDone
+	}()
 	go func() {
+		defer close(controlDone)
 		_, _ = io.Copy(io.Discard, control)
 		cancel()
 	}()

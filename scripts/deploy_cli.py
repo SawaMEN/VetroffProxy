@@ -53,7 +53,12 @@ def target():
 def digest(path):
     regular(path)
     with path.open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
+        if hasattr(hashlib, 'file_digest'):
+            return hashlib.file_digest(stream, 'sha256').hexdigest()
+        h = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1 << 20), b''):
+            h.update(chunk)
+        return h.hexdigest()
 
 
 def sync_directory(path):
@@ -238,10 +243,10 @@ class Deployment:
                 if old_record != record:
                     raise ValueError('existing release differs; refusing to overwrite')
             else:
+                if unified:
+                    atomic_json(self.releases / (expected_sha + '.json'), record)
                 os.rename(package, destination)
                 sync_directory(self.releases)
-            if unified:
-                atomic_json(self.releases / (expected_sha + '.json'), record)
             if state['active'] != expected_sha:
                 atomic_json(self.state_path, {'schema': 1, 'active': expected_sha, 'previous': state['active']})
             return record

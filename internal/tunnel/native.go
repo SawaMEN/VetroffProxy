@@ -386,10 +386,22 @@ func (s *Server) serveWSS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.CloseNow()
-	stop := context.AfterFunc(access.Scope(r.Context()), func() { conn.CloseNow() })
+	outerTLS := r.TLS
+	wsCtx, cancelWS := context.WithCancel(access.Scope(r.Context()))
+	defer cancelWS()
+	stopReq := context.AfterFunc(r.Context(), cancelWS)
+	defer stopReq()
+	stop := context.AfterFunc(wsCtx, func() { conn.CloseNow() })
 	defer stop()
 	inner := &http2.Server{MaxConcurrentStreams: 32, MaxUploadBufferPerConnection: 1 << 20, MaxUploadBufferPerStream: 64 << 10, IdleTimeout: 90 * time.Second}
-	inner.ServeConn(wsSocket(conn), &http2.ServeConnOpts{Context: access.Scope(r.Context()), BaseConfig: &http.Server{MaxHeaderBytes: 32 << 10}, Handler: s})
+	inner.ServeConn(wsSocket(conn), &http2.ServeConnOpts{
+		Context:    withInnerCarrier(wsCtx),
+		BaseConfig: &http.Server{MaxHeaderBytes: 32 << 10},
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.TLS = outerTLS
+			s.ServeHTTP(w, r)
+		}),
+	})
 }
 
 func basicAuth(user, password string) string {
@@ -423,7 +435,7 @@ func newXHTTPWithOuter(mode string, config *tls.Config, auth string, settings xh
 			return nil, err
 		}
 		t.mu.Lock()
-		if (t.draining || generation != t.generation) && t.active == 0 {
+		if generation != t.generation || (t.draining && t.active == 0) {
 			t.mu.Unlock()
 			conn.Close()
 			return nil, net.ErrClosed
@@ -498,19 +510,16 @@ type carrierBody struct {
 }
 
 func (b *carrierBody) Read(p []byte) (int, error) {
-	n, err := b.ReadCloser.Read(p)
-	if err != nil {
-		b.once.Do(b.release)
-	}
-	return n, err
+	return b.ReadCloser.Read(p)
 }
 func (b *carrierBody) Close() error { err := b.ReadCloser.Close(); b.once.Do(b.release); return err }
 func (s *Server) serveXHTTP(w http.ResponseWriter, r *http.Request) {
 	s.xhttpOnce.Do(func() {
 		s.xhttpServer = &xhttp.Server{Settings: s.XHTTPSettings, MaxSessions: s.MaxTunnels, Authorized: s.authorized, Owner: func(r *http.Request) string { return access.Owner(r.Context()) }, Lifetime: func(r *http.Request) context.Context { return access.Scope(r.Context()) }, ServeConn: func(conn net.Conn, outer *http.Request) {
 			defer conn.Close()
+			outerTLS := outer.TLS
 			inner := &http2.Server{MaxConcurrentStreams: 32, MaxUploadBufferPerConnection: 1 << 20, MaxUploadBufferPerStream: 64 << 10, IdleTimeout: 90 * time.Second}
-			inner.ServeConn(conn, &http2.ServeConnOpts{Context: access.Scope(outer.Context()), BaseConfig: &http.Server{MaxHeaderBytes: 32 << 10}, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { r.TLS = outer.TLS; s.ServeHTTP(w, r) })})
+			inner.ServeConn(conn, &http2.ServeConnOpts{Context: withInnerCarrier(access.Scope(outer.Context())), BaseConfig: &http.Server{MaxHeaderBytes: 32 << 10}, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { r.TLS = outerTLS; s.ServeHTTP(w, r) })})
 		}}
 	})
 	s.xhttpServer.ServeHTTP(w, r)

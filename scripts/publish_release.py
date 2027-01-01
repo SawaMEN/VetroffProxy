@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from release_verify import validate_version
 
@@ -65,7 +66,9 @@ def publish(version, commit, source, replace_commit, notes, directory, with_tun=
             raise ValueError('release tag changed or does not match replace_commit')
 
     check_ref()
-    previous = {a['name']: a['id'] for a in release['assets']}
+    initial_assets = json.loads(gh('api', f'{prefix}/releases/{release["id"]}/assets',
+                                   '-X', 'GET', '-F', 'per_page=100'))
+    previous = {a['name']: a['id'] for a in initial_assets}
     if set(previous) not in allowed_previous:
         raise ValueError('unexpected published assets; refusing replacement')
     staged = {}
@@ -80,7 +83,8 @@ def publish(version, commit, source, replace_commit, notes, directory, with_tun=
                 shutil.copyfile(archive, path)
                 paths.append(str(path))
             gh('release', 'upload', version, *paths)
-        assets = json.loads(gh('api', f'{prefix}/releases/{release["id"]}/assets'))
+        assets = json.loads(gh('api', f'{prefix}/releases/{release["id"]}/assets',
+                               '-X', 'GET', '-F', 'per_page=100'))
         staged = {a['name'].split('.pending.')[0]: a['id'] for a in assets
                   if a['name'].endswith('.pending.' + commit)}
         if set(staged) != expected:
@@ -98,14 +102,24 @@ def publish(version, commit, source, replace_commit, notes, directory, with_tun=
         gh('release', 'edit', version, '--target', commit, '--title', f'VetroffProxy {version}',
            '--notes-file', str(notes))
     except Exception:
-        # Keep the old release usable if promotion fails. Cleanup errors remain visible.
+        # Keep the old release usable if promotion fails. Attempt every rollback
+        # step independently so one API error cannot skip restoring backups or tag.
         for name in promoted:
-            gh('api', '--method', 'PATCH', f'{prefix}/releases/assets/{staged[name]}',
-               '-f', 'name=' + name + '.pending.' + commit)
+            try:
+                gh('api', '--method', 'PATCH', f'{prefix}/releases/assets/{staged[name]}',
+                   '-f', 'name=' + name + '.pending.' + commit)
+            except Exception as cleanup_error:
+                print(f'rollback failed to unpromote {name}: {cleanup_error}', file=sys.stderr)
         for name in backups:
-            gh('api', '--method', 'PATCH', f'{prefix}/releases/assets/{previous[name]}', '-f', 'name=' + name)
+            try:
+                gh('api', '--method', 'PATCH', f'{prefix}/releases/assets/{previous[name]}', '-f', 'name=' + name)
+            except Exception as cleanup_error:
+                print(f'rollback failed to restore {name}: {cleanup_error}', file=sys.stderr)
         if moved:
-            gh('api', '--method', 'PATCH', ref_path, '-f', 'sha=' + replace_commit, '-F', 'force=true')
+            try:
+                gh('api', '--method', 'PATCH', ref_path, '-f', 'sha=' + replace_commit, '-F', 'force=true')
+            except Exception as cleanup_error:
+                print(f'rollback failed to restore tag {version}: {cleanup_error}', file=sys.stderr)
         raise
     # Previous binaries survive until both archives, the tag and notes are promoted.
     for asset_id in previous.values():

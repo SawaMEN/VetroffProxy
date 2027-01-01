@@ -26,13 +26,37 @@ import (
 
 type pathState struct {
 	pending                        int
+	uploadPending, downloadPending int
 	latency                        time.Duration
 	retryAt                        time.Time
 	inflightBytes                  int64
+	uploadInflight                 int64
+	downloadInflight               int64
 	uploadBps, downloadBps         float64
 	uploadSamples, downloadSamples uint64
 	lastUpload, lastDownload       time.Time
 }
+
+func (p pathState) dirPending(op byte) int {
+	if op == opWrite && (p.uploadPending > 0 || p.downloadPending > 0) {
+		return p.uploadPending
+	}
+	if op == opRead && (p.uploadPending > 0 || p.downloadPending > 0) {
+		return p.downloadPending
+	}
+	return p.pending
+}
+
+func (p pathState) dirInflight(op byte) int64 {
+	if op == opWrite && (p.uploadInflight > 0 || p.downloadInflight > 0) {
+		return p.uploadInflight
+	}
+	if op == opRead && (p.uploadInflight > 0 || p.downloadInflight > 0) {
+		return p.downloadInflight
+	}
+	return p.inflightBytes
+}
+
 type Client struct {
 	// VAT enables recovery across H3 and H2 on the same trusted hub.
 	VAT                bool
@@ -66,12 +90,28 @@ type Client struct {
 	// DirectOrigin is the verified coordinator origin in smart mode.
 	DirectOrigin string
 	mu           sync.Mutex
+	authUser     string
+	authPass     string
+	authHeader   string
 	qualityEpoch uint64
 	paths        []pathState
 	routeMetrics []multihop.Measurement
 	routeState   multihop.State
 	next         uint64
 	adaptiveNext [2]uint64 // Independent upload/download exploration clocks.
+}
+
+func (c *Client) proxyAuthHeader() string {
+	c.mu.Lock()
+	if c.authHeader != "" && c.authUser == c.Username && c.authPass == c.Password {
+		h := c.authHeader
+		c.mu.Unlock()
+		return h
+	}
+	h := "Basic " + base64.StdEncoding.EncodeToString([]byte(c.Username+":"+c.Password))
+	c.authUser, c.authPass, c.authHeader = c.Username, c.Password, h
+	c.mu.Unlock()
+	return h
 }
 
 func (c *Client) reserveForClass(tried []bool, op byte, payloadBytes int, priority trafficClass) (int, func(time.Duration, bool, int)) {
@@ -100,7 +140,13 @@ func (c *Client) reserveForClass(tried []bool, op byte, payloadBytes int, priori
 			selected = c.pickAdaptive(tried, op, payloadBytes, now)
 		}
 	} else if c.RouteMode == "smart" {
-		candidates := make([]multihop.Candidate, len(tried))
+		var candStorage [8]multihop.Candidate
+		var candidates []multihop.Candidate
+		if len(tried) <= len(candStorage) {
+			candidates = candStorage[:len(tried)]
+		} else {
+			candidates = make([]multihop.Candidate, len(tried))
+		}
 		for i := range tried {
 			origin := bondOrigin(c.Endpoints[i])
 			candidates[i] = multihop.Candidate{
@@ -138,6 +184,11 @@ func (c *Client) reserveForClass(tried []bool, op byte, payloadBytes int, priori
 		}
 	}
 	c.paths[selected].pending++
+	if op == opWrite {
+		c.paths[selected].uploadPending++
+	} else if op == opRead {
+		c.paths[selected].downloadPending++
+	}
 	reservedBytes := 0
 	if c.Adaptive && (op == opWrite || op == opRead) {
 		reservedBytes = payloadBytes
@@ -145,6 +196,11 @@ func (c *Client) reserveForClass(tried []bool, op byte, payloadBytes int, priori
 			reservedBytes = chunkSize // reserve expected response size
 		}
 		c.paths[selected].inflightBytes += int64(reservedBytes)
+		if op == opWrite {
+			c.paths[selected].uploadInflight += int64(reservedBytes)
+		} else {
+			c.paths[selected].downloadInflight += int64(reservedBytes)
+		}
 	}
 	c.mu.Unlock()
 	var once sync.Once
@@ -154,8 +210,18 @@ func (c *Client) reserveForClass(tried []bool, op byte, payloadBytes int, priori
 			defer c.mu.Unlock()
 			p := &c.paths[selected]
 			p.pending--
+			if op == opWrite {
+				p.uploadPending--
+			} else if op == opRead {
+				p.downloadPending--
+			}
 			if reservedBytes > 0 {
 				p.inflightBytes -= int64(reservedBytes)
+				if op == opWrite {
+					p.uploadInflight -= int64(reservedBytes)
+				} else {
+					p.downloadInflight -= int64(reservedBytes)
+				}
 			}
 			// Old-network replies must not reintroduce stale route quality or
 			// cooldowns after NotifyNetworkChange reset the estimator.
@@ -232,12 +298,19 @@ func (c *Client) requestVia(ctx context.Context, transport http.RoundTripper, to
 }
 
 func (c *Client) requestViaClass(ctx context.Context, transport http.RoundTripper, token []byte, hub string, op byte, seq, ack uint64, payload, responseBuffer []byte, priority trafficClass) (block, error) {
-	frame := make([]byte, headerSize)
-	frame[0] = op
-	copy(frame[1:33], token)
-	binary.BigEndian.PutUint64(frame[33:41], seq)
-	binary.BigEndian.PutUint64(frame[41:49], ack)
-	tried := make([]bool, len(c.Endpoints))
+	var header [headerSize]byte
+	header[0] = op
+	copy(header[1:33], token)
+	binary.BigEndian.PutUint64(header[33:41], seq)
+	binary.BigEndian.PutUint64(header[41:49], ack)
+	var triedStorage [8]bool
+	var tried []bool
+	if len(c.Endpoints) <= len(triedStorage) {
+		tried = triedStorage[:len(c.Endpoints)]
+	} else {
+		tried = make([]bool, len(c.Endpoints))
+	}
+	authHeader := c.proxyAuthHeader()
 	var last error
 	// Hub records are idempotent within a bound session. A transient failure on
 	// every entry must not immediately discard the destination socket. Allow
@@ -262,7 +335,8 @@ func (c *Client) requestViaClass(ctx context.Context, transport http.RoundTrippe
 		attempt, cancel := context.WithTimeout(ctx, timeout)
 		endpoint := *c.Endpoints[index]
 		endpoint.Path = Path
-		frames := &frameSet{header: frame, payload: payload}
+		frames := &frameSet{headerBuf: header, payload: payload}
+		frames.header = frames.headerBuf[:]
 		body, _ := frames.body()
 		var route *vatAttempt
 		if c.VAT {
@@ -281,7 +355,7 @@ func (c *Client) requestViaClass(ctx context.Context, transport http.RoundTrippe
 		}
 		req.ContentLength = int64(headerSize + len(payload))
 		req.GetBody = frames.body
-		req.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(c.Username+":"+c.Password)))
+		req.Header.Set("Proxy-Authorization", authHeader)
 		req.Header.Set("Content-Type", "application/octet-stream")
 		if hub != "" {
 			req.Header.Set("X-Vetroff-Bond-Hub", hub)
@@ -289,8 +363,10 @@ func (c *Client) requestViaClass(ctx context.Context, transport http.RoundTrippe
 		req.Header.Set("X-Vetroff-Bond-Wait", min(timeout/3, time.Second).String())
 		started := time.Now()
 		var resp *http.Response
+		var directData []byte
+		var direct bool
 		if lanes, ok := transport.(*laneTransport); ok {
-			resp, err = lanes.roundTripInto(req, responseBuffer)
+			resp, directData, direct, err = lanes.roundTripData(req, responseBuffer)
 		} else {
 			resp, err = transport.RoundTrip(req)
 		}
@@ -300,6 +376,11 @@ func (c *Client) requestViaClass(ctx context.Context, transport http.RoundTrippe
 			status = resp.StatusCode
 			if resp.ProtoMajor != 2 && resp.ProtoMajor != 3 {
 				err = errors.New(i18n.Text("bond requires HTTP/2 or HTTP/3"))
+			} else if direct {
+				data = directData
+				if len(data) > chunkSize {
+					err = errors.New(i18n.Text("oversized bond response"))
+				}
 			} else {
 				data, err = readBoundedInto(resp.Body, resp.ContentLength, chunkSize, responseBuffer)
 				if len(data) > chunkSize {
@@ -349,7 +430,7 @@ func (c *Client) requestViaClass(ctx context.Context, transport http.RoundTrippe
 			}
 			c.finishVAT(route, ctx.Err() == nil && err != nil && retry, err == nil && !badStatus, time.Now())
 		}
-		invalidReply := (c.VAT || c.RouteMode == "smart") && err == nil && badStatus
+		invalidReply := err == nil && badStatus
 		if invalidReply {
 			measured = 0
 		}

@@ -75,23 +75,39 @@ func addressBytes(address string) ([]byte, error) {
 	return b, nil
 }
 
-func readAddress(r io.Reader) (netip.AddrPort, error) {
+func readAddress(r io.Reader, allowDomain bool) (netip.AddrPort, error) {
 	var atyp [1]byte
 	if _, err := io.ReadFull(r, atyp[:]); err != nil {
 		return netip.AddrPort{}, err
 	}
-	n := 16
-	if atyp[0] == 1 {
-		n = 4
-	} else if atyp[0] != 4 {
+	switch atyp[0] {
+	case 1, 4:
+		n := 16
+		if atyp[0] == 1 {
+			n = 4
+		}
+		var b [18]byte
+		if _, err := io.ReadFull(r, b[:n+2]); err != nil {
+			return netip.AddrPort{}, err
+		}
+		ip, _ := netip.AddrFromSlice(b[:n])
+		return netip.AddrPortFrom(ip.Unmap(), uint16(b[n])<<8|uint16(b[n+1])), nil
+	case 3:
+		if !allowDomain {
+			return netip.AddrPort{}, errProxy
+		}
+		var length [1]byte
+		if _, err := io.ReadFull(r, length[:]); err != nil {
+			return netip.AddrPort{}, err
+		}
+		var skip [257]byte
+		if _, err := io.ReadFull(r, skip[:int(length[0])+2]); err != nil {
+			return netip.AddrPort{}, err
+		}
+		return netip.AddrPort{}, nil
+	default:
 		return netip.AddrPort{}, errProxy
 	}
-	b := make([]byte, n+2)
-	if _, err := io.ReadFull(r, b); err != nil {
-		return netip.AddrPort{}, err
-	}
-	ip, _ := netip.AddrFromSlice(b[:n])
-	return netip.AddrPortFrom(ip.Unmap(), uint16(b[n])<<8|uint16(b[n+1])), nil
 }
 
 func writeAll(c net.Conn, b []byte) error {
@@ -175,7 +191,7 @@ func (p *Proxy) DialContext(ctx context.Context, network, address string) (net.C
 	if _, err = io.ReadFull(c, header[:]); err != nil || header != [3]byte{5, 0, 0} {
 		return nil, errProxy
 	}
-	bound, err := readAddress(c)
+	bound, err := readAddress(c, network == "tcp")
 	if err != nil {
 		return nil, errProxy
 	}
@@ -192,15 +208,22 @@ func (p *Proxy) DialContext(ctx context.Context, network, address string) (net.C
 		success = true
 		return c, nil
 	}
-	if bound.Addr().IsUnspecified() {
-		host, _, _ := net.SplitHostPort(c.RemoteAddr().String())
-		ip, e := netip.ParseAddr(host)
-		if e != nil {
-			return nil, errProxy
-		}
-		bound = netip.AddrPortFrom(ip.Unmap(), bound.Port())
+	proxyHost, _, err := net.SplitHostPort(c.RemoteAddr().String())
+	if err != nil {
+		return nil, errProxy
 	}
-	if bound.Port() == 0 || bound.Addr().IsMulticast() {
+	proxyIP, err := netip.ParseAddr(proxyHost)
+	if err != nil {
+		return nil, errProxy
+	}
+	proxyIP = proxyIP.Unmap()
+	if bound.Addr().IsUnspecified() {
+		bound = netip.AddrPortFrom(proxyIP, bound.Port())
+	}
+	// Never let a remote SOCKS5 proxy pivot UDP traffic to an arbitrary host
+	// (e.g. loopback or link-local metadata endpoints): BND.ADDR must stay on
+	// the configured proxy's IP address.
+	if bound.Port() == 0 || bound.Addr().IsMulticast() || bound.Addr().Unmap() != proxyIP {
 		return nil, errProxy
 	}
 	udp, err := net.DialUDP("udp", nil, net.UDPAddrFromAddrPort(bound))
@@ -228,11 +251,35 @@ func (c *udpConn) Close() error {
 	return err
 }
 func (c *udpConn) RemoteAddr() net.Addr { return net.UDPAddrFromAddrPort(c.target) }
+
+const udpSmallBufferSize = 2048
+
+var udpSmallBuffers = sync.Pool{New: func() any { return new([udpSmallBufferSize]byte) }}
+var udpReadBuffers = sync.Pool{New: func() any { return new([65535]byte) }}
+
 func (c *udpConn) Write(b []byte) (int, error) {
-	if len(b)+len(c.header) > 65507 {
+	total := len(c.header) + len(b)
+	if total > 65507 {
 		return 0, errors.New("SOCKS5 UDP datagram too large")
 	}
-	packet := append(append(make([]byte, 0, len(c.header)+len(b)), c.header...), b...)
+	var packet []byte
+	if total <= udpSmallBufferSize {
+		buf := udpSmallBuffers.Get().(*[udpSmallBufferSize]byte)
+		defer func() {
+			clear(buf[:total])
+			udpSmallBuffers.Put(buf)
+		}()
+		packet = buf[:total]
+	} else {
+		buf := udpReadBuffers.Get().(*[65535]byte)
+		defer func() {
+			clear(buf[:total])
+			udpReadBuffers.Put(buf)
+		}()
+		packet = buf[:total]
+	}
+	copy(packet, c.header)
+	copy(packet[len(c.header):], b)
 	n, err := c.UDPConn.Write(packet)
 	if err != nil {
 		return 0, err
@@ -243,12 +290,25 @@ func (c *udpConn) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-var udpReadBuffers = sync.Pool{New: func() any { return new([65535]byte) }}
-
 func (c *udpConn) Read(b []byte) (int, error) {
-	buffer := udpReadBuffers.Get().(*[65535]byte)
-	defer udpReadBuffers.Put(buffer)
-	packet := buffer[:]
+	// Keep blocked idle UDP flows from pinning 64 KiB each when callers use
+	// bounded datagram buffers (typically <= 1232 bytes).
+	var packet []byte
+	if len(b)+22 <= udpSmallBufferSize {
+		buf := udpSmallBuffers.Get().(*[udpSmallBufferSize]byte)
+		defer func() {
+			clear(buf[:])
+			udpSmallBuffers.Put(buf)
+		}()
+		packet = buf[:]
+	} else {
+		buf := udpReadBuffers.Get().(*[65535]byte)
+		defer func() {
+			clear(buf[:])
+			udpReadBuffers.Put(buf)
+		}()
+		packet = buf[:]
+	}
 	for {
 		n, err := c.UDPConn.Read(packet)
 		if err != nil {

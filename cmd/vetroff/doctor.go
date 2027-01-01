@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -192,7 +194,13 @@ func runDoctor(ctx context.Context, o doctorOptions, lookup func(context.Context
 	if c.Transport == "vat" {
 		fallback = "h2"
 	}
-	plan, err := transportengine.Resolve(transportengine.Config{TCPCongestion: o.tcpCC, QUICCongestion: o.quicCC, Engine: o.engine, Transport: c.Transport, TLSBackend: c.TLSBackend, H3Fallback: fallback, Reality: c.Reality, BrowserProfile: c.BrowserProfile,
+	neckoBundle := ""
+	if o.engine == "necko" {
+		if exe, exeErr := os.Executable(); exeErr == nil {
+			neckoBundle = filepath.Dir(exe)
+		}
+	}
+	plan, err := transportengine.Resolve(transportengine.Config{TCPCongestion: o.tcpCC, QUICCongestion: o.quicCC, Engine: o.engine, Transport: c.Transport, TLSBackend: c.TLSBackend, H3Fallback: fallback, Reality: c.Reality, BrowserProfile: c.BrowserProfile, NeckoBundle: neckoBundle,
 		AutoNeckoExcluded: (c.ProtocolPolicy == contract.ProtocolStrict || c.Padding || c.AdaptivePadding) && !transportengine.NativeHTTPHeaders(c.Transport)})
 	var client *tunnel.Client
 	if err == nil {

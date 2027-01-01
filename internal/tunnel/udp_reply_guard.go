@@ -28,8 +28,13 @@ type udpReplyGuard struct {
 func (g *udpReplyGuard) remember(request udpproto.Packet) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	for _, existing := range g.requests {
+	for i, existing := range g.requests {
 		if existing.host == request.Host && existing.port == request.Port {
+			// Refresh recency (LRU) so actively used long-lived flows are not evicted.
+			if i != len(g.requests)-1 {
+				copy(g.requests[i:], g.requests[i+1:])
+				g.requests[len(g.requests)-1] = existing
+			}
 			return
 		}
 	}

@@ -48,7 +48,7 @@ func operations(index, mtu int, plan routing.Plan, run scriptRunner) []routing.O
 		if family == "IPv6" {
 			addr, bits = routing.IPv6Address, 64
 		}
-		ops = append(ops, operation(fmt.Sprintf("Set-NetIPInterface -InterfaceIndex %d -AddressFamily %s -NlMtuBytes %d -PolicyStore ActiveStore", index, family, mtu), ""))
+		ops = append(ops, operation(fmt.Sprintf("Set-NetIPInterface -InterfaceIndex %d -AddressFamily %s -NlMtuBytes %d -InterfaceMetric 1 -PolicyStore ActiveStore", index, family, mtu), ""))
 		ops = append(ops, operation(
 			fmt.Sprintf("New-NetIPAddress -InterfaceIndex %d -IPAddress '%s' -PrefixLength %d -PolicyStore ActiveStore | Out-Null", index, addr, bits),
 			fmt.Sprintf("Remove-NetIPAddress -InterfaceIndex %d -IPAddress '%s' -PolicyStore ActiveStore -Confirm:$false", index, addr)))

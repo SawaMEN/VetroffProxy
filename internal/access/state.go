@@ -65,22 +65,28 @@ func ReadUsage(path string) (map[string]int64, error) {
 	return l.Charged, nil
 }
 func (c *Controller) persist() error {
-	if c.statePath == "" {
+	c.mu.Lock()
+	statePath := c.statePath
+	if statePath == "" {
+		c.mu.Unlock()
 		return nil
 	}
 	l := ledger{Version: 1, Charged: make(map[string]int64, len(c.accounts))}
 	for id, a := range c.accounts {
-		l.Charged[id] = a.charged
+		l.Charged[id] = a.charged + a.pending
 	}
+	c.mu.Unlock()
 	data, err := json.Marshal(l)
 	if err != nil {
 		return ErrState
 	}
-	if atomicWrite(c.statePath, data) != nil {
+	if atomicWrite(statePath, data) != nil {
+		c.mu.Lock()
 		c.failed = true
 		for _, g := range c.users {
 			g.cancel()
 		}
+		c.mu.Unlock()
 		return ErrState
 	}
 	return nil

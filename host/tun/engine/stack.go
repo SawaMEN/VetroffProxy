@@ -8,10 +8,12 @@ import (
 	"log"
 	"net"
 	"net/netip"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	vetroff "github.com/SawaMEN/VetroffProxy"
+	"github.com/SawaMEN/VetroffProxy/internal/udpproto"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
 	"gvisor.dev/gvisor/pkg/tcpip/header"
@@ -24,17 +26,29 @@ import (
 )
 
 const (
-	nicID     tcpip.NICID = 1
-	flowLimit             = 256
-	idleUDP               = 30 * time.Second
+	nicID         tcpip.NICID = 1
+	flowLimit                 = 256
+	idleUDP                   = 30 * time.Second
+	halfCloseIdle             = 60 * time.Second
 )
+
+var ipv4Broadcast = netip.AddrFrom4([4]byte{255, 255, 255, 255})
+
+var relayCopyBuffers = sync.Pool{
+	New: func() any { return new([32 << 10]byte) },
+}
 
 func destination(id stack.TransportEndpointID) (netip.AddrPort, bool) {
 	ip, ok := netip.AddrFromSlice(id.LocalAddress.AsSlice())
-	if !ok || id.LocalPort == 0 || ip.IsUnspecified() || ip.IsMulticast() {
+	if !ok || id.LocalPort == 0 {
 		return netip.AddrPort{}, false
 	}
-	return netip.AddrPortFrom(ip.Unmap(), id.LocalPort), true
+	ip = ip.Unmap()
+	if ip.IsUnspecified() || ip.IsMulticast() || ip.IsLoopback() ||
+		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip == ipv4Broadcast {
+		return netip.AddrPort{}, false
+	}
+	return netip.AddrPortFrom(ip, id.LocalPort), true
 }
 
 func take(slots chan struct{}) bool {
@@ -56,13 +70,20 @@ func relayTCP(ctx context.Context, local, remote net.Conn, traffic flowTraffic) 
 	defer local.Close()
 	defer remote.Close()
 	copyHalf := func(dst, src net.Conn, tx bool) {
-		if _, err := io.Copy(traffic.writer(dst, tx), src); err != nil {
+		buf := relayCopyBuffers.Get().(*[32 << 10]byte)
+		_, err := io.CopyBuffer(traffic.writer(dst, tx), src, buf[:])
+		clear(buf[:])
+		relayCopyBuffers.Put(buf)
+		if err != nil {
 			local.Close()
 			remote.Close()
 			return
 		}
 		if w, ok := dst.(interface{ CloseWrite() error }); ok {
 			if err := w.CloseWrite(); err == nil {
+				// Bound abandoned half-closed TCP flows so they cannot pin a
+				// flow slot forever if the peer never finishes the reverse half.
+				_ = dst.SetReadDeadline(time.Now().Add(halfCloseIdle))
 				return
 			}
 		}
@@ -127,9 +148,20 @@ func relayUDP(ctx context.Context, local *gonet.UDPConn, client Backend, dst net
 		remote.Close()
 		<-done
 	}()
-	buf := make([]byte, vetroff.MaxUDPDatagram+1)
+	// MaxUDPDatagram includes the SOCKS5 UDP address header (10B IPv4, 22B IPv6).
+	// Drop oversized individual payloads without tearing down the live UDP flow.
+	headerSize := 10
+	if dst.Addr().Is6() {
+		headerSize = 22
+	}
+	maxPayload := vetroff.MaxUDPDatagram - headerSize
+	buf := make([]byte, maxPayload+1)
 	for {
-		local.SetReadDeadline(time.Now().Add(time.Second))
+		deadline := time.Unix(0, last.Load()).Add(idleUDP)
+		if time.Until(deadline) <= 0 {
+			return
+		}
+		local.SetReadDeadline(deadline)
 		n, err := local.Read(buf)
 		if err != nil {
 			if ne, ok := err.(net.Error); ok && ne.Timeout() && ctx.Err() == nil && time.Since(time.Unix(0, last.Load())) < idleUDP {
@@ -137,7 +169,7 @@ func relayUDP(ctx context.Context, local *gonet.UDPConn, client Backend, dst net
 			}
 			return
 		}
-		if n > vetroff.MaxUDPDatagram {
+		if n > maxPayload {
 			continue
 		}
 		last.Store(time.Now().UnixNano())
@@ -145,6 +177,9 @@ func relayUDP(ctx context.Context, local *gonet.UDPConn, client Backend, dst net
 		err = remote.Send(sendCtx, vetroff.Datagram{Address: dst.String(), Payload: buf[:n]})
 		stopSend()
 		if err != nil {
+			if errors.Is(err, udpproto.ErrPacket) {
+				continue
+			}
 			if traffic.udpEvents != nil && ctx.Err() == nil {
 				traffic.udpEvents.sendFailed.Add(1)
 			}
@@ -155,6 +190,10 @@ func relayUDP(ctx context.Context, local *gonet.UDPConn, client Backend, dst net
 }
 
 func configureStack(s *stack.Stack, ep stack.LinkEndpoint) error {
+	sack := tcpip.TCPSACKEnabled(true)
+	if err := s.SetTransportProtocolOption(tcp.ProtocolNumber, &sack); err != nil {
+		return fmt.Errorf("enable TCP SACK: %s", err)
+	}
 	if err := s.CreateNIC(nicID, ep); err != nil {
 		return fmt.Errorf("create NIC: %s", err)
 	}
@@ -180,11 +219,13 @@ func serveLink(parent context.Context, ep stack.LinkEndpoint, client Backend, en
 		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol, ipv6.NewProtocol},
 		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol},
 	})
+	var flows sync.WaitGroup
 	defer func() {
 		cancel()
 		client.Close()
 		s.Close()
 		s.Wait()
+		flows.Wait()
 	}()
 	slots := make(chan struct{}, flowLimit)
 	tcpForward := tcp.NewForwarder(s, 0, flowLimit, func(r *tcp.ForwarderRequest) {
@@ -193,14 +234,17 @@ func serveLink(parent context.Context, ep stack.LinkEndpoint, client Backend, en
 			r.Complete(true)
 			return
 		}
+		var queue waiter.Queue
+		e, err := r.CreateEndpoint(&queue)
+		r.Complete(err != nil)
+		if err != nil {
+			<-slots
+			return
+		}
+		flows.Add(1)
 		go func() {
+			defer flows.Done()
 			defer func() { <-slots }()
-			var queue waiter.Queue
-			e, err := r.CreateEndpoint(&queue)
-			r.Complete(err != nil)
-			if err != nil {
-				return
-			}
 			local := gonet.NewTCPConn(&queue, e)
 			defer local.Close()
 			dialCtx, stop := context.WithTimeout(ctx, 15*time.Second)
@@ -232,7 +276,9 @@ func serveLink(parent context.Context, ep stack.LinkEndpoint, client Backend, en
 				}
 				return false
 			}
+			flows.Add(1)
 			go func() {
+				defer flows.Done()
 				defer func() { <-slots }()
 				relayUDP(ctx, gonet.NewUDPConn(&queue, e), client, dns.target(dst), traffic.flow(dst, true))
 			}()

@@ -8,7 +8,14 @@ def write_exclusive(path: Path, content: str, mode: int) -> None:
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
     fd = os.open(path, flags, mode)
+    try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, mode)
+    except Exception:
+        os.close(fd)
+        raise
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
         stream.write(content)
-    path.chmod(mode)
+    if not hasattr(os, "fchmod"):
+        path.chmod(mode)
 

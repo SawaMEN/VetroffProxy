@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -20,7 +21,12 @@ const Path = "/.well-known/vetroff-bond-v1"
 const chunkSize = 32 << 10
 const window = 8
 const lifetime = 2 * time.Minute
+const tombstoneGrace = 45 * time.Second
+const maxOwnerTombstones = 1024
 const headerSize = 49 // operation, 32-byte token, sequence, cumulative download ACK
+
+var hubReplyBuffers = sync.Pool{New: func() any { return new([chunkSize]byte) }}
+
 const (
 	opOpen byte = iota
 	opWrite
@@ -61,27 +67,41 @@ type session struct {
 	idle                      *time.Timer
 	stopOwner                 func() bool
 	target                    string
+	owner                     string
 	mode                      Mode
 	conn                      net.Conn
 	err                       error
-	closed                    bool
-	touched                   time.Time
+	closed                    atomic.Bool
+	writeClosed               bool
+	hasFin                    bool
+	finSeq                    uint64
+	touched                   atomic.Int64
+	tombstoneUntil            atomic.Int64
 	nextUp, nextDown, ackDown uint64
 	up, down                  map[uint64]block
 	receiveBuffers            [window][]byte
-	lanes                     map[io.ReadCloser]struct{}
+	lanes                     map[io.ReadCloser]func()
 }
 
 func (s *session) signal() { close(s.changed); s.changed = make(chan struct{}) }
 func (s *session) stop(err error) {
 	s.mu.Lock()
-	if !s.closed {
-		s.closed = true
+	var laneClosers []func()
+	if !s.closed.Load() {
+		s.closed.Store(true)
 		if s.stopOwner != nil {
 			s.stopOwner()
 		}
-		for body := range s.lanes {
-			body.Close()
+		if len(s.lanes) > 0 {
+			laneClosers = make([]func(), 0, len(s.lanes))
+			for body, closer := range s.lanes {
+				if closer != nil {
+					laneClosers = append(laneClosers, closer)
+				} else {
+					body := body
+					laneClosers = append(laneClosers, func() { _ = body.Close() })
+				}
+			}
 		}
 		s.up = nil
 		s.down = nil
@@ -96,6 +116,9 @@ func (s *session) stop(err error) {
 		s.signal()
 	}
 	s.mu.Unlock()
+	for _, closer := range laneClosers {
+		closer()
+	}
 }
 
 type Hub struct {
@@ -122,12 +145,33 @@ func validToken(token []byte, now time.Time) bool {
 func (h *Hub) get(ctx context.Context, token []byte, target string) (*session, error) {
 	return h.getMode(ctx, token, target, Plain)
 }
+func (h *Hub) sweepLocked(now time.Time) []*session {
+	nowUnix := now.UnixNano()
+	var expired []*session
+	for k, s := range h.sessions {
+		if s.closed.Load() {
+			if nowUnix > s.tombstoneUntil.Load() {
+				delete(h.sessions, k)
+			}
+			continue
+		}
+		if nowUnix-s.touched.Load() > int64(lifetime) {
+			expired = append(expired, s)
+			delete(h.sessions, k)
+		}
+	}
+	h.lastSweep = now
+	return expired
+}
+
 func (h *Hub) getMode(ctx context.Context, token []byte, target string, mode Mode) (*session, error) {
 	opening := target != "" || mode != Plain
 	now := time.Now()
+	owner := ""
 	key := hex.EncodeToString(token)
 	if h.Owner != nil {
-		key = h.Owner(ctx) + ":" + key
+		owner = h.Owner(ctx)
+		key = owner + ":" + key
 	}
 	h.mu.Lock()
 	if h.closed {
@@ -137,23 +181,19 @@ func (h *Hub) getMode(ctx context.Context, token []byte, target string, mode Mod
 	if h.sessions == nil {
 		h.sessions = make(map[string]*session)
 	}
-	// Lazy cleanup has no background timer and retains closed-session tombstones.
+	var expired []*session
+	// Lazy cleanup has no background timer and retains closed-session tombstones
+	// only until their open token replay window expires.
 	if now.Sub(h.lastSweep) > 5*time.Second {
-		h.lastSweep = now
-		for k, s := range h.sessions {
-			s.mu.Lock()
-			stale := now.Sub(s.touched) > lifetime
-			s.mu.Unlock()
-			if stale {
-				s.stop(net.ErrClosed)
-				delete(h.sessions, k)
-			}
-		}
+		expired = h.sweepLocked(now)
 	}
 
 	s := h.sessions[key]
 	if s != nil {
 		h.mu.Unlock()
+		for _, old := range expired {
+			old.stop(net.ErrClosed)
+		}
 		if opening && (s.target != target || s.mode != mode) {
 			return nil, errors.New("session target mismatch")
 		}
@@ -166,25 +206,46 @@ func (h *Hub) getMode(ctx context.Context, token []byte, target string, mode Mod
 	}
 	if !opening || !validToken(token, now) {
 		h.mu.Unlock()
+		for _, old := range expired {
+			old.stop(net.ErrClosed)
+		}
 		return nil, errors.New("unknown or expired session")
 	}
 	maxSessions := h.MaxSessions
 	if maxSessions <= 0 {
 		maxSessions = 256
 	}
-	active := 0
-	for _, existing := range h.sessions {
-		existing.mu.Lock()
-		if !existing.closed {
-			active++
+	countSessions := func() (active, ownerTombstones int) {
+		for _, existing := range h.sessions {
+			if !existing.closed.Load() {
+				active++
+			} else if owner != "" && existing.owner == owner {
+				ownerTombstones++
+			}
 		}
-		existing.mu.Unlock()
+		return active, ownerTombstones
 	}
-	if active >= maxSessions || len(h.sessions) >= 4096 {
-		h.mu.Unlock()
-		return nil, errors.New("session capacity reached")
+	active, ownerTombstones := countSessions()
+	if active >= maxSessions || len(h.sessions) >= 4096 || (owner != "" && ownerTombstones >= maxOwnerTombstones) {
+		// Sweep on demand before failing closed at capacity.
+		expired = append(expired, h.sweepLocked(now)...)
+		active, ownerTombstones = countSessions()
+		if active >= maxSessions || len(h.sessions) >= 4096 || (owner != "" && ownerTombstones >= maxOwnerTombstones) {
+			h.mu.Unlock()
+			for _, old := range expired {
+				old.stop(net.ErrClosed)
+			}
+			return nil, errors.New("session capacity reached")
+		}
 	}
-	s = &session{mode: mode, target: target, changed: make(chan struct{}), ready: make(chan struct{}), touched: now, up: make(map[uint64]block), down: make(map[uint64]block)}
+	created := time.Unix(int64(binary.BigEndian.Uint64(token[:8])), 0)
+	tombstone := created.Add(tombstoneGrace)
+	if minTomb := now.Add(5 * time.Second); tombstone.Before(minTomb) {
+		tombstone = minTomb
+	}
+	s = &session{mode: mode, target: target, owner: owner, changed: make(chan struct{}), ready: make(chan struct{}), up: make(map[uint64]block), down: make(map[uint64]block)}
+	s.touched.Store(now.UnixNano())
+	s.tombstoneUntil.Store(tombstone.UnixNano())
 	s.idle = time.AfterFunc(lifetime, func() { s.stop(context.DeadlineExceeded) })
 	sessionCtx := context.Background()
 	if h.SessionContext != nil {
@@ -192,7 +253,7 @@ func (h *Hub) getMode(ctx context.Context, token []byte, target string, mode Mod
 	}
 	stopOwner := context.AfterFunc(sessionCtx, func() { s.stop(context.Canceled) })
 	s.mu.Lock()
-	if s.closed {
+	if s.closed.Load() {
 		stopOwner()
 	} else {
 		s.stopOwner = stopOwner
@@ -200,6 +261,9 @@ func (h *Hub) getMode(ctx context.Context, token []byte, target string, mode Mod
 	s.mu.Unlock()
 	h.sessions[key] = s
 	h.mu.Unlock()
+	for _, old := range expired {
+		old.stop(net.ErrClosed)
+	}
 	// Dial belongs to the session, not the first HTTP attempt; losing that attempt
 	// cannot create a second destination connection on a retry through another node.
 	go func() {
@@ -213,7 +277,7 @@ func (h *Hub) getMode(ctx context.Context, token []byte, target string, mode Mod
 			conn, err = h.DialExtended(dialCtx, sessionCtx, target, mode)
 		}
 		s.mu.Lock()
-		if s.closed {
+		if s.closed.Load() {
 			if conn != nil {
 				conn.Close()
 			}
@@ -221,8 +285,8 @@ func (h *Hub) getMode(ctx context.Context, token []byte, target string, mode Mod
 		}
 		s.conn = conn
 		s.err = err
-		s.closed = err != nil
 		if err != nil {
+			s.closed.Store(true)
 			if s.stopOwner != nil {
 				s.stopOwner()
 			}
@@ -280,6 +344,14 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Hub) serveFrame(w http.ResponseWriter, r *http.Request, body []byte) {
+	wait := time.Second
+	if requested, err := time.ParseDuration(r.Header.Get("X-Vetroff-Bond-Wait")); err == nil {
+		wait = max(20*time.Millisecond, min(time.Second, requested))
+	}
+	h.serveFrameWait(w, r, body, wait)
+}
+
+func (h *Hub) serveFrameWait(w http.ResponseWriter, r *http.Request, body []byte, wait time.Duration) {
 	expected := r.Header.Get("X-Vetroff-Bond-Hub")
 	op, token := body[0], body[1:33]
 	seq := binary.BigEndian.Uint64(body[33:41])
@@ -320,21 +392,18 @@ func (h *Hub) serveFrame(w http.ResponseWriter, r *http.Request, body []byte) {
 		return
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.touched = time.Now()
-	if s.idle != nil && !s.closed {
-		s.idle.Reset(lifetime)
-	}
-	if s.closed {
+	if s.closed.Load() {
+		s.mu.Unlock()
 		http.Error(w, "session closed", 410)
 		return
 	}
-	wait := time.Second
-	if requested, err := time.ParseDuration(r.Header.Get("X-Vetroff-Bond-Wait")); err == nil {
-		wait = max(20*time.Millisecond, min(time.Second, requested))
+	s.touched.Store(time.Now().UnixNano())
+	if s.idle != nil {
+		s.idle.Reset(lifetime)
 	}
 	switch op {
 	case opOpen:
+		s.mu.Unlock()
 		w.Header().Set(LaneHeader, LaneVersion)
 		w.WriteHeader(200)
 		if mode == Plain {
@@ -347,20 +416,37 @@ func (h *Hub) serveFrame(w http.ResponseWriter, r *http.Request, body []byte) {
 		}
 	case opWrite, opFin:
 		if seq < s.nextUp {
+			s.mu.Unlock()
 			w.WriteHeader(200)
 			return
 		} // Already delivered: never write twice.
+		if s.writeClosed || (s.hasFin && seq > s.finSeq) {
+			s.mu.Unlock()
+			http.Error(w, "session write closed", 409)
+			return
+		}
 		if seq-s.nextUp >= window {
+			s.mu.Unlock()
 			http.Error(w, "send window full", 429)
 			return
 		}
 		value := block{data: payload, eof: op == opFin}
 		if previous, ok := s.up[seq]; ok {
 			if previous.eof != value.eof || !bytes.Equal(previous.data, value.data) {
+				s.mu.Unlock()
 				http.Error(w, "conflicting duplicate", 409)
 				return
 			}
 		} else {
+			if op == opFin {
+				if s.hasFin && s.finSeq != seq {
+					s.mu.Unlock()
+					http.Error(w, "conflicting duplicate", 409)
+					return
+				}
+				s.hasFin = true
+				s.finSeq = seq
+			}
 			s.up[seq] = value
 			s.signal()
 		}
@@ -369,8 +455,14 @@ func (h *Hub) serveFrame(w http.ResponseWriter, r *http.Request, body []byte) {
 		timer := time.NewTimer(wait)
 		defer timer.Stop()
 		for s.nextUp <= seq {
-			if s.closed {
+			if s.closed.Load() {
+				s.mu.Unlock()
 				http.Error(w, "session closed", 410)
+				return
+			}
+			if s.writeClosed {
+				s.mu.Unlock()
+				http.Error(w, "session write closed", 409)
 				return
 			}
 			changed := s.changed
@@ -378,20 +470,20 @@ func (h *Hub) serveFrame(w http.ResponseWriter, r *http.Request, body []byte) {
 			select {
 			case <-changed:
 			case <-timer.C:
-				s.mu.Lock()
 				w.WriteHeader(204)
 				return
 			case <-r.Context().Done():
-				s.mu.Lock()
 				w.WriteHeader(http.StatusRequestTimeout)
 				return
 			}
 			s.mu.Lock()
 		}
+		s.mu.Unlock()
 		w.WriteHeader(200)
 	case opRead:
 		if ack > s.nextDown || ack < s.ackDown { // A stale concurrent ACK is harmless.
 			if ack > s.nextDown {
+				s.mu.Unlock()
 				http.Error(w, "invalid acknowledgement", 400)
 				return
 			}
@@ -403,6 +495,7 @@ func (h *Hub) serveFrame(w http.ResponseWriter, r *http.Request, body []byte) {
 			s.signal()
 		}
 		if seq < s.ackDown || seq-s.ackDown >= window {
+			s.mu.Unlock()
 			http.Error(w, "invalid receive window", 409)
 			return
 		}
@@ -411,14 +504,30 @@ func (h *Hub) serveFrame(w http.ResponseWriter, r *http.Request, body []byte) {
 		for {
 			if b, ok := s.down[seq]; ok {
 				if b.eof {
+					s.mu.Unlock()
 					w.WriteHeader(201)
-				} else {
-					w.WriteHeader(200)
-					w.Write(b.data)
+					return
 				}
+				// Never perform network I/O while holding s.mu: a stalled HTTP/2
+				// or HTTP/3 response stream would block upload(), download(),
+				// revocation, and hub teardown. laneReply is pure in-memory.
+				if lr, isLane := w.(*laneReply); isLane {
+					lr.WriteHeader(200)
+					_, _ = lr.Write(b.data)
+					s.mu.Unlock()
+					return
+				}
+				buf := hubReplyBuffers.Get().(*[chunkSize]byte)
+				n := copy(buf[:], b.data)
+				s.mu.Unlock()
+				w.WriteHeader(200)
+				_, _ = w.Write(buf[:n])
+				clear(buf[:n])
+				hubReplyBuffers.Put(buf)
 				return
 			}
-			if s.closed {
+			if s.closed.Load() {
+				s.mu.Unlock()
 				http.Error(w, "session closed", 410)
 				return
 			}
@@ -427,16 +536,16 @@ func (h *Hub) serveFrame(w http.ResponseWriter, r *http.Request, body []byte) {
 			select {
 			case <-changed:
 			case <-timer.C:
-				s.mu.Lock()
 				w.WriteHeader(204)
 				return
 			case <-r.Context().Done():
-				s.mu.Lock()
 				w.WriteHeader(http.StatusRequestTimeout)
 				return
 			}
 			s.mu.Lock()
 		}
+	default:
+		s.mu.Unlock()
 	}
 }
 func (s *session) upload() {
@@ -444,7 +553,7 @@ func (s *session) upload() {
 		s.mu.Lock()
 		var b block
 		for {
-			if s.closed {
+			if s.closed.Load() {
 				s.mu.Unlock()
 				return
 			}
@@ -475,6 +584,9 @@ func (s *session) upload() {
 		s.mu.Lock()
 		delete(s.up, s.nextUp)
 		s.nextUp++
+		if b.eof {
+			s.writeClosed = true
+		}
 		s.signal()
 		s.mu.Unlock()
 		if b.eof {
@@ -485,13 +597,13 @@ func (s *session) upload() {
 func (s *session) download() {
 	for {
 		s.mu.Lock()
-		for !s.closed && s.nextDown-s.ackDown >= window {
+		for !s.closed.Load() && s.nextDown-s.ackDown >= window {
 			changed := s.changed
 			s.mu.Unlock()
 			<-changed
 			s.mu.Lock()
 		}
-		if s.closed {
+		if s.closed.Load() {
 			s.mu.Unlock()
 			return
 		}
@@ -504,7 +616,7 @@ func (s *session) download() {
 		n, err := s.conn.Read(buf)
 		if n > 0 {
 			s.mu.Lock()
-			if s.closed {
+			if s.closed.Load() {
 				s.mu.Unlock()
 				return
 			}
@@ -519,7 +631,7 @@ func (s *session) download() {
 				return
 			}
 			s.mu.Lock()
-			if s.closed {
+			if s.closed.Load() {
 				s.mu.Unlock()
 				return
 			}
@@ -533,9 +645,13 @@ func (s *session) download() {
 }
 func (h *Hub) Close() error {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	h.closed = true
+	sessions := make([]*session, 0, len(h.sessions))
 	for _, s := range h.sessions {
+		sessions = append(sessions, s)
+	}
+	h.mu.Unlock()
+	for _, s := range sessions {
 		s.stop(net.ErrClosed)
 	}
 	return nil

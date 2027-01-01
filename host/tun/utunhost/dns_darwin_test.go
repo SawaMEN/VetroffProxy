@@ -11,9 +11,12 @@ import (
 )
 
 func TestDNSServiceMapping(t *testing.T) {
-	order := "(1) Wi-Fi\n(Hardware Port: Wi-Fi, Device: en0)\n(2) Ethernet\n(Hardware Port: Ethernet, Device: en1)"
+	order := "(1) Wi-Fi\n(Hardware Port: Wi-Fi, Device: en0)\n(2) Ethernet\n(Hardware Port: Ethernet, Device: en1)\n(*) Disabled Wi-Fi\n(Hardware Port: Disabled Wi-Fi, Device: en2)"
 	if !serviceMatches(order, "Wi-Fi", "en0") || serviceMatches(order, "Wi-Fi", "en1") || serviceMatches(order, "-help", "en0") {
 		t.Fatal("invalid mapping")
+	}
+	if serviceMatches(order, "Disabled Wi-Fi", "en2") || serviceMatches(order, "* Disabled Wi-Fi", "en2") {
+		t.Fatal("disabled service accepted")
 	}
 	if _, err := parseDNS("unexpected output", "Wi-Fi"); err == nil {
 		t.Fatal("accepted unrecognized DNS snapshot")

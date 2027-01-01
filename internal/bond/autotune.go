@@ -25,7 +25,15 @@ func (c *Client) pipelineTargetLocked(now time.Time) int {
 			continue
 		}
 		rate, known := adaptiveRate(p, opWrite, now)
-		if !known || rate <= 0 || p.latency <= 0 || p.pending > 5 {
+		pending := p.dirPending(opWrite)
+		if !known || rate <= 0 {
+			rate, known = adaptiveRate(p, opRead, now)
+			pending = p.dirPending(opRead)
+		} else if dlRate, dlKnown := adaptiveRate(p, opRead, now); dlKnown && dlRate > rate {
+			rate = dlRate
+			pending = p.dirPending(opRead)
+		}
+		if !known || rate <= 0 || p.latency <= 0 || pending > 5 {
 			continue
 		}
 		// Clamp the latency term. Full operation time can include server

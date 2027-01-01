@@ -22,7 +22,12 @@ LOCK = ROOT / "experiments/firefox-necko/gecko.lock.json"
 
 def sha256(path):
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+        h = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            h.update(chunk)
+        return h.hexdigest()
 
 
 def run(args, source, **kwargs):

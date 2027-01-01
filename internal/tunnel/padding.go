@@ -129,7 +129,7 @@ func (w *paddingWriter) nextPayloadSize(remaining int) (int, error) {
 		return min(remaining, maxPaddingPayload), nil
 	}
 	var draw [2]byte
-	if _, err := io.ReadFull(rand.Reader, draw[:]); err != nil {
+	if err := w.randomBytes(draw[:]); err != nil {
 		return 0, err
 	}
 	span := stealth.MaxFragmentSize - stealth.MinFragmentSize + 1
@@ -146,6 +146,10 @@ func waitTimingJitter(ctx context.Context, delay time.Duration) error {
 	}
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
+	if ctx == nil {
+		<-timer.C
+		return nil
+	}
 	select {
 	case <-timer.C:
 		return nil
@@ -159,7 +163,7 @@ func (w *paddingWriter) delaySmallRecord(n int) error {
 		return nil
 	}
 	var draw [1]byte
-	if _, err := io.ReadFull(rand.Reader, draw[:]); err != nil {
+	if err := w.randomBytes(draw[:]); err != nil {
 		return err
 	}
 	return waitTimingJitter(w.ctx, timingJitterDelay(draw[0], w.jitter))
@@ -184,7 +188,28 @@ type paddingWriter struct {
 	shaping      bool
 	shapePayload uint64
 	shapePadding uint64
+	randBuf      [64]byte
+	randOff      int
+	randLen      int
 	err          error
+}
+
+// randomBytes refills a small per-stream buffer from crypto/rand, reducing
+// getrandom syscalls ~64x while preserving fail-closed behavior on RNG error.
+func (w *paddingWriter) randomBytes(dst []byte) error {
+	for len(dst) > 0 {
+		if w.randOff >= w.randLen {
+			if _, err := io.ReadFull(rand.Reader, w.randBuf[:]); err != nil {
+				return err
+			}
+			w.randOff = 0
+			w.randLen = len(w.randBuf)
+		}
+		n := copy(dst, w.randBuf[w.randOff:w.randLen])
+		w.randOff += n
+		dst = dst[n:]
+	}
+	return nil
 }
 
 func newPaddingWriter(w io.Writer) *paddingWriter {
@@ -202,7 +227,11 @@ func (w *paddingWriter) Write(p []byte) (int, error) {
 		return w.writeRaw(p)
 	}
 	buffer := paddingBuffers.Get().(*[paddingBufferSize]byte)
-	defer paddingBuffers.Put(buffer)
+	maxUsed := 0
+	defer func() {
+		clear(buffer[:maxUsed])
+		paddingBuffers.Put(buffer)
+	}()
 	total := 0
 	// Only an originally small application write can incur timing jitter.
 	// A small tail of an intentionally fragmented bulk write must not.
@@ -210,7 +239,7 @@ func (w *paddingWriter) Write(p []byte) (int, error) {
 	for len(p) > 0 && (w.records > 0 || w.adaptive) {
 		// One random byte selects a padding length, without a persistent PRNG
 		// seed. Randomness failure aborts rather than weakening the mode.
-		if _, err := io.ReadFull(rand.Reader, buffer[2:3]); err != nil {
+		if err := w.randomBytes(buffer[2:3]); err != nil {
 			w.err = err
 			return total, err
 		}
@@ -242,6 +271,9 @@ func (w *paddingWriter) Write(p []byte) (int, error) {
 		// A pooled buffer can contain another stream's plaintext. Never transmit it
 		// as padding. Padding is zero-filled inside the encrypted TLS connection.
 		clear(buffer[3+n : 3+n+pad])
+		if frameLen := 3 + n + pad; frameLen > maxUsed {
+			maxUsed = frameLen
+		}
 		if interactive && w.records == 0 {
 			if err := w.delaySmallRecord(n); err != nil {
 				w.err = err

@@ -10,18 +10,23 @@ import (
 )
 
 // meteredBody does not buffer data. It preserves Read and Close semantics and
-// counts only bytes actually consumed by the carrier/stream.
+// counts only bytes actually consumed by the carrier/stream using atomic ops.
 type meteredBody struct {
 	io.ReadCloser
-	onRead  func(int)
+	counter nodeperf.TransferCounter
+	upload  bool
 	onClose func()
 	once    sync.Once
 }
 
 func (b *meteredBody) Read(data []byte) (int, error) {
 	n, err := b.ReadCloser.Read(data)
-	if n > 0 && b.onRead != nil {
-		b.onRead(n)
+	if n > 0 {
+		if b.upload {
+			b.counter.Add(n, 0)
+		} else {
+			b.counter.Add(0, n)
+		}
 	}
 	return n, err
 }
@@ -39,14 +44,16 @@ func (b *meteredBody) Close() error {
 // payload itself, and never changes the selected endpoint or retry policy.
 func monitoredRoundTrip(m *nodeperf.Monitor, base tlsTransport, r *http.Request) (*http.Response, error) {
 	origin := r.URL.Scheme + "://" + r.URL.Host
-	m.Begin(origin)
+	counter := m.BeginTransfer(origin)
 	req := r
 	if r.Body != nil {
-		req = r.Clone(r.Context())
-		req.Body = &meteredBody{
+		reqCopy := *r
+		reqCopy.Body = &meteredBody{
 			ReadCloser: r.Body,
-			onRead:     func(n int) { m.Transfer(origin, n, 0) },
+			counter:    counter,
+			upload:     true,
 		}
+		req = &reqCopy
 	}
 	started := time.Now()
 	resp, err := base.RoundTrip(req)
@@ -61,7 +68,7 @@ func monitoredRoundTrip(m *nodeperf.Monitor, base tlsTransport, r *http.Request)
 	}
 	resp.Body = &meteredBody{
 		ReadCloser: resp.Body,
-		onRead:     func(n int) { m.Transfer(origin, 0, n) },
+		counter:    counter,
 		onClose:    func() { m.End(origin) },
 	}
 	return resp, nil

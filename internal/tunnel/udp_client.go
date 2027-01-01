@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"sync"
 	"time"
 
 	"github.com/SawaMEN/VetroffProxy/internal/enginestatus"
@@ -52,10 +53,18 @@ func (c *Client) handleUDPAssociate(parent context.Context, control net.Conn) {
 	}
 
 	ctx, cancel := context.WithCancel(parent)
-	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = socket.Close(); _ = control.Close() })
-	defer stop()
+	var workers sync.WaitGroup
+	defer func() {
+		cancel()
+		_ = socket.Close()
+		_ = control.Close()
+		stop()
+		workers.Wait()
+	}()
+	workers.Add(1)
 	go func() {
+		defer workers.Done()
 		_, _ = io.Copy(io.Discard, control) // RFC: lifetime is the TCP control connection
 		cancel()
 		_ = socket.Close()
@@ -96,7 +105,9 @@ func (c *Client) handleUDPAssociate(parent context.Context, control net.Conn) {
 		}
 		owned := append([]byte(nil), buf[:n]...)
 		source := *src
+		workers.Add(1)
 		go func() {
+			defer workers.Done()
 			defer func() { <-slots }()
 			callCtx, done := context.WithTimeout(ctx, 5*time.Second)
 			defer done()
@@ -172,7 +183,11 @@ func (c *Client) exchangeUDP(ctx context.Context, wire []byte) (reply []byte, er
 		if err = udpproto.WriteFrame(stream.writer, wire); err != nil {
 			return nil, err
 		}
-		return udpproto.ReadFrame(stream.response)
+		reply, err := udpproto.ReadFrame(stream.response)
+		if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, nil
+		}
+		return reply, err
 	}
 	if c.managed != nil && !c.fullManagedHTTP() {
 		reply, err = c.exchangeManagedUDP(ctx, wire)

@@ -2,9 +2,13 @@ package com.vetroff.necko;
 
 import android.os.Looper;
 import android.os.SystemClock;
+import java.io.IOException;
 import java.io.InputStream;
+import java.util.Timer;
+import java.util.TimerTask;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.mozilla.geckoview.GeckoResult;
 import org.mozilla.geckoview.GeckoRuntime;
 import org.mozilla.geckoview.GeckoWebExecutor;
@@ -27,6 +31,9 @@ public final class NeckoStreamSmoke {
         }
         String path = "/necko-smoke/" + UUID.randomUUID().toString();
         GeckoResult<WebResponse> pending = null;
+        Timer watchdog = new Timer("necko-stream-watchdog", true);
+        AtomicReference<InputStream> activeBody = new AtomicReference<>();
+        AtomicBoolean timedOut = new AtomicBoolean();
         long start = SystemClock.elapsedRealtime();
         try (LoopbackStreamFixture fixture = new LoopbackStreamFixture(path)) {
             pending = executor.fetch(new WebRequest.Builder(
@@ -34,24 +41,43 @@ public final class NeckoStreamSmoke {
                     .cacheMode(WebRequest.CACHE_MODE_NO_STORE).build(),
                     GeckoWebExecutor.FETCH_FLAGS_ANONYMOUS
                             | GeckoWebExecutor.FETCH_FLAGS_NO_REDIRECTS);
+            GeckoResult<WebResponse> activePending = pending;
+            watchdog.schedule(new TimerTask() {
+                @Override public void run() {
+                    timedOut.set(true);
+                    InputStream stream = activeBody.get();
+                    if (stream != null) {
+                        try {
+                            stream.close();
+                        } catch (IOException | RuntimeException ignored) {
+                        }
+                    }
+                    fixture.close();
+                    try {
+                        activePending.cancel();
+                    } catch (RuntimeException | LinkageError ignored) {
+                    }
+                }
+            }, 30000);
             WebResponse response = pending.poll(15000);
             if (response == null) {
                 return "no-response";
             }
             try (InputStream body = response.body) {
+                activeBody.set(body);
                 if (body == null || response.statusCode != 200 || response.redirected) {
                     return "unexpected-response";
                 }
                 byte[] buffer = new byte[LoopbackStreamFixture.BLOCK];
                 int offset = 0;
                 while (offset < LoopbackStreamFixture.SIZE) {
-                    if (SystemClock.elapsedRealtime() - start > 30000) {
+                    if (timedOut.get() || SystemClock.elapsedRealtime() - start > 30000) {
                         return "stream-deadline";
                     }
                     int n = body.read(buffer, 0,
                             Math.min(buffer.length, LoopbackStreamFixture.SIZE - offset));
                     if (n <= 0) {
-                        return "short-response";
+                        return timedOut.get() ? "stream-deadline" : "short-response";
                     }
                     for (int i = 0; i < n; i++) {
                         if (buffer[i] != LoopbackStreamFixture.valueAt(offset + i)) {
@@ -63,8 +89,10 @@ public final class NeckoStreamSmoke {
                 // GeckoInputStream's scalar read is not a reliable single-byte
                 // primitive at the pinned revision. Use the bulk overload.
                 if (body.read(buffer, 0, 1) != -1) {
-                    return "extra-response";
+                    return timedOut.get() ? "stream-deadline" : "extra-response";
                 }
+            } finally {
+                activeBody.set(null);
             }
             if (!fixture.awaitSent()) {
                 return "fixture-failed";
@@ -76,8 +104,9 @@ public final class NeckoStreamSmoke {
         } catch (VirtualMachineError | ThreadDeath fatal) {
             throw fatal;
         } catch (Throwable failure) {
-            return "native-stream-failed";
+            return timedOut.get() ? "stream-deadline" : "native-stream-failed";
         } finally {
+            watchdog.cancel();
             if (pending != null) {
                 try {
                     pending.cancel();

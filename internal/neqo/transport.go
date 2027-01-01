@@ -281,6 +281,34 @@ func (c *connection) wait(ctx context.Context) error {
 		return errClosed
 	}
 }
+
+// Live reports whether an already-verified, non-draining QUIC connection
+// exists for u without acquiring a stream slot or initiating a dial.
+func (t *transport) Live(u *url.URL) bool {
+	if u == nil || u.Scheme != "https" || u.Hostname() == "" {
+		return false
+	}
+	key := u.Scheme + "://" + u.Host
+	t.mu.Lock()
+	c := t.origins[key]
+	if c == nil || c.draining.Load() || (c.active == 0 && time.Since(c.touched) >= idleRetire) {
+		t.mu.Unlock()
+		return false
+	}
+	t.mu.Unlock()
+	select {
+	case <-c.done:
+		return false
+	default:
+	}
+	select {
+	case <-c.ready:
+		return c.readyErr == nil
+	default:
+		return false
+	}
+}
+
 func (t *transport) Probe(ctx context.Context, u *url.URL) error {
 	c, err := t.acquire(ctx, u)
 	if err != nil {

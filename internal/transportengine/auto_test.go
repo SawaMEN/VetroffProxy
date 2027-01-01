@@ -69,6 +69,15 @@ func TestNeckoAutomaticQUICSelection(t *testing.T) {
 }
 
 func TestExplicitNeckoNeverDowngrades(t *testing.T) {
+	for _, cfg := range []Config{
+		{Engine: "auto", NeckoBundle: "/tmp/necko", Transport: "wss"},
+		{Engine: "auto", NeckoBundle: "/tmp/necko", Transport: "h2-connect", TLSBackend: "nss", AutoNeckoExcluded: true},
+		{Engine: "auto", NeckoBundle: "/tmp/necko", Transport: "h3-connect", H3Fallback: "h2"},
+	} {
+		if _, err := Resolve(cfg); err == nil {
+			t.Fatalf("auto ignored incompatible explicit Necko bundle: %+v", cfg)
+		}
+	}
 	_, err := Resolve(Config{Engine: "necko", Transport: "wss"})
 	if err == nil {
 		t.Fatal("explicit necko must reject unsupported transport")

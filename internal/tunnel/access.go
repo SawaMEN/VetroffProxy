@@ -11,16 +11,63 @@ import (
 	"github.com/SawaMEN/VetroffProxy/internal/bond"
 	"github.com/SawaMEN/VetroffProxy/internal/cluster"
 	"github.com/SawaMEN/VetroffProxy/internal/stealth"
-	"github.com/SawaMEN/VetroffProxy/internal/xhttp"
 )
+
+type innerCarrierKey struct{}
+
+func withInnerCarrier(ctx context.Context) context.Context {
+	return context.WithValue(ctx, innerCarrierKey{}, true)
+}
+
+func isInnerCarrier(ctx context.Context) bool {
+	v, _ := ctx.Value(innerCarrierKey{}).(bool)
+	return v
+}
+
+type verifiedProbeKey struct{}
+
+type verifiedProbe struct {
+	proof string
+	stamp int64
+}
+
+func (s *Server) isCandidate(r *http.Request) bool {
+	inner := isInnerCarrier(r.Context())
+	if !inner && r.ProtoMajor == 2 && s.matchesXHTTP(r) {
+		return true
+	}
+	if !inner && r.Method == http.MethodGet && r.ProtoMajor == 1 && r.TLS != nil && r.URL.Path == wsPath {
+		return true
+	}
+	if r.ProtoMajor != 2 && r.ProtoMajor != 3 {
+		return false
+	}
+	if s.Cluster != nil && r.Method == http.MethodGet && r.URL.Path == cluster.Path {
+		return true
+	}
+	if s.Bond != nil && r.Method == http.MethodPost && r.URL.Path == bond.Path {
+		return true
+	}
+	if s.BondRelayOnly {
+		return false
+	}
+	if r.Method == http.MethodConnect {
+		return true
+	}
+	if r.Method == http.MethodPost {
+		if r.URL.Path == postPath || r.URL.Path == udpPath || r.URL.Path == udpStreamPath {
+			return true
+		}
+	}
+	return false
+}
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.Access == nil {
 		s.serveHTTP(w, r)
 		return
 	}
-	candidate := r.Method == http.MethodConnect || (r.Method == http.MethodPost && (r.URL.Path == postPath || r.URL.Path == udpPath || r.URL.Path == udpStreamPath || r.URL.Path == bond.Path)) || (r.Method == http.MethodGet && (r.URL.Path == wsPath || r.URL.Path == cluster.Path)) || xhttp.MatchesAt(r, s.XHTTPSettings)
-	if !candidate {
+	if !s.isCandidate(r) {
 		s.cover(w, r)
 		return
 	}
@@ -32,10 +79,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.cover(w, r)
 			return
 		}
-		if _, ok := stealth.VerifyProbeProof(s.ProbeKey, token, time.Now()); !ok {
+		stamp, ok := stealth.VerifyProbeProof(s.ProbeKey, token, time.Now())
+		if !ok {
 			s.cover(w, r)
 			return
 		}
+		r = r.WithContext(context.WithValue(r.Context(), verifiedProbeKey{}, verifiedProbe{proof: token, stamp: stamp}))
 	}
 	ctx, done, err := s.Access.Begin(r)
 	if err != nil {
@@ -57,6 +106,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.serveHTTP(w, r)
 }
 func (s *Server) cover(w http.ResponseWriter, r *http.Request) {
+	for key := range w.Header() {
+		if strings.HasPrefix(strings.ToLower(key), "x-vetroff-") {
+			delete(w.Header(), key)
+		}
+	}
 	if s.Cover == nil {
 		http.NotFound(w, r)
 		return

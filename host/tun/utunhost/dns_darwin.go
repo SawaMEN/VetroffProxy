@@ -44,9 +44,20 @@ func serviceMatches(output, service, outbound string) bool {
 	lines := strings.Split(output, "\n")
 	matches := 0
 	for i, line := range lines {
-		_, name, ok := strings.Cut(strings.TrimSpace(line), ") ")
-		if !ok || name != service || i+1 == len(lines) {
+		prefix, name, ok := strings.Cut(strings.TrimSpace(line), ") ")
+		if !ok || name != service || i+1 == len(lines) || !strings.HasPrefix(prefix, "(") || len(prefix) < 2 {
 			continue
+		}
+		// Reject disabled services formatted by networksetup as "(*) <name>".
+		enabled := true
+		for j := 1; j < len(prefix); j++ {
+			if prefix[j] < '0' || prefix[j] > '9' {
+				enabled = false
+				break
+			}
+		}
+		if !enabled {
+			return false
 		}
 		mapping := strings.TrimSpace(lines[i+1])
 		if strings.HasPrefix(mapping, "(Hardware Port: ") && strings.HasSuffix(mapping, ", Device: "+outbound+")") {

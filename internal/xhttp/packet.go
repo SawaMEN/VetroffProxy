@@ -23,8 +23,22 @@ const clientPacketWindow = 4
 
 type packet struct {
 	data      []byte
+	pooled    *[MaxPacketBytes]byte
 	ready     bool
 	delivered chan struct{}
+}
+
+var packetBuffers = sync.Pool{New: func() any { return new([MaxPacketBytes]byte) }}
+
+func releasePacketBuffer(buf *[MaxPacketBytes]byte, n int) {
+	if buf == nil {
+		return
+	}
+	if n > len(buf) {
+		n = len(buf)
+	}
+	clear(buf[:n])
+	packetBuffers.Put(buf)
 }
 
 func parsePathAt(r *http.Request, prefix string) (id string, seq *uint64, ok bool) {
@@ -96,21 +110,24 @@ func (s *Server) servePacket(w http.ResponseWriter, r *http.Request, id string, 
 	// Bound each body independently: an earlier block may be legitimately stuck
 	// in application backpressure, so the reorder worker cannot own this timer.
 	readTimer := time.AfterFunc(PairTimeout, func() { s.close(id, p) })
-	data, err := readPacket(r)
+	data, pooled, err := readPacketPooled(r)
 	readTimer.Stop()
 	if err != nil || len(data) > MaxPacketBytes {
+		releasePacketBuffer(pooled, len(data))
 		s.close(id, p)
 		http.Error(w, "invalid packet", http.StatusBadRequest)
 		return
 	}
 	s.mu.Lock()
-	if p.ctx.Err() != nil {
+	item := p.pending[seq]
+	if p.closed || p.ctx.Err() != nil || item == nil {
 		s.mu.Unlock()
+		releasePacketBuffer(pooled, len(data))
 		http.Error(w, "session closed", http.StatusGone)
 		return
 	}
-	item := p.pending[seq]
 	item.data = data
+	item.pooled = pooled
 	item.ready = true
 	p.signalLocked()
 	s.mu.Unlock()
@@ -132,20 +149,36 @@ func (s *Server) servePacket(w http.ResponseWriter, r *http.Request, id string, 
 }
 
 func (s *Server) deliverPackets(id string, p *session) {
-	defer s.close(id, p)
+	defer func() {
+		s.close(id, p)
+		s.mu.Lock()
+		for seq, item := range p.pending {
+			releasePacketBuffer(item.pooled, len(item.data))
+			item.pooled = nil
+			item.data = nil
+			delete(p.pending, seq)
+		}
+		s.mu.Unlock()
+	}()
 	var gapDeadline time.Time
 	for {
 		s.mu.Lock()
 		item := p.pending[p.next]
 		if item != nil && item.ready {
 			seq := p.next
+			data := item.data
 			s.mu.Unlock()
 			// Keep the reservation until delivery completes, including partial writes.
-			if _, err := io.Copy(p.peer, bytes.NewReader(item.data)); err != nil {
+			_, err := io.Copy(p.peer, bytes.NewReader(data))
+			s.mu.Lock()
+			releasePacketBuffer(item.pooled, len(item.data))
+			item.pooled = nil
+			item.data = nil
+			delete(p.pending, seq)
+			if err != nil {
+				s.mu.Unlock()
 				return
 			}
-			s.mu.Lock()
-			delete(p.pending, seq)
 			close(item.delivered)
 			if p.next == ^uint64(0) {
 				s.mu.Unlock()
@@ -214,25 +247,42 @@ func sendRequestAt(ctx context.Context, rt http.RoundTripper, u *url.URL, method
 	return resp, nil
 }
 
-// readPacket allocates once for the known-size POSTs emitted by our client.
-// Unknown-size bodies retain bounded builtin handling. Always check EOF, since
-// custom transports and tests may not enforce the declared Content-Length.
 func readPacket(r *http.Request) ([]byte, error) {
+	data, pooled, err := readPacketPooled(r)
+	if err != nil {
+		return nil, err
+	}
+	if pooled == nil {
+		return data, nil
+	}
+	out := append([]byte(nil), data...)
+	releasePacketBuffer(pooled, len(data))
+	return out, nil
+}
+
+// readPacketPooled reuses bounded packet buffers for known-size POSTs emitted
+// by our client. Unknown-size bodies retain bounded builtin handling. Always
+// check EOF, since custom transports and tests may not enforce Content-Length.
+func readPacketPooled(r *http.Request) ([]byte, *[MaxPacketBytes]byte, error) {
 	if r.ContentLength < 0 {
-		return io.ReadAll(io.LimitReader(r.Body, MaxPacketBytes+1))
+		data, err := io.ReadAll(io.LimitReader(r.Body, MaxPacketBytes+1))
+		return data, nil, err
 	}
 	if r.ContentLength > MaxPacketBytes {
-		return nil, errHandshake
+		return nil, nil, errHandshake
 	}
-	data := make([]byte, int(r.ContentLength))
+	buf := packetBuffers.Get().(*[MaxPacketBytes]byte)
+	data := buf[:int(r.ContentLength)]
 	if _, err := io.ReadFull(r.Body, data); err != nil {
-		return nil, err
+		releasePacketBuffer(buf, int(r.ContentLength))
+		return nil, nil, err
 	}
 	var extra [1]byte
 	if _, err := io.ReadFull(r.Body, extra[:]); err != io.EOF {
-		return nil, errHandshake
+		releasePacketBuffer(buf, int(r.ContentLength))
+		return nil, nil, errHandshake
 	}
-	return data, nil
+	return data, buf, nil
 }
 
 type packetResult struct {

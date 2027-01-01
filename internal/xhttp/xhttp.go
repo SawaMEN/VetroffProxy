@@ -161,6 +161,7 @@ type Server struct {
 type session struct {
 	local, peer      net.Conn
 	upload, download bool // guarded by Server.mu
+	closed           bool // guarded by Server.mu
 	done             chan struct{}
 	once             sync.Once
 	timer            *time.Timer
@@ -174,18 +175,21 @@ type session struct {
 
 func (s *Server) close(id string, p *session) {
 	p.once.Do(func() {
-		p.cancel()
-		_ = p.local.Close()
-		_ = p.peer.Close()
+		// Mark closed and detach from s.sessions under s.mu before canceling
+		// pipes so concurrent claim/admitPacket calls never pick up a dying session.
 		s.mu.Lock()
+		p.closed = true
 		if p.timer != nil {
 			p.timer.Stop()
 		}
-		if id != "" {
+		if id != "" && s.sessions[id] == p {
 			delete(s.sessions, id)
 		}
 		s.active--
 		s.mu.Unlock()
+		p.cancel()
+		_ = p.local.Close()
+		_ = p.peer.Close()
 		close(p.done)
 	})
 }
@@ -193,6 +197,9 @@ func (s *Server) getSessionLocked(id string, lifetime context.Context) *session 
 	p := s.sessions[id]
 	if id == "" {
 		p = nil
+	}
+	if p != nil && (p.closed || p.ctx.Err() != nil) {
+		return nil
 	}
 	if p == nil {
 		limit := s.MaxSessions
@@ -256,6 +263,9 @@ func validID(id string) bool {
 
 // matchRoute validates the host and parses the session and packet number together.
 func matchRoute(r *http.Request, settings Settings) (string, *uint64, bool) {
+	if settings == (Settings{}) {
+		return parsePathAt(r, Path)
+	}
 	normalized, err := Normalize(settings.Path, settings.Host)
 	if err != nil || normalized.Host != "" && !strings.EqualFold(r.Host, normalized.Host) {
 		return "", nil, false
@@ -318,7 +328,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if id == "" || upload {
 		copied := make(chan struct{})
 		go func() { _, _ = io.Copy(p.peer, r.Body); s.close(id, p); close(copied) }()
-		defer func() { _ = r.Body.Close(); <-copied }()
+		// Close session before awaiting copied so a blocked net.Pipe Write
+		// inside the upload goroutine unblocks before ServeHTTP unwinds.
+		defer func() { s.close(id, p); _ = r.Body.Close(); <-copied }()
 	}
 	if id == "" || !upload {
 		_, _ = io.Copy(flushWriter{w, f}, p.peer)

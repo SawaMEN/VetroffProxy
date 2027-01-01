@@ -163,3 +163,42 @@ func TestAdaptiveStatusAndExpiredObservations(t *testing.T) {
 		t.Fatal("terminal failure missing from diagnostics")
 	}
 }
+
+func TestAdaptiveSwitchesFromH3FallbackToH2AndIgnoresPeerFailure(t *testing.T) {
+	link, err := profile.Encode(profile.Config{
+		Version: 1, Servers: []string{"https://example.com"},
+		Username: "test", Password: "private-test-password",
+		Transport: "h3-connect", H3Fallback: "h2",
+		TLSBackend: "go", ProtocolPolicy: contract.ProtocolStrict,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := NewAdaptiveSessions(link, "h2-connect")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	// Destination/peer failure (e.g. HTTP 502) must NOT permanently brick AdaptiveSessions.
+	a.finish(0, 0, enginestatus.Operations{TCP: enginestatus.OperationStats{
+		Failed:   3,
+		Failures: enginestatus.Failures{Peer: 3},
+	}}, now)
+	if a.blocked {
+		t.Fatal("peer failure permanently blocked adaptive sessions")
+	}
+	// Record 3 samples on primary H3 carrier so choose() explores the H2 alternate.
+	a.finish(0, 0, enginestatus.Operations{TCP: enginestatus.OperationStats{
+		Succeeded: 3, TotalDurationUS: 300000,
+	}}, now)
+	// Switching to H2 must clear H3Fallback so vetroff.NewClient succeeds cleanly.
+	s, err := a.NewSession(link)
+	if err != nil {
+		t.Fatalf("switching H3-with-fallback to H2 failed: %v", err)
+	}
+	defer s.Stop()
+	got := s.client.Snapshot().Transport
+	if got.Transport != "h2-connect" || got.H3Fallback != "none" {
+		t.Fatalf("unexpected switched transport: %+v", got)
+	}
+}

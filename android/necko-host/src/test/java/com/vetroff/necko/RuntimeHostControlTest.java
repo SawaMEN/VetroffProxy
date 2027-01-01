@@ -8,6 +8,7 @@ public final class RuntimeHostControlTest {
         boolean running;
         boolean terminal;
         boolean failStart;
+        boolean failBeforeCreate;
         boolean failStop;
         int starts;
         int stops;
@@ -19,6 +20,7 @@ public final class RuntimeHostControlTest {
         @Override public void start(String context, Runnable callback) {
             check("application".equals(context), "context mismatch");
             starts++;
+            if (failBeforeCreate) throw new IllegalStateException("create failed");
             present = true;
             shutdown = callback;
             if (failStart) throw new IllegalStateException("partial startup");
@@ -127,6 +129,16 @@ public final class RuntimeHostControlTest {
         stopFailure.control.stop();
         check(stopFailure.stops == 1 && !stopFailure.control.shutdownConfirmed(),
                 "failed shutdown retried");
-        System.out.println("RuntimeHostControl: six lifecycle scenarios passed");
+        Fixture createFailure = new Fixture();
+        createFailure.failBeforeCreate = true;
+        reject(() -> createFailure.control.start("application"));
+        check(createFailure.stops == 0 && createFailure.control.shutdownConfirmed()
+                && "failed".equals(createFailure.control.state()) && createFailure.pending == null,
+                "failed create must confirm shutdown immediately");
+        createFailure.control.stop();
+        check(createFailure.stops == 0 && createFailure.control.shutdownConfirmed(),
+                "failed create stop touched engine");
+
+        System.out.println("RuntimeHostControl: seven lifecycle scenarios passed");
     }
 }

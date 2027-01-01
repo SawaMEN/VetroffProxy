@@ -94,7 +94,7 @@ func ServePacketsBackend(ctx context.Context, device PacketDevice, mtu uint32, c
 	if device == nil || client == nil || mtu < 1280 || mtu > 9000 {
 		return errors.New("invalid packet device or MTU")
 	}
-	ep := channel.New(256, mtu, "")
+	ep := channel.New(1024, mtu, "")
 	defer ep.Close()
 	return serveLink(ctx, ep, client, enableUDP, dns, activate, func(ctx context.Context) error {
 		return pumpPackets(ctx, ep, device)

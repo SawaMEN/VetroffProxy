@@ -209,9 +209,20 @@ def main():
         browser = work / 'browser'
         browser.mkdir()
         with tarfile.open(archive) as tar:
-            if sum(m.size for m in tar.getmembers()) > 1 << 30:
+            members = tar.getmembers()
+            if sum(m.size for m in members) > 1 << 30:
                 raise ValueError('Firefox extraction exceeds bound')
-            tar.extractall(browser, filter='data')
+            if hasattr(tarfile, 'data_filter'):
+                tar.extractall(browser, filter='data')
+            else:
+                root_resolved = browser.resolve()
+                for m in members:
+                    if m.isdev() or m.name.startswith('/') or '..' in Path(m.name).parts:
+                        raise ValueError('unsafe archive member: ' + m.name)
+                    target = (browser / m.name).resolve()
+                    if not target.is_relative_to(root_resolved):
+                        raise ValueError('archive member escapes destination: ' + m.name)
+                tar.extractall(browser)
         firefox = browser / 'firefox/firefox'
         naive_archive = work / 'naive.tar.xz'
         download(lock['naive_url'], naive_archive, lock['naive_sha256'], 16 << 20)

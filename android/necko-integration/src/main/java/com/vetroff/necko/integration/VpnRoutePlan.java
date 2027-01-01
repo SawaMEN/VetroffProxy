@@ -34,7 +34,40 @@ final class VpnRoutePlan {
     }
 
     private static boolean usable(InetAddress address) {
-        return !address.isAnyLocalAddress() && !address.isLoopbackAddress()
-                && !address.isLinkLocalAddress() && !address.isMulticastAddress();
+        if (address.isAnyLocalAddress() || address.isLoopbackAddress()
+                || address.isLinkLocalAddress() || address.isMulticastAddress()
+                || address.isSiteLocalAddress()) {
+            return false;
+        }
+        byte[] raw = address.getAddress();
+        if (raw.length == 4) {
+            int b0 = raw[0] & 0xff;
+            int b1 = raw[1] & 0xff;
+            // Reject 0.0.0.0/8, CGNAT 100.64.0.0/10, and reserved/broadcast 240.0.0.0/4.
+            if (b0 == 0 || (b0 == 100 && (b1 & 0xc0) == 64) || (b0 & 0xf0) == 0xf0) {
+                return false;
+            }
+            return true;
+        }
+        if (raw.length == 16) {
+            int b0 = raw[0] & 0xff;
+            // Reject IPv6 ULA fc00::/7.
+            if ((b0 & 0xfe) == 0xfc) {
+                return false;
+            }
+            // Reject IPv4-mapped ::ffff:0:0/96.
+            boolean v4Mapped = true;
+            for (int i = 0; i < 10; i++) {
+                if (raw[i] != 0) {
+                    v4Mapped = false;
+                    break;
+                }
+            }
+            if (v4Mapped && (raw[10] & 0xff) == 0xff && (raw[11] & 0xff) == 0xff) {
+                return false;
+            }
+            return true;
+        }
+        return false;
     }
 }

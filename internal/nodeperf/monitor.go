@@ -5,6 +5,7 @@ package nodeperf
 import (
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -37,8 +38,27 @@ type node struct {
 	hasLatency                               bool
 	previousMS                               float64
 	trafficFrom                              time.Time
-	windowUpload, windowDownload             uint64
 	lastTransfer                             time.Time
+	uploaded, downloaded                     atomic.Uint64
+	windowUpload, windowDownload             atomic.Uint64
+}
+
+// TransferCounter allows lock-free byte accounting for an active request
+// without acquiring Monitor.mu or looking up origin on every body Read.
+type TransferCounter struct{ n *node }
+
+func (c TransferCounter) Add(uploaded, downloaded int) {
+	if c.n == nil {
+		return
+	}
+	if uploaded > 0 {
+		c.n.uploaded.Add(uint64(uploaded))
+		c.n.windowUpload.Add(uint64(uploaded))
+	}
+	if downloaded > 0 {
+		c.n.downloaded.Add(uint64(downloaded))
+		c.n.windowDownload.Add(uint64(downloaded))
+	}
 }
 
 // Monitor is safe for concurrent transports, including streaming HTTP bodies.
@@ -77,21 +97,45 @@ func (m *Monitor) entry(origin string, now time.Time) *node {
 	return n
 }
 
+func (n *node) rollTrafficWindowLocked(now time.Time) {
+	if n.trafficFrom.IsZero() || now.Sub(n.trafficFrom) >= 10*time.Second {
+		n.trafficFrom = now
+		n.windowUpload.Store(0)
+		n.windowDownload.Store(0)
+	}
+	n.lastTransfer = now
+}
+
 // Begin registers an in-flight HTTP request. Every call must have one End.
 func (m *Monitor) Begin(origin string) {
+	_ = m.BeginTransfer(origin)
+}
+
+// BeginTransfer registers an in-flight HTTP request and returns a lock-free
+// byte counter bound to that origin entry.
+func (m *Monitor) BeginTransfer(origin string) TransferCounter {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if n := m.entry(origin, time.Now()); n != nil {
+	now := time.Now()
+	if n := m.entry(origin, now); n != nil {
 		n.snapshot.ActiveRequests++
-		n.snapshot.LastObserved = time.Now()
+		n.snapshot.LastObserved = now
+		n.rollTrafficWindowLocked(now)
+		return TransferCounter{n: n}
 	}
+	return TransferCounter{}
 }
 
 func (m *Monitor) End(origin string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if n := m.nodes[origin]; n != nil && n.snapshot.ActiveRequests > 0 {
-		n.snapshot.ActiveRequests--
+	if n := m.nodes[origin]; n != nil {
+		if n.snapshot.ActiveRequests > 0 {
+			n.snapshot.ActiveRequests--
+		}
+		now := time.Now()
+		n.lastTransfer = now
+		n.snapshot.LastObserved = now
 	}
 }
 
@@ -104,6 +148,19 @@ func (m *Monitor) Observe(origin string, elapsed time.Duration, statusCode int, 
 	n := m.entry(origin, now)
 	if n == nil {
 		return
+	}
+	// Reset stale quality measurements after qualityMaxAge so a recovering
+	// node re-enters warmup cleanly instead of retaining old failure penalties.
+	if !n.snapshot.LastSuccess.IsZero() && now.Sub(n.snapshot.LastSuccess) > qualityMaxAge {
+		n.snapshot.SuccessfulResponses = 0
+		n.snapshot.RecentFailurePct = 0
+		n.snapshot.RequestLatencyMS = 0
+		n.snapshot.JitterMS = 0
+		n.snapshot.LastSuccess = time.Time{}
+		n.failures = [recentWindow]bool{}
+		n.recentIndex, n.recentCount, n.recentFailures = 0, 0, 0
+		n.hasLatency = false
+		n.previousMS = 0
 	}
 	n.snapshot.LastObserved = now
 	n.snapshot.Samples++
@@ -157,20 +214,15 @@ func (m *Monitor) Transfer(origin string, uploaded, downloaded int) {
 	if n == nil {
 		return
 	}
-	if n.trafficFrom.IsZero() || now.Sub(n.trafficFrom) >= 10*time.Second {
-		n.trafficFrom = now
-		n.windowUpload = 0
-		n.windowDownload = 0
-	}
+	n.rollTrafficWindowLocked(now)
 	if uploaded > 0 {
-		n.snapshot.UploadedBytes += uint64(uploaded)
-		n.windowUpload += uint64(uploaded)
+		n.uploaded.Add(uint64(uploaded))
+		n.windowUpload.Add(uint64(uploaded))
 	}
 	if downloaded > 0 {
-		n.snapshot.DownloadedBytes += uint64(downloaded)
-		n.windowDownload += uint64(downloaded)
+		n.downloaded.Add(uint64(downloaded))
+		n.windowDownload.Add(uint64(downloaded))
 	}
-	n.lastTransfer = now
 	n.snapshot.LastObserved = now
 }
 
@@ -192,7 +244,8 @@ func (m *Monitor) InvalidateQuality() {
 		n.hasLatency = false
 		n.previousMS = 0
 		n.trafficFrom, n.lastTransfer = time.Time{}, time.Time{}
-		n.windowUpload, n.windowDownload = 0, 0
+		n.windowUpload.Store(0)
+		n.windowDownload.Store(0)
 	}
 }
 
@@ -203,13 +256,15 @@ func (m *Monitor) Snapshot() []Snapshot {
 	out := make([]Snapshot, 0, len(m.nodes))
 	for _, n := range m.nodes {
 		item := n.snapshot
+		item.UploadedBytes = n.uploaded.Load()
+		item.DownloadedBytes = n.downloaded.Load()
 		if !n.trafficFrom.IsZero() && now.Sub(n.lastTransfer) <= 20*time.Second {
 			elapsed := now.Sub(n.trafficFrom).Seconds()
 			if elapsed < 1 {
 				elapsed = 1
 			}
-			item.UploadBps = float64(n.windowUpload) / elapsed
-			item.DownloadBps = float64(n.windowDownload) / elapsed
+			item.UploadBps = float64(n.windowUpload.Load()) / elapsed
+			item.DownloadBps = float64(n.windowDownload.Load()) / elapsed
 		}
 		out = append(out, item)
 	}
@@ -224,7 +279,10 @@ func (m *Monitor) SelectionSnapshot(dst []Snapshot) []Snapshot {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, n := range m.nodes {
-		dst = append(dst, n.snapshot)
+		item := n.snapshot
+		item.UploadedBytes = n.uploaded.Load()
+		item.DownloadedBytes = n.downloaded.Load()
+		dst = append(dst, item)
 	}
 	return dst
 }

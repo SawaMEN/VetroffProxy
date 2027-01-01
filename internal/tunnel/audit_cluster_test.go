@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/SawaMEN/VetroffProxy/internal/tlsidentity"
 )
 
 func TestAuditSmartBondRecognizesCoordinatorAliases(t *testing.T) {
@@ -36,7 +38,9 @@ func TestAuditPinnedClientRejectsDynamicDiscoveryBeforeIO(t *testing.T) {
 	}
 	transport := &auditTransport{}
 	pool := c.transport.(*identityPool)
-	pool.entries["https://node.example||"+pin] = identityEntry{transport: transport, touched: time.Now()}
+	entry := &identityEntry{transport: transport}
+	entry.touched.Store(time.Now().UnixNano())
+	pool.entries[identityKey{origin: "https://node.example", policy: tlsidentity.Policy{PinSHA256: pin}}] = entry
 	if err := c.EnableBondDiscovery(context.Background()); err == nil {
 		t.Fatal("incompatible trust modes combined")
 	}

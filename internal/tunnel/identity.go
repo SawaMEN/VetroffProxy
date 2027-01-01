@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/SawaMEN/VetroffProxy/internal/cluster"
@@ -18,12 +19,16 @@ type tlsTransport interface {
 	http.RoundTripper
 	CloseIdleConnections()
 }
+type identityKey struct {
+	origin string
+	policy tlsidentity.Policy
+}
 type identityEntry struct {
 	transport tlsTransport
-	touched   time.Time
+	touched   atomic.Int64
 }
 type identityPool struct {
-	mu               sync.Mutex
+	mu               sync.RWMutex
 	base             tlsTransport
 	monitor          *nodeperf.Monitor
 	config           *tls.Config
@@ -40,7 +45,7 @@ type identityPool struct {
 	// Optional explicit trust policy for each configured origin.
 	// Set before Serve, immutable for the lifetime of the transport.
 	nodePolicies map[string]tlsidentity.Policy
-	entries      map[string]identityEntry
+	entries      map[identityKey]*identityEntry
 }
 
 // SetServerIdentity applies only to the primary origin. Other origins keep
@@ -74,13 +79,25 @@ func (p *identityPool) forPolicy(origin string, policy tlsidentity.Policy) (tlsT
 	if policy == (tlsidentity.Policy{}) {
 		return p.base, nil
 	}
-	key := origin + "|" + policy.SNI + "|" + policy.PinSHA256
+	key := identityKey{origin: origin, policy: policy}
+	now := time.Now().UnixNano()
+	p.mu.RLock()
+	if e, ok := p.entries[key]; ok {
+		e.touched.Store(now)
+		tr := e.transport
+		p.mu.RUnlock()
+		return tr, nil
+	}
+	p.mu.RUnlock()
+
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if e, ok := p.entries[key]; ok {
-		e.touched = time.Now()
-		p.entries[key] = e
+		e.touched.Store(now)
 		return e.transport, nil
+	}
+	if p.entries == nil {
+		p.entries = make(map[identityKey]*identityEntry)
 	}
 	config := p.config.Clone()
 	// Session tickets must not cross origins or pin/SNI rotations, even when
@@ -94,18 +111,25 @@ func (p *identityPool) forPolicy(origin string, policy tlsidentity.Policy) (tlsT
 	// Bound idle transport variants during topology/key rotation. Closing idle
 	// connections does not interrupt streams using an older topology snapshot.
 	if len(p.entries) >= 32 {
-		oldKey := ""
-		var oldest time.Time
+		var oldKey identityKey
+		hasOld := false
+		var oldest int64
 		for k, e := range p.entries {
-			if oldKey == "" || e.touched.Before(oldest) {
+			ts := e.touched.Load()
+			if !hasOld || ts < oldest {
 				oldKey = k
-				oldest = e.touched
+				oldest = ts
+				hasOld = true
 			}
 		}
-		p.entries[oldKey].transport.CloseIdleConnections()
-		delete(p.entries, oldKey)
+		if hasOld {
+			p.entries[oldKey].transport.CloseIdleConnections()
+			delete(p.entries, oldKey)
+		}
 	}
-	p.entries[key] = identityEntry{transport: transport, touched: time.Now()}
+	entry := &identityEntry{transport: transport}
+	entry.touched.Store(now)
+	p.entries[key] = entry
 	return transport, nil
 }
 
@@ -161,8 +185,8 @@ func (p *identityPool) roundTrip(r *http.Request, policy tlsidentity.Policy) (*h
 }
 func (p *identityPool) CloseIdleConnections() {
 	p.base.CloseIdleConnections()
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	p.mu.RLock()
+	defer p.mu.RUnlock()
 	for _, e := range p.entries {
 		e.transport.CloseIdleConnections()
 	}
@@ -174,7 +198,26 @@ type identityView struct {
 }
 
 func (v identityView) RoundTrip(r *http.Request) (*http.Response, error) {
-	policy := v.policies[r.URL.Scheme+"://"+r.URL.Host]
+	origin := r.URL.Scheme + "://" + r.URL.Host
+	policy := v.policies[origin]
+	// Never allow a discovered manifest entry (for example setting SNI without
+	// PinSHA256, or a different pin/SNI) to strip or override mandatory primary
+	// identity policy pinned by the client.
+	if v.pool.policy != (tlsidentity.Policy{}) && sameIdentityOrigin(origin, v.pool.primary) {
+		if (policy.PinSHA256 != "" && v.pool.policy.PinSHA256 != "" && policy.PinSHA256 != v.pool.policy.PinSHA256) ||
+			(policy.SNI != "" && v.pool.policy.SNI != "" && policy.SNI != v.pool.policy.SNI) {
+			if r.Body != nil {
+				_ = r.Body.Close()
+			}
+			return nil, i18n.Error("invalid TLS identity settings")
+		}
+		if v.pool.policy.PinSHA256 != "" {
+			policy.PinSHA256 = v.pool.policy.PinSHA256
+		}
+		if v.pool.policy.SNI != "" {
+			policy.SNI = v.pool.policy.SNI
+		}
+	}
 	if policy == (tlsidentity.Policy{}) {
 		return v.pool.RoundTrip(r)
 	}
@@ -185,13 +228,13 @@ func (v identityView) RoundTrip(r *http.Request) (*http.Response, error) {
 // identity-specific transports without changing TLS trust, SNI or SPKI policy.
 // New per-policy transports created after this snapshot have no stale cache.
 func (p *identityPool) NetworkChanged() {
-	p.mu.Lock()
+	p.mu.RLock()
 	transports := make([]tlsTransport, 0, len(p.entries)+1)
 	transports = append(transports, p.base)
 	for _, entry := range p.entries {
 		transports = append(transports, entry.transport)
 	}
-	p.mu.Unlock()
+	p.mu.RUnlock()
 	for _, transport := range transports {
 		if notifier, ok := transport.(interface{ NetworkChanged() }); ok {
 			notifier.NetworkChanged()

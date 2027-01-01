@@ -11,6 +11,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"sync"
 
 	"golang.org/x/sys/unix"
 )
@@ -23,8 +24,12 @@ const (
 
 // Device owns one kernel control socket. Close after packet workers stop.
 type Device struct {
-	fd   int
-	name string
+	fd       int
+	name     string
+	readMu   sync.Mutex
+	readBuf  [maxIPPacket + 5]byte
+	writeMu  sync.Mutex
+	writeBuf [maxIPPacket + 4]byte
 }
 
 func parseUnit(name string) (uint32, error) {
@@ -147,7 +152,9 @@ func wait(ctx context.Context, fd int, events int16) error {
 
 // utun prefixes each packet with a four-byte network-order address family.
 func (d *Device) ReadPacket(ctx context.Context) ([]byte, error) {
-	frame := make([]byte, maxIPPacket+5)
+	d.readMu.Lock()
+	defer d.readMu.Unlock()
+	frame := d.readBuf[:]
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -167,16 +174,23 @@ func (d *Device) ReadPacket(ctx context.Context) ([]byte, error) {
 			return nil, io.EOF
 		}
 		if packet, ok := decodeFrame(frame[:n]); ok {
-			return packet, nil
+			out := make([]byte, len(packet))
+			copy(out, packet)
+			return out, nil
 		}
 	}
 }
 
 func (d *Device) WritePacket(ctx context.Context, packet []byte) error {
-	frame, err := encodeFrame(packet)
-	if err != nil {
-		return err
+	af, ok := family(packet)
+	if !ok {
+		return errors.New("invalid IP packet")
 	}
+	d.writeMu.Lock()
+	defer d.writeMu.Unlock()
+	frame := d.writeBuf[:len(packet)+4]
+	binary.BigEndian.PutUint32(frame[:4], af)
+	copy(frame[4:], packet)
 	for {
 		if err := ctx.Err(); err != nil {
 			return err

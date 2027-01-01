@@ -49,7 +49,7 @@ func (s *Server) paddedBondConn(parent context.Context, conn net.Conn, mode stri
 	reader, writer := paddedStreams(ctx, mode, up, down, s.TimingJitter, s.AdaptiveFragmentation, s.TrafficShaping)
 	go func() {
 		defer up.Close()
-		_, err := io.Copy(conn, reader)
+		_, err := fastCopy(conn, reader)
 		if err == nil {
 			if tcp, ok := conn.(interface{ CloseWrite() error }); ok {
 				err = tcp.CloseWrite()
@@ -61,7 +61,7 @@ func (s *Server) paddedBondConn(parent context.Context, conn net.Conn, mode stri
 		}
 	}()
 	go func() {
-		_, err := io.Copy(writer, conn)
+		_, err := fastCopy(writer, conn)
 		_ = down.CloseWithError(err)
 	}()
 	return f

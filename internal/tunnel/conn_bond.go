@@ -49,7 +49,7 @@ func (c *Client) dialBond(ctx context.Context, address string) (net.Conn, error)
 	go func() {
 		_, err := fastCopy(upload, upPeer)
 		if err == nil {
-			_ = stream.CloseWrite()
+			err = stream.CloseWrite()
 			_ = upPeer.Close()
 		}
 		conn.finished(err)
@@ -113,7 +113,8 @@ func (c *bondNetConn) finished(err error) {
 	if err != nil {
 		_ = c.Close()
 	} else if done {
-		_ = c.Close()
+		c.cancel()
+		_ = c.stream.Close()
 	}
 }
 func (c *bondNetConn) transferError(err error) error {

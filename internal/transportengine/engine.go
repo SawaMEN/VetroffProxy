@@ -203,17 +203,21 @@ func Resolve(cfg Config) (Plan, error) {
 		}
 		return Plan{Config: cfg}, nil
 	case "auto":
-		if cfg.NeckoBundle == "" {
+		explicitBundle := cfg.NeckoBundle != ""
+		if !explicitBundle {
 			cfg.NeckoBundle = DefaultNeckoBundle()
 		}
-		compatible := !cfg.AutoNeckoExcluded &&
-			(cfg.Transport == "" || cfg.Transport == "auto" || cfg.Transport == "h2-connect" || cfg.Transport == "h2-post" || isH3(cfg.Transport) || xhttp.IsMode(cfg.Transport)) &&
+		compatible := (cfg.Transport == "" || cfg.Transport == "auto" || cfg.Transport == "h2-connect" || cfg.Transport == "h2-post" || isH3(cfg.Transport) || xhttp.IsMode(cfg.Transport)) &&
 			(cfg.TLSBackend == "" || cfg.TLSBackend == "auto") &&
 			(cfg.QUICBackend == "" || cfg.QUICBackend == "auto") &&
 			(cfg.H3Fallback == "" || cfg.H3Fallback == "none") &&
 			cfg.QUICHandshakeTimeout == 0 &&
 			firefox.ValidateProfiles(cfg.Transport, cfg.TLSClientProfile, cfg.HTTP2ReceiveProfile) == nil
-		if cfg.NeckoBundle != "" && compatible {
+		if explicitBundle && !compatible {
+			return Plan{}, errors.New("explicit Necko bundle is incompatible with selected transport or TLS/QUIC options")
+		}
+		// In auto mode, protocol policy can exclude an otherwise compatible bundle.
+		if cfg.NeckoBundle != "" && compatible && !cfg.AutoNeckoExcluded {
 			cfg.Engine = "necko"
 			// An explicitly selected, damaged bundle must fail verification, not
 			// silently downgrade to a different TLS or HTTP implementation.

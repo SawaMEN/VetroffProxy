@@ -132,6 +132,7 @@ func (c *Client) relayManaged(ctx context.Context, local net.Conn, target string
 	if socks5Reply(local, 0) != nil {
 		return
 	}
+	_ = local.SetWriteDeadline(time.Time{})
 	stop := context.AfterFunc(ctx, func() { local.Close(); remote.Close() })
 	defer stop()
 	done := make(chan struct{})
@@ -151,8 +152,6 @@ func (c *Client) relayManaged(ctx context.Context, local net.Conn, target string
 			if cw.CloseWrite() != nil {
 				abort()
 			}
-		} else {
-			abort()
 		}
 	}
 	go func() { defer close(done); copyHalf(remote, local) }()

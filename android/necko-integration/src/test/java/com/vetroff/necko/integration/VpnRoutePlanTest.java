@@ -43,6 +43,15 @@ public final class VpnRoutePlanTest {
         }
         reject(() -> new VpnRoutePlan(1500, v4, v4, true));
         reject(() -> new VpnRoutePlan(1500, v6, null, false));
-        System.out.println("VPN route plan tests passed (15 cases)");
+        InetAddress rfc1918 = InetAddress.getByAddress(new byte[] {(byte) 192, (byte) 168, 1, 1});
+        InetAddress cgnat = InetAddress.getByAddress(new byte[] {100, 64, 0, 1});
+        InetAddress broadcast = InetAddress.getByAddress(new byte[] {(byte) 255, (byte) 255, (byte) 255, (byte) 255});
+        InetAddress ula = InetAddress.getByAddress(new byte[] {
+                (byte) 0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1});
+        reject(() -> new VpnRoutePlan(1500, rfc1918, v6));
+        reject(() -> new VpnRoutePlan(1500, cgnat, v6));
+        reject(() -> new VpnRoutePlan(1500, broadcast, v6));
+        reject(() -> new VpnRoutePlan(1500, v4, ula));
+        System.out.println("VPN route plan tests passed (19 cases)");
     }
 }

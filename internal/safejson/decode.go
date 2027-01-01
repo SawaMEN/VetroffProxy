@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"strings"
 	"unicode/utf8"
 )
 
@@ -45,7 +44,7 @@ func document(r io.Reader, maxBytes int64, lowercase bool) ([]byte, error) {
 		return nil, ErrInvalid
 	}
 	d := json.NewDecoder(bytes.NewReader(data))
-	if !uniqueValue(d, 0, lowercase) {
+	if !uniqueValue(d, 0, lowercase, true) {
 		return nil, ErrInvalid
 	}
 	if _, err := d.Token(); err != io.EOF {
@@ -54,8 +53,20 @@ func document(r io.Reader, maxBytes int64, lowercase bool) ([]byte, error) {
 	return data, nil
 }
 
+// isLowerASCIIKey rejects uppercase ASCII and any non-ASCII rune (such as
+// U+017F 'ſ' which Go's encoding/json SimpleFold maps onto ASCII 's'/'S').
+func isLowerASCIIKey(key string) bool {
+	for i := 0; i < len(key); i++ {
+		b := key[i]
+		if b < 0x20 || b >= 0x7f || (b >= 'A' && b <= 'Z') {
+			return false
+		}
+	}
+	return true
+}
+
 // Reject duplicate keys and case aliases, including in nested node objects.
-func uniqueValue(d *json.Decoder, depth int, lowercase bool) bool {
+func uniqueValue(d *json.Decoder, depth int, lowercase, requireObject bool) bool {
 	if depth > 8 {
 		return false
 	}
@@ -65,7 +76,10 @@ func uniqueValue(d *json.Decoder, depth int, lowercase bool) bool {
 	}
 	delim, ok := t.(json.Delim)
 	if !ok {
-		return true
+		return !requireObject
+	}
+	if requireObject && delim != '{' {
+		return false
 	}
 	switch delim {
 	case '{':
@@ -73,17 +87,17 @@ func uniqueValue(d *json.Decoder, depth int, lowercase bool) bool {
 		for d.More() {
 			t, err := d.Token()
 			key, ok := t.(string)
-			if err != nil || !ok || (lowercase && key != strings.ToLower(key)) || seen[key] {
+			if err != nil || !ok || (lowercase && !isLowerASCIIKey(key)) || seen[key] {
 				return false
 			}
 			seen[key] = true
-			if !uniqueValue(d, depth+1, lowercase) {
+			if !uniqueValue(d, depth+1, lowercase, false) {
 				return false
 			}
 		}
 	case '[':
 		for d.More() {
-			if !uniqueValue(d, depth+1, lowercase) {
+			if !uniqueValue(d, depth+1, lowercase, false) {
 				return false
 			}
 		}

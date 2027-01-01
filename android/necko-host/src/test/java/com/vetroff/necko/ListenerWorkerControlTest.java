@@ -90,6 +90,9 @@ public final class ListenerWorkerControlTest {
         rejected(() -> badBridge.control.start(2, 2));
         check(badBridge.starts == 0 && "failed".equals(badBridge.control.state()), "invalid bridge");
         check(badBridge.diagnostics.contains("module-info-failed"), "missing failure diagnostic");
+        badBridge.control.stop();
+        check(badBridge.stops == 0 && "stopped".equals(badBridge.control.state()),
+                "preflight failure must not invoke native stop");
 
         Fixture missingAck = new Fixture();
         missingAck.identityAck = false;

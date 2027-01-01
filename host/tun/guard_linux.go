@@ -55,8 +55,9 @@ func guardScript(p routePlan) (string, error) {
 	table := guardTable(p)
 	return fmt.Sprintf("create table inet %s\n"+
 		"add chain inet %s output { type filter hook output priority 100; policy accept; }\n"+
+		"add rule inet %s output meta skuid %d oifname \"lo\" accept\n"+
 		"add rule inet %s output meta skuid %d oifname != %q counter drop\n",
-		table, table, table, p.uid, p.device), nil
+		table, table, table, p.uid, table, p.uid, p.device), nil
 }
 
 func guardRecovery(p routePlan) string {

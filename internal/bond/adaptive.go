@@ -173,7 +173,7 @@ func (c *Client) pickAdaptive(tried []bool, op byte, bytes int, now time.Time) i
 					continue
 				}
 				otherRate, valid := adaptiveRate(c.paths[j], op, now)
-				if valid && otherRate >= 0.8*fastest && c.paths[j].inflightBytes < 3*chunkSize {
+				if valid && otherRate >= 0.8*fastest && c.paths[j].dirInflight(op) < 3*chunkSize {
 					hasHeadroom = true
 					break
 				}
@@ -188,7 +188,7 @@ func (c *Client) pickAdaptive(tried []bool, op byte, bytes int, now time.Time) i
 		}
 		// ACKed goodput is not spare link capacity. Queue reservations only
 		// estimate completion time; they do not change congestion control.
-		score := latency + 1000*float64(p.inflightBytes+int64(bytes))/rate + 3*float64(p.pending)
+		score := latency + 1000*float64(p.dirInflight(op)+int64(bytes))/rate + 3*float64(p.dirPending(op))
 		if c.RouteMode == "smart" && bondOrigin(c.Endpoints[i]) != c.DirectOrigin {
 			score += 5
 		}

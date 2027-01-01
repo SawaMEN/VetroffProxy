@@ -75,7 +75,8 @@ func (t *goH3Fallback) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	if err != nil {
 		t.h3.release(g, false)
-		if req.Context().Err() == nil {
+		var peerErr *quic.TransportError
+		if req.Context().Err() == nil && (terminalSetupError(err) || errors.As(err, &peerErr)) {
 			bond.RejectedHandshake(req.Context())
 		}
 		if req.Body != nil {
@@ -133,10 +134,18 @@ func (p *goH3Pool) check(ctx context.Context, target *url.URL) (bool, error) {
 		port = "443"
 	}
 
-	// Resolve with the caller's context. A DNS failure says nothing about UDP.
-	addr, err := resolveQUICAddr(ctx, host, port)
-	if err != nil {
-		return false, err
+	// When a host OuterDialContext is installed, the host owns DNS resolution.
+	// Only resolve locally when dialing directly without an outer dialer.
+	var addr string
+	var err error
+	if p.dial != nil {
+		addr = net.JoinHostPort(host, port)
+	} else {
+		// Resolve with the caller's context. A DNS failure says nothing about UDP.
+		addr, err = resolveQUICAddr(ctx, host, port)
+		if err != nil {
+			return false, err
+		}
 	}
 	dialCtx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()

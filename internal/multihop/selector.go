@@ -164,6 +164,9 @@ func chooseUnknown(candidates []Candidate, unknown []int, decisions uint64) int 
 // Update tracks an EWMA of complete non-long-poll operations. Callers are
 // responsible for excluding idle reads and unsuccessful HTTP replies.
 func Update(m Measurement, elapsed time.Duration, failed bool, now time.Time) Measurement {
+	if !m.LastSuccess.IsZero() && now.Sub(m.LastSuccess) > MaxSampleAge {
+		m = Measurement{}
+	}
 	if failed {
 		// Clamp a bounded moving estimate; failed requests must not invent RTT.
 		m.FailurePct += (100 - m.FailurePct) / 8

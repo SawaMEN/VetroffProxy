@@ -91,7 +91,8 @@ func newLimitedSession(link string, moduleSchema, sdkSchema int, wireVersion str
 		return nil, err
 	}
 	if fallback {
-		if (cfg.Transport != "h3-connect" && cfg.Transport != "h3-post") || cfg.TLSBackend == "nss" {
+		if (cfg.Transport != "h3-connect" && cfg.Transport != "h3-post") ||
+			cfg.TLSBackend != "go" || cfg.Reality != nil || cfg.BrowserProfile != "" {
 			return nil, errors.New("H2 fallback requires a Go H3 profile")
 		}
 		cfg.H3Fallback = "h2"
