@@ -33,6 +33,7 @@ public final class Probe extends VpnService {
     private static final String PUBLIC_KEY = "xt_n2umGrmxleGOv3AaYK6jO5ROGkGmbYDlrH-ob5To";
     private volatile boolean revoked;
     private ResultReceiver events;
+    private String tcpProfile, quicProfile;
 
     private void report(String line, int result) {
         // Only fixed test names, verdicts and exception types go to logcat.
@@ -49,6 +50,10 @@ public final class Probe extends VpnService {
             stopSelf();
             return START_NOT_STICKY;
         }
+        tcpProfile = intent.getStringExtra("tcp");
+        quicProfile = intent.getStringExtra("quic");
+        if (tcpProfile == null) tcpProfile = "auto";
+        if (quicProfile == null) quicProfile = "auto";
         Notification.Builder n;
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationChannel channel = new NotificationChannel("test", "Проверка VPN", NotificationManager.IMPORTANCE_LOW);
@@ -111,13 +116,19 @@ public final class Probe extends VpnService {
                     mode, "example.org", PUBLIC_KEY, "0123456789abcdef", "firefox-162");
             Androidsdk.validateLink(link);
             AtomicBoolean protectedFd = new AtomicBoolean();
-            Session s = Androidtun.startProtected(link, tun.getFd(), 1500, "", "", true, fd -> {
+            Session s = Androidtun.startProtectedWithCongestion(link, tun.getFd(), 1500, "", "", true,
+                    h3 ? "auto" : tcpProfile, h3 ? quicProfile : "auto", fd -> {
                 boolean result = !revoked && protect(fd);
                 protectedFd.set(result);
                 return result;
             });
             try {
-                if (!routed() || !s.running() || !s.statusJSON().contains("\"security\":\"reality\""))
+                String status = s.statusJSON();
+                String selected = h3 ? quicProfile : tcpProfile;
+                String field = h3 ? "quic_congestion" : "tcp_congestion";
+                if (!routed() || !s.running() || !status.contains("\"security\":\"reality\""))
+                    throw new IOException();
+                if (!"auto".equals(selected) && !status.contains("\"" + field + "\":\"" + selected + "\""))
                     throw new IOException();
                 // Only this app's /32 test flow is captured. The peer deliberately
                 // closes before the SDK authenticates, so connect can fail.

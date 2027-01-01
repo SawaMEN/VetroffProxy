@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/SawaMEN/VetroffProxy/internal/congestion"
 	"github.com/SawaMEN/VetroffProxy/internal/h2profile"
 	"github.com/SawaMEN/VetroffProxy/internal/i18n"
 	"github.com/SawaMEN/VetroffProxy/internal/neqo"
@@ -45,11 +46,17 @@ func makeH3Transport(mode, backend string, config *tls.Config, clientProfile str
 	if backend != "go" {
 		return nil, i18n.Error("HTTP/3 requires a compiled QUIC backend matching the TLS policy")
 	}
+	if err := congestion.ValidateQUIC(quic.quicCC, "quic-go"); err != nil {
+		return nil, err
+	}
+	if quic.quicCC == "prague" && dial != nil {
+		return nil, errors.New("Prague requires a native ECN-capable UDP socket")
+	}
 	var selected tlsTransport
 	if quic.fallback {
 		selected = newGoH3Fallback(config, quic, dial)
 	} else {
-		selected = newH3ConnectTransport(config, quic.timeout, dial)
+		selected = newH3ConnectTransport(config, quic.timeout, quic.quicCC, dial)
 		if quic.status != nil {
 			selected = observedTransport{tlsTransport: selected, status: quic.status, route: "h3"}
 		}
@@ -60,8 +67,12 @@ func makeH3Transport(mode, backend string, config *tls.Config, clientProfile str
 	return selected, nil
 }
 
-func quicConfig() *quic.Config {
-	return &quic.Config{
+func quicConfig(cc string) *quic.Config {
+	algorithm := quic.CongestionControlNewReno
+	if cc == "prague" {
+		algorithm = quic.CongestionControlPrague
+	}
+	return &quic.Config{CongestionControl: algorithm,
 		HandshakeIdleTimeout: 10 * time.Second, MaxIdleTimeout: 90 * time.Second,
 		MaxIncomingStreams: 32, MaxIncomingUniStreams: 8,
 		InitialStreamReceiveWindow: 64 << 10, MaxStreamReceiveWindow: 512 << 10,
@@ -119,11 +130,11 @@ func dialQUIC(ctx context.Context, addr string, cfg *tls.Config, qcfg *quic.Conf
 	return conn, nil
 }
 
-func newH3ConnectTransport(config *tls.Config, timeout time.Duration, dial contextDial) tlsTransport {
+func newH3ConnectTransport(config *tls.Config, timeout time.Duration, cc string, dial contextDial) tlsTransport {
 	cfg := config.Clone()
 	cfg.NextProtos = []string{http3.NextProtoH3}
 	recovery := &h3RecoveryTransport{newPool: func() h3Pool {
-		t := &http3.Transport{TLSClientConfig: cfg.Clone(), QUICConfig: quicConfig(), DisableCompression: true, MaxResponseHeaderBytes: 32 << 10}
+		t := &http3.Transport{TLSClientConfig: cfg.Clone(), QUICConfig: quicConfig(cc), DisableCompression: true, MaxResponseHeaderBytes: 32 << 10}
 		// Complete verified TLS before credentials; each connection owns UDP.
 		t.Dial = func(ctx context.Context, addr string, tlsCfg *tls.Config, qCfg *quic.Config) (*quic.Conn, error) {
 			if timeout > 0 {
@@ -140,7 +151,10 @@ func newH3ConnectTransport(config *tls.Config, timeout time.Duration, dial conte
 
 func (s *Server) ServeHTTP3(ctx context.Context, packetConn net.PacketConn, config *tls.Config, maxConnections int) error {
 	if neqo.Available {
-		return neqo.ServeHTTP3(ctx, packetConn, config, maxConnections, s)
+		return neqo.ServeHTTP3(ctx, packetConn, config, maxConnections, s.QUICCongestion, s)
+	}
+	if err := congestion.ValidateQUIC(s.QUICCongestion, "quic-go"); err != nil {
+		return err
 	}
 	if maxConnections < 1 {
 		return errors.New("invalid HTTP/3 connection limit")
@@ -162,7 +176,7 @@ func (s *Server) ServeHTTP3(ctx context.Context, packetConn net.PacketConn, conf
 	cfg.MinVersion = tls.VersionTLS13
 	cfg.MaxVersion = tls.VersionTLS13
 	cfg.NextProtos = []string{http3.NextProtoH3}
-	listener, err := transport.ListenEarly(cfg, quicConfig())
+	listener, err := transport.ListenEarly(cfg, quicConfig(s.QUICCongestion))
 	if err != nil {
 		return err
 	}

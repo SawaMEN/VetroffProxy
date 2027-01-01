@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/SawaMEN/VetroffProxy/internal/bond"
+	"github.com/SawaMEN/VetroffProxy/internal/congestion"
 	"github.com/SawaMEN/VetroffProxy/internal/enginestatus"
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
@@ -37,11 +38,11 @@ func newGoH3Fallback(config *tls.Config, settings quicSettings, dial contextDial
 	}
 	cfg := config.Clone()
 	cfg.NextProtos = []string{http3.NextProtoH3}
-	h2, _ := newGoTransportWithProfile(config, "", dial)
+	h2, _ := newGoTransportWithProfile(config, "", congestion.TCPDial(dial, settings.tcpCC))
 	t := &goH3Fallback{h2: h2, status: settings.status}
 	t.h3.newPool = func() h3Pool {
 		return &goH3Pool{
-			dial: dial, selector: h3Selector{status: settings.status},
+			dial: dial, congestion: settings.quicCC, selector: h3Selector{status: settings.status},
 			config:  cfg,
 			timeout: timeout,
 			clients: make(map[string]*http3.ClientConn),
@@ -90,12 +91,13 @@ func (t *goH3Fallback) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 type goH3Pool struct {
-	dial     contextDial
-	selector h3Selector
-	config   *tls.Config
-	timeout  time.Duration
-	mu       sync.Mutex
-	clients  map[string]*http3.ClientConn
+	congestion string
+	dial       contextDial
+	selector   h3Selector
+	config     *tls.Config
+	timeout    time.Duration
+	mu         sync.Mutex
+	clients    map[string]*http3.ClientConn
 }
 
 func (p *goH3Pool) live(host string) bool {
@@ -137,7 +139,7 @@ func (p *goH3Pool) check(ctx context.Context, target *url.URL) (bool, error) {
 	}
 	dialCtx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
-	conn, err := dialQUIC(dialCtx, addr, cfg, quicConfig(), p.dial)
+	conn, err := dialQUIC(dialCtx, addr, cfg, quicConfig(p.congestion), p.dial)
 	if err != nil {
 		if ctx.Err() == nil && unreachableQUIC(err) {
 			return true, nil

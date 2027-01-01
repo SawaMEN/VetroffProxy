@@ -28,6 +28,7 @@ Check for `build_flavor` set to `mozilla`, with only `nss` in `tls_backends` and
 
 ## Features
 
+- [TCP and QUIC congestion control](docs/CONGESTION.md) for each sender. Run `./vetroff congestion --lang en` for availability and recommendations.
 - HTTP/2, HTTP/3, WebSocket and XHTTP. The Go client supports optional pre-request H2 fallback for H3.
 - [VAT](docs/VAT.md) keeps a TCP session on a shared Bond Hub when switching between HTTP/3 and HTTP/2. One server listening on the same TCP and UDP port is sufficient.
 - UDP, multiple nodes, Bonding and SOCKS5 cascades. See [combined modes and upgrade order (Russian)](docs/COMBINATIONS.md).

@@ -52,16 +52,39 @@ func CreateRealityLink(serverURL, username, password, transport, serverName, pub
 	})
 }
 
+// CongestionProfilesJSON returns the local selector entries in ru or en.
+// No link, credentials or network access are needed.
+func CongestionProfilesJSON(language string) string {
+	data, err := json.Marshal(vetroff.CongestionProfiles(language))
+	if err != nil {
+		return "[]"
+	}
+	return string(data)
+}
+
 // NewProtectedSession applies the VPN bypass before each carrier connect.
 func NewProtectedSession(link string, protector SocketProtector) (*Session, error) {
+	return NewProtectedSessionWithCongestion(link, "", "", protector)
+}
+
+// NewProtectedSessionWithCongestion sets local sender policies without changing
+// the link. Protection remains mandatory, including on HTTP/2 recovery.
+func NewProtectedSessionWithCongestion(link, tcp, quic string, protector SocketProtector) (*Session, error) {
 	if protector == nil {
 		return nil, errors.New("socket protector required")
 	}
+	return newSession(link, tcp, quic, protector)
+}
+
+func newSession(link, tcp, quic string, protector SocketProtector) (*Session, error) {
 	cfg, err := vetroff.ClientConfigFromLink(link)
 	if err != nil {
 		return nil, err
 	}
-	cfg.ProtectSocket = func(fd int) bool { return protector.Protect(int32(fd)) }
+	cfg.TCPCongestion, cfg.QUICCongestion = tcp, quic
+	if protector != nil {
+		cfg.ProtectSocket = func(fd int) bool { return protector.Protect(int32(fd)) }
+	}
 	c, err := vetroff.NewClient(cfg)
 	if err != nil {
 		return nil, err
@@ -72,11 +95,12 @@ func NewProtectedSession(link string, protector SocketProtector) (*Session, erro
 // NewSession validates a canonical vetroff:// link, including its credentials.
 // Keep the link confidential; never write it to logs.
 func NewSession(link string) (*Session, error) {
-	client, err := vetroff.NewClientFromLink(link)
-	if err != nil {
-		return nil, err
-	}
-	return &Session{client: client}, nil
+	return newSession(link, "", "", nil)
+}
+
+// NewSessionWithCongestion is for hosts that already exclude their own UID.
+func NewSessionWithCongestion(link, tcp, quic string) (*Session, error) {
+	return newSession(link, tcp, quic, nil)
 }
 
 // StartSOCKS starts a private, unauthenticated SOCKS5 listener on a random

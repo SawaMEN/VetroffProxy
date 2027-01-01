@@ -28,5 +28,5 @@ func retryableBondH3(err error) bool { return neqo.RetryableReset(err) }
 
 // ServeHTTP3 uses the same server policy as TCP. The caller owns packetConn.
 func (s *Server) ServeHTTP3(ctx context.Context, packetConn net.PacketConn, config *tls.Config, maxConnections int) error {
-	return neqo.ServeHTTP3(ctx, packetConn, config, maxConnections, s)
+	return neqo.ServeHTTP3(ctx, packetConn, config, maxConnections, s.QUICCongestion, s)
 }

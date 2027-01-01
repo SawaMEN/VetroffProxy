@@ -15,6 +15,7 @@ import (
 
 	"github.com/SawaMEN/VetroffProxy/internal/browserprofile"
 	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
+	"github.com/SawaMEN/VetroffProxy/internal/congestion"
 	"github.com/SawaMEN/VetroffProxy/internal/h2profile"
 	"github.com/SawaMEN/VetroffProxy/internal/neqo"
 	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
@@ -27,9 +28,10 @@ import (
 // Config is local client policy. It is not serialized into connection links.
 // Engine is builtin (default), auto, mozilla (NSS/Neqo) or necko (owned runtime).
 type Config struct {
-	Reality     *reality.ClientConfig
-	RealityFile string
-	NeckoBundle string
+	TCPCongestion, QUICCongestion string
+	Reality                       *reality.ClientConfig
+	RealityFile                   string
+	NeckoBundle                   string
 	// AutoNeckoExcluded prevents selecting Necko for features that its runtime cannot enforce.
 	// Explicit necko mode still rejects unsupported policy at its existing validation boundary.
 	AutoNeckoExcluded    bool
@@ -120,6 +122,14 @@ func (p Plan) profiles() tunnel.MozillaProfiles {
 
 // Resolve selects a transport supported by the build and the requested policy.
 func Resolve(cfg Config) (Plan, error) {
+	cfg.TCPCongestion = congestion.Canonical(cfg.TCPCongestion)
+	cfg.QUICCongestion = congestion.Canonical(cfg.QUICCongestion)
+	if cfg.TCPCongestion != "" || cfg.QUICCongestion != "" {
+		if cfg.Engine == "necko" || cfg.NeckoBundle != "" {
+			return Plan{}, errors.New("Necko owns congestion control; use auto profiles or a native engine")
+		}
+		cfg.AutoNeckoExcluded = true
+	}
 	if cfg.Transport == "vat" {
 		return resolveVAT(cfg)
 	}
@@ -335,14 +345,20 @@ func resolveMozillaTCPProfiles(cfg Config, nssVersion string) (Config, error) {
 // is installed before the final transport is used. The NSS/Neqo adapters
 // continue to enforce CA, SNI, SPKI, ALPN and request-before-fallback rules.
 func (p Plan) Apply(c *tunnel.Client, serverName, pin string) error {
-	if p.Transport == "vat" {
+	vat := p.Transport == "vat"
+	if vat {
 		p.Transport = "h3-connect"
-		if err := p.apply(c, serverName, pin, nil); err != nil {
-			return err
-		}
+	}
+	if err := p.apply(c, serverName, pin, nil); err != nil {
+		return err
+	}
+	if err := c.SetCongestion(p.TCPCongestion, p.QUICCongestion); err != nil {
+		return err
+	}
+	if vat {
 		return c.ConfigureVAT()
 	}
-	return p.apply(c, serverName, pin, nil)
+	return nil
 }
 
 // ApplyWithDialer transfers physical connections to the host without

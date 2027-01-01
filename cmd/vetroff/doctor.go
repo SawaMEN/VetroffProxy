@@ -28,6 +28,7 @@ const doctorPayloadBytes = 32
 var errDoctor = errors.New("connection diagnosis failed")
 
 type doctorOptions struct {
+	tcpCC, quicCC                         string
 	linkFile, ca, engine, target, network string
 	serverIndex                           int
 	timeout                               time.Duration
@@ -65,6 +66,7 @@ func doctorCommand(parent context.Context, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("vetroff doctor", flag.ContinueOnError)
 	fs.SetOutput(io.Discard) // Never echo invalid values, paths or flag names.
 	o := doctorOptions{}
+	tcpCC, quicCC := congestionFlags(fs)
 	fs.StringVar(&o.linkFile, "link-file", "", "private client profile file")
 	fs.StringVar(&o.ca, "ca-cert", "", "additional trusted certificate PEM")
 	fs.StringVar(&o.engine, "engine", defaultClientEngine(), "client engine: auto, builtin, mozilla or necko")
@@ -85,6 +87,7 @@ func doctorCommand(parent context.Context, args []string, out io.Writer) error {
 	if fs.NArg() != 0 || o.linkFile == "" || o.linkFile == "-" || o.serverIndex < 0 || o.serverIndex > 7 || o.timeout < 100*time.Millisecond || o.timeout > 2*time.Minute || (o.network != "tcp" && o.network != "udp") || !doctorTargetValid(o.target) {
 		return errors.New("doctor requires a profile file, valid echo target, tcp/udp mode, server index 0..7 and timeout 100ms..2m")
 	}
+	o.tcpCC, o.quicCC = *tcpCC, *quicCC
 	ctx, cancel := context.WithTimeout(parent, o.timeout)
 	defer cancel()
 	r := runDoctor(ctx, o, net.DefaultResolver.LookupIPAddr)
@@ -189,7 +192,7 @@ func runDoctor(ctx context.Context, o doctorOptions, lookup func(context.Context
 	if c.Transport == "vat" {
 		fallback = "h2"
 	}
-	plan, err := transportengine.Resolve(transportengine.Config{Engine: o.engine, Transport: c.Transport, TLSBackend: c.TLSBackend, H3Fallback: fallback, Reality: c.Reality, BrowserProfile: c.BrowserProfile,
+	plan, err := transportengine.Resolve(transportengine.Config{TCPCongestion: o.tcpCC, QUICCongestion: o.quicCC, Engine: o.engine, Transport: c.Transport, TLSBackend: c.TLSBackend, H3Fallback: fallback, Reality: c.Reality, BrowserProfile: c.BrowserProfile,
 		AutoNeckoExcluded: (c.ProtocolPolicy == contract.ProtocolStrict || c.Padding || c.AdaptivePadding) && !transportengine.NativeHTTPHeaders(c.Transport)})
 	var client *tunnel.Client
 	if err == nil {

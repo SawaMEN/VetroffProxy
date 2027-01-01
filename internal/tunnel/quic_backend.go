@@ -11,6 +11,7 @@ import (
 
 	"github.com/SawaMEN/VetroffProxy/internal/bond"
 	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
+	"github.com/SawaMEN/VetroffProxy/internal/congestion"
 	"github.com/SawaMEN/VetroffProxy/internal/enginestatus"
 	"github.com/SawaMEN/VetroffProxy/internal/neqo"
 )
@@ -18,11 +19,44 @@ import (
 func isH3Transport(mode string) bool { return mode == "h3-post" || mode == "h3-connect" }
 
 type quicSettings struct {
-	profile  string
-	backend  string
-	fallback bool
-	timeout  time.Duration
-	status   *enginestatus.Recorder
+	// Both settings travel with the pool, including per-origin TLS identities.
+	tcpCC, quicCC string
+	profile       string
+	backend       string
+	fallback      bool
+	timeout       time.Duration
+	status        *enginestatus.Recorder
+}
+
+// SetCongestion applies local sender choices to the resolved transport before
+// any connection is opened. Rebuild once and keep the old pool on errors.
+func (c *Client) SetCongestion(tcp, quic string) error {
+	tcp, quic = congestion.Canonical(tcp), congestion.Canonical(quic)
+	if tcp == "" && quic == "" && c.quic.tcpCC == "" && c.quic.quicCC == "" {
+		return nil
+	}
+	if c.managed != nil || c.bondClient != nil || c.bondDiscovery != nil {
+		return errors.New("congestion profiles require a native transport before Bond")
+	}
+	if !isH3Transport(c.nativeTransport) && quic != "" {
+		return congestion.ErrNoQUIC
+	}
+	if isH3Transport(c.nativeTransport) && !c.quic.fallback && tcp != "" {
+		return congestion.ErrNoTCP
+	}
+	if err := congestion.ValidateTCP(tcp); err != nil {
+		return err
+	}
+	if err := congestion.ValidateQUIC(quic, c.quic.backend); err != nil {
+		return err
+	}
+	old := c.quic
+	c.quic.tcpCC, c.quic.quicCC = tcp, quic
+	if err := c.SetTLSBackend(c.backend); err != nil {
+		c.quic = old
+		return err
+	}
+	return nil
 }
 
 // SetQUICBackend configures HTTP/3 CONNECT and POST. Configure after SetTransport and

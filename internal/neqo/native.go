@@ -159,10 +159,10 @@ type serverEngine struct {
 const realityMode = "reality-quic-v1"
 
 func newServerEngine(nickname, local string, limit int) (*serverEngine, error) {
-	return startServerEngine(nickname, local, limit, false)
+	return startServerEngine(nickname, local, limit, false, "")
 }
 
-func startServerEngine(nickname, local string, limit int, reality bool) (*serverEngine, error) {
+func startServerEngine(nickname, local string, limit int, reality bool, cc string) (*serverEngine, error) {
 	if limit < 1 || limit > 512 {
 		return nil, errors.New("invalid Neqo server limit")
 	}
@@ -170,6 +170,9 @@ func startServerEngine(nickname, local string, limit int, reality bool) (*server
 		return nil, err
 	}
 	settings := putFields(nickname, local)
+	if cc != "" {
+		settings = append(settings, putFields("cc-v1", cc)...)
+	}
 	if reality {
 		settings = append(settings, putFields(realityMode)...)
 	}

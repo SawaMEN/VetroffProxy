@@ -51,6 +51,7 @@ func checkConfigCommand(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("vetroff check-config", flag.ContinueOnError)
 	// Flag parser errors echo user input; return fixed messages instead.
 	fs.SetOutput(io.Discard)
+	tcpCC, quicCC := congestionFlags(fs)
 	server := fs.String("config", "", "private server JSON file")
 	link := fs.String("link-file", "", "private client profile file (stdin is not supported)")
 	ca := fs.String("ca-cert", "", "additional client trusted certificate PEM")
@@ -71,7 +72,7 @@ func checkConfigCommand(args []string, out io.Writer) error {
 	if *server != "" {
 		conflict := false
 		fs.Visit(func(f *flag.Flag) {
-			if f.Name == "engine" || f.Name == "ca-cert" {
+			if f.Name == "engine" || f.Name == "ca-cert" || f.Name == "tcp-congestion" || f.Name == "quic-congestion" {
 				conflict = true
 			}
 		})
@@ -85,7 +86,7 @@ func checkConfigCommand(args []string, out io.Writer) error {
 		checkServerConfig(*server, &r)
 	} else {
 		r.Role = "client"
-		checkClientConfig(*link, *ca, *engine, &r)
+		checkClientConfig(*link, *ca, *engine, *tcpCC, *quicCC, &r)
 	}
 	if *jsonOutput {
 		if err := json.NewEncoder(out).Encode(r); err != nil {
@@ -211,6 +212,8 @@ func checkServerConfig(path string, r *configReport) {
 		r.Settings = map[string]any{"h3": c.H3Listen != "", "udp": c.EnableUDP, "managed_users": c.UsersFile != "", "cascade": c.EgressProxy != "", "bond_hub": c.BondHub, "bond_relay": c.BondUpstream != "", "max_tunnels": c.MaxTunnels, "max_connections": c.MaxConnections}
 		r.Settings["protocol_policy"] = c.ProtocolPolicy.Effective()
 		r.Settings["probe_guard"] = c.ProbeKey != ""
+		r.Settings["tcp_congestion"] = c.TCPCongestion
+		r.Settings["quic_congestion"] = c.QUICCongestion
 		r.Settings["padding"] = c.Padding
 		r.Settings["allow_private"] = c.AllowPrivate
 		r.Settings["tls_not_after"] = certExpiry.Format(time.RFC3339)
@@ -218,7 +221,7 @@ func checkServerConfig(path string, r *configReport) {
 	}
 }
 
-func checkClientConfig(path, ca, engine string, r *configReport) {
+func checkClientConfig(path, ca, engine, tcpCC, quicCC string, r *configReport) {
 	c, err := profile.ReadSecretFile(path)
 	r.add("client_profile", "private regular connection file, valid profile and compatible options", err)
 	if err != nil {
@@ -228,7 +231,7 @@ func checkClientConfig(path, ca, engine string, r *configReport) {
 		r.add("client_trust", "REALITY cannot use custom CA", errCheckConfig)
 		return
 	}
-	plan, err := transportengine.Resolve(transportengine.Config{Engine: engine, Transport: c.Transport, H3Fallback: c.H3Fallback, TLSBackend: c.TLSBackend, Reality: c.Reality, BrowserProfile: c.BrowserProfile,
+	plan, err := transportengine.Resolve(transportengine.Config{TCPCongestion: tcpCC, QUICCongestion: quicCC, Engine: engine, Transport: c.Transport, H3Fallback: c.H3Fallback, TLSBackend: c.TLSBackend, Reality: c.Reality, BrowserProfile: c.BrowserProfile,
 		AutoNeckoExcluded: (c.ProtocolPolicy == contract.ProtocolStrict || !c.Bond && (c.Padding || c.AdaptivePadding)) && !transportengine.NativeHTTPHeaders(c.Transport)})
 	r.add("engine", "requested engine is compatible with this build and profile", err)
 	if err != nil {
@@ -273,6 +276,8 @@ func checkClientConfig(path, ca, engine string, r *configReport) {
 	if r.OK {
 		status := client.TransportStatus()
 		r.Settings = map[string]any{"profile_version": c.Version, "security": status.Security, "browser_profile": status.BrowserProfile, "engine": status.Engine, "transport": status.Transport, "tls_backend": status.TLSBackend, "quic_backend": status.QUICBackend, "servers": len(c.Servers), "bond": c.Bond, "discover": c.Discover, "padding": c.Padding, "adaptive_padding": c.AdaptivePadding, "bond_udp": c.BondUDP, "h3_fallback": c.H3Fallback, "balance": c.Balance, "connect_timeout": c.ConnectTimeout, "attempt_timeout": c.AttemptTimeout, "nss_available": buildinfo.NSSAvailable}
+		r.Settings["tcp_congestion"] = status.TCPCongestion
+		r.Settings["quic_congestion"] = status.QUICCongestion
 		r.Settings["protocol_policy"] = c.ProtocolPolicy.Effective()
 		r.Settings["probe_guard"] = c.ProbeKey != ""
 	}

@@ -52,7 +52,7 @@ func serveListeners(parent context.Context, server *http.Server, handler *tunnel
 		count++
 		go func() {
 			if cfg != nil {
-				results <- neqo.ServeRealityHTTP3(ctx, udp, cfg, limit, handler)
+				results <- neqo.ServeRealityHTTP3(ctx, udp, cfg, limit, handler.QUICCongestion, handler)
 			} else {
 				results <- handler.ServeHTTP3(ctx, udp, config, limit)
 			}

@@ -43,6 +43,7 @@ func RetryableReset(err error) bool {
 type DialFunc = func(context.Context, string, string) (net.Conn, error)
 
 type Config struct {
+	Congestion       string // Local QUIC sender profile. Empty preserves the library default.
 	DialContext      DialFunc
 	TLS              *tls.Config
 	HandshakeTimeout time.Duration

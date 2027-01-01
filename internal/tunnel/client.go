@@ -173,6 +173,7 @@ func (c *Client) SetProfileStatus(isReality bool, browser, tls, h2 string) {
 // TransportStatus returns aggregate, privacy-safe engine observations.
 func (c *Client) TransportStatus() enginestatus.Snapshot {
 	s := c.status.Snapshot()
+	s.TCPCongestion, s.QUICCongestion = c.quic.tcpCC, c.quic.quicCC
 	if c.vat {
 		s.Transport = "vat"
 	}

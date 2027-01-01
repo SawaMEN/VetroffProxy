@@ -12,6 +12,9 @@ import (
 // Snapshot is a thread-safe copy. A selected route does not mean an HTTP
 // request succeeded, and the last route may differ from concurrent requests.
 type Snapshot struct {
+	// Requested sender policies. Omitted values retain the OS or QUIC default.
+	TCPCongestion       string     `json:"tcp_congestion,omitempty"`
+	QUICCongestion      string     `json:"quic_congestion,omitempty"`
 	Security            string     `json:"security"`
 	BrowserProfile      string     `json:"browser_profile,omitempty"`
 	TLSClientProfile    string     `json:"tls_client_profile,omitempty"`

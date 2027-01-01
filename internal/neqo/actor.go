@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SawaMEN/VetroffProxy/internal/congestion"
 	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
 	"github.com/SawaMEN/VetroffProxy/internal/reality"
 )
@@ -116,6 +117,9 @@ func (c *connection) run() {
 	settings := putFields(c.name, socket.LocalAddr().String(), socket.RemoteAddr().String())
 	if c.owner.browserProfile != "" {
 		settings = append(settings, putFields(c.owner.browserProfile)...)
+	}
+	if c.owner.congestion != "" {
+		settings = append(settings, putFields("cc-v1", c.owner.congestion)...)
 	}
 	if c.owner.reality != nil {
 		proof, err = nsstls.BeginRealityQUIC(c.owner.reality, nil)
@@ -695,18 +699,21 @@ func (k *serverKeys) collect(e *serverEngine) error {
 
 // ServeHTTP3 borrows the packet socket. Context cancellation interrupts all
 // pending I/O and waits for handlers before releasing the certificate tokens.
-func ServeHTTP3(parent context.Context, conn net.PacketConn, config *tls.Config, limit int, handler http.Handler) error {
-	return serveHTTP3(parent, conn, config, nil, limit, handler)
+func ServeHTTP3(parent context.Context, conn net.PacketConn, config *tls.Config, limit int, cc string, handler http.Handler) error {
+	return serveHTTP3(parent, conn, config, nil, limit, cc, handler)
 }
 
-func ServeRealityHTTP3(parent context.Context, conn net.PacketConn, identity *reality.Server, limit int, handler http.Handler) error {
+func ServeRealityHTTP3(parent context.Context, conn net.PacketConn, identity *reality.Server, limit int, cc string, handler http.Handler) error {
 	if identity == nil || identity.Name() == "" {
 		return reality.ErrConfig
 	}
-	return serveHTTP3(parent, conn, &tls.Config{SessionTicketsDisabled: true}, identity, limit, handler)
+	return serveHTTP3(parent, conn, &tls.Config{SessionTicketsDisabled: true}, identity, limit, cc, handler)
 }
 
-func serveHTTP3(parent context.Context, conn net.PacketConn, config *tls.Config, identity *reality.Server, limit int, handler http.Handler) (retErr error) {
+func serveHTTP3(parent context.Context, conn net.PacketConn, config *tls.Config, identity *reality.Server, limit int, cc string, handler http.Handler) (retErr error) {
+	if err := congestion.ValidateQUIC(cc, "neqo"); err != nil {
+		return err
+	}
 	if parent == nil || conn == nil || config == nil || limit < 1 || handler == nil {
 		return errors.New("invalid Neqo HTTP/3 server arguments")
 	}
@@ -752,7 +759,7 @@ func serveHTTP3(parent context.Context, conn net.PacketConn, config *tls.Config,
 		defer proof.Close()
 	}
 	limit = min(limit, 512)
-	engine, err := startServerEngine(nickname, socket.bound.String(), limit, identity != nil)
+	engine, err := startServerEngine(nickname, socket.bound.String(), limit, identity != nil, congestion.Canonical(cc))
 	if err != nil {
 		return err
 	}

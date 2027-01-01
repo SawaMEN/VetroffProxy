@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/SawaMEN/VetroffProxy/internal/congestion"
 	"github.com/SawaMEN/VetroffProxy/internal/neqo"
 	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
 	"github.com/SawaMEN/VetroffProxy/internal/reality"
@@ -55,19 +56,20 @@ func (c *Client) installReality(backend string) error {
 	}
 	var outer tlsTransport
 	var err error
+	tcpDial := congestion.TCPDial(c.outerDial, c.quic.tcpCC)
 	route := "h2"
 	if isH3Transport(mode) {
 		if c.quic.backend != "neqo" || c.h2ReceiveProfile != "" || c.tlsClientProfile != "" {
 			return reality.ErrConfig
 		}
 		route = "h3"
-		h3, err := neqo.NewRealityTransport(c.reality, c.quic.timeout, c.quic.profile, c.outerDial)
+		h3, err := neqo.NewRealityTransport(c.reality, c.quic.timeout, c.quic.profile, c.quic.quicCC, c.outerDial)
 		if err != nil {
 			return err
 		}
 		outer = h3
 		if c.quic.fallback {
-			h2, err := nsstls.NewRealityTransport(c.reality, c.quic.profile, c.quic.profile, c.outerDial)
+			h2, err := nsstls.NewRealityTransport(c.reality, c.quic.profile, c.quic.profile, tcpDial)
 			if err != nil {
 				h3.CloseIdleConnections()
 				return err
@@ -78,7 +80,7 @@ func (c *Client) installReality(backend string) error {
 		if c.quic.backend != "" || c.quic.timeout != 0 || (mode != "h2-connect" && mode != "h2-post" && !xhttp.IsMode(mode)) {
 			return reality.ErrConfig
 		}
-		outer, err = nsstls.NewRealityTransport(c.reality, c.h2ReceiveProfile, c.tlsClientProfile, c.outerDial)
+		outer, err = nsstls.NewRealityTransport(c.reality, c.h2ReceiveProfile, c.tlsClientProfile, tcpDial)
 	}
 	if err != nil {
 		return err

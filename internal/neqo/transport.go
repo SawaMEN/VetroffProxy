@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/SawaMEN/VetroffProxy/internal/browserprofile"
+	"github.com/SawaMEN/VetroffProxy/internal/congestion"
 	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
 	"github.com/SawaMEN/VetroffProxy/internal/reality"
 	"golang.org/x/net/http/httpguts"
@@ -38,6 +39,7 @@ const (
 type transport struct {
 	dial           DialFunc
 	browserProfile string
+	congestion     string
 	reality        *reality.Client
 	config         *tls.Config
 	timeout        time.Duration
@@ -94,14 +96,14 @@ type stream struct {
 	headerSeen               bool
 }
 
-func NewRealityTransport(identity *reality.Client, timeout time.Duration, browserProfile string, dial DialFunc) (Transport, error) {
+func NewRealityTransport(identity *reality.Client, timeout time.Duration, browserProfile, cc string, dial DialFunc) (Transport, error) {
 	if identity == nil || identity.Name() == "" {
 		return nil, reality.ErrConfig
 	}
 	if !nsstls.RealityQUICAvailable() {
 		return nil, reality.ErrUnavailable
 	}
-	cfg := Config{DialContext: dial, TLS: &tls.Config{ServerName: identity.Name(), SessionTicketsDisabled: true}, HandshakeTimeout: timeout, BrowserProfile: browserProfile}
+	cfg := Config{Congestion: cc, DialContext: dial, TLS: &tls.Config{ServerName: identity.Name(), SessionTicketsDisabled: true}, HandshakeTimeout: timeout, BrowserProfile: browserProfile}
 	return newTransport(cfg, identity)
 }
 
@@ -110,6 +112,9 @@ func NewTransport(config Config) (Transport, error) {
 }
 
 func newTransport(config Config, identity *reality.Client) (Transport, error) {
+	if err := congestion.ValidateQUIC(config.Congestion, "neqo"); err != nil {
+		return nil, err
+	}
 	if config.BrowserProfile != "" && !browserprofile.IsFirefox(config.BrowserProfile) {
 		return nil, errors.New("unsupported Neqo browser profile")
 	}
@@ -136,7 +141,7 @@ func newTransport(config Config, identity *reality.Client) (Transport, error) {
 	if err := <-checked; err != nil {
 		return nil, err
 	}
-	return &transport{dial: config.DialContext, browserProfile: browserprofile.Canonical(config.BrowserProfile), reality: identity, config: config.TLS.Clone(), timeout: timeout, origins: make(map[string]*connection), live: make(map[*connection]struct{})}, nil
+	return &transport{congestion: congestion.Canonical(config.Congestion), dial: config.DialContext, browserProfile: browserprofile.Canonical(config.BrowserProfile), reality: identity, config: config.TLS.Clone(), timeout: timeout, origins: make(map[string]*connection), live: make(map[*connection]struct{})}, nil
 }
 
 // acquire never reuses a draining or expired native engine. A retired engine

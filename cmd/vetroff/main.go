@@ -19,6 +19,7 @@ import (
 	"github.com/SawaMEN/VetroffProxy/internal/bootstrap"
 	"github.com/SawaMEN/VetroffProxy/internal/browserprofile"
 	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
+	"github.com/SawaMEN/VetroffProxy/internal/congestion"
 	"github.com/SawaMEN/VetroffProxy/internal/contract"
 	"github.com/SawaMEN/VetroffProxy/internal/egress"
 	"github.com/SawaMEN/VetroffProxy/internal/neqo"
@@ -87,6 +88,14 @@ func main() {
 			log.Fatal(err)
 		}
 		return
+	case "congestion":
+		fs := i18n.NewFlagSet("vetroff congestion")
+		asJSON := fs.Bool("json", false, i18n.Text("print profiles as JSON"))
+		i18n.Parse(fs, os.Args[2:])
+		if err := printCongestion(os.Stdout, *asJSON); err != nil {
+			log.Fatal(err)
+		}
+		return
 	case "version":
 		fs := i18n.NewFlagSet("vetroff version")
 		asJSON := fs.Bool("json", false, i18n.Text("print machine-readable build information"))
@@ -102,6 +111,7 @@ func main() {
 
 	case "setup":
 		fs := i18n.NewFlagSet("vetroff setup")
+		tcpCC, quicCC := congestionFlags(fs)
 		protocolPolicy := fs.String("protocol-policy", "builtin", "protocol confirmation: builtin or strict (strict generates a direct single-node profile)")
 		xhttpPath := fs.String("xhttp-path", "", i18n.Text("XHTTP path prefix (setup generates a random route by default)"))
 		xhttpHost := fs.String("xhttp-host", "", i18n.Text("outer XHTTP Host override (does not change TLS SNI)"))
@@ -141,7 +151,7 @@ func main() {
 		if err := stealth.ValidateTrafficShaping(*trafficShaping, *adaptivePadding); err != nil {
 			log.Fatal(err)
 		}
-		if err := bootstrap.Generate(bootstrap.Options{Padding: *padding, AutoCertificate: *autoCert, AdaptivePadding: *adaptivePadding, ProbeGuard: *probeGuard, AdaptiveFragmentation: *adaptiveFragmentation, TrafficShaping: *trafficShaping, TimingJitter: *timingJitter, ProtocolPolicy: wirePolicy, Server: *server, Certificate: *cert, PrivateKey: *key, Output: *out, SNI: *sni, CACertFile: *ca, JoinLinkFile: *join, UpstreamCAFile: *upstreamCA, WebRoot: *web, TLSBackend: *backend, Transport: *transport, XHTTPPath: *xhttpPath, XHTTPHost: *xhttpHost, EnableUDP: *enableUDP}); err != nil {
+		if err := bootstrap.Generate(bootstrap.Options{TCPCongestion: *tcpCC, QUICCongestion: *quicCC, Padding: *padding, AutoCertificate: *autoCert, AdaptivePadding: *adaptivePadding, ProbeGuard: *probeGuard, AdaptiveFragmentation: *adaptiveFragmentation, TrafficShaping: *trafficShaping, TimingJitter: *timingJitter, ProtocolPolicy: wirePolicy, Server: *server, Certificate: *cert, PrivateKey: *key, Output: *out, SNI: *sni, CACertFile: *ca, JoinLinkFile: *join, UpstreamCAFile: *upstreamCA, WebRoot: *web, TLSBackend: *backend, Transport: *transport, XHTTPPath: *xhttpPath, XHTTPHost: *xhttpHost, EnableUDP: *enableUDP}); err != nil {
 			log.Fatal(i18n.Text(err.Error()))
 		}
 		fmt.Println(i18n.Text("configuration created: server.json, connection.txt and node.json (secrets not printed)"))
@@ -158,6 +168,7 @@ func main() {
 		return
 	case "server":
 		fs := i18n.NewFlagSet("vetroff server")
+		tcpCC, quicCC := congestionFlags(fs)
 		realityFile := realityFlag(fs)
 		protocolPolicy := fs.String("protocol-policy", "builtin", "protocol confirmation: builtin or strict (TCP/UDP; incompatible with bond/discovery)")
 		eventsJSON := fs.Bool("events-json", false, "emit process lifecycle JSON lines on stdout (schema 1)")
@@ -215,6 +226,7 @@ func main() {
 			*usersFile, *usersState = config.UsersFile, config.UsersState
 			*listen, *cert, *key = config.Listen, config.Certificate, config.PrivateKey
 			*h3Listen = config.H3Listen
+			*tcpCC, *quicCC = config.TCPCongestion, config.QUICCongestion
 			*enableUDP = config.EnableUDP
 			*padding, *allowPrivate = config.Padding, config.AllowPrivate
 			*adaptivePadding = config.AdaptivePadding
@@ -231,6 +243,8 @@ func main() {
 			*bondSNI, *bondPin = config.BondSNI, config.BondPin
 			*maxTunnels, *maxConnections = config.MaxTunnels, config.MaxConnections
 			wirePolicy = config.ProtocolPolicy
+		} else if err := bootstrap.ValidateCongestion(*tcpCC, *quicCC, *h3Listen != ""); err != nil {
+			log.Fatal(i18n.Text(err.Error()))
 		}
 		if err := stealth.ValidateTimingJitter(*timingJitter, *adaptivePadding); err != nil {
 			log.Fatal(err)
@@ -314,7 +328,7 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		handler := &tunnel.Server{Egress: exit, RequireProtocolNegotiation: wirePolicy == contract.ProtocolStrict, Access: controller, BondRelayOnly: controller != nil && *bondRelay != "", XHTTPSettings: carrierSettings, Username: user, Password: password, AllowPrivate: *allowPrivate, EnableUDP: *enableUDP, Cover: cover, Padding: *padding, AdaptivePadding: *adaptivePadding, ProbeKey: probeKey, AdaptiveFragmentation: *adaptiveFragmentation, TrafficShaping: *trafficShaping, TimingJitter: *timingJitter, MaxTunnels: *maxTunnels}
+		handler := &tunnel.Server{QUICCongestion: *quicCC, Egress: exit, RequireProtocolNegotiation: wirePolicy == contract.ProtocolStrict, Access: controller, BondRelayOnly: controller != nil && *bondRelay != "", XHTTPSettings: carrierSettings, Username: user, Password: password, AllowPrivate: *allowPrivate, EnableUDP: *enableUDP, Cover: cover, Padding: *padding, AdaptivePadding: *adaptivePadding, ProbeKey: probeKey, AdaptiveFragmentation: *adaptiveFragmentation, TrafficShaping: *trafficShaping, TimingJitter: *timingJitter, MaxTunnels: *maxTunnels}
 		if *bondHub {
 			hub := handler.NewBondHub()
 			defer hub.Close()
@@ -382,6 +396,10 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
+		if err := congestion.ApplyTCP(listener, *tcpCC); err != nil {
+			listener.Close()
+			log.Fatal(i18n.Text(err.Error()))
+		}
 		var udp net.PacketConn
 		if *h3Listen != "" {
 			udp, err = net.ListenPacket("udp", *h3Listen)
@@ -419,6 +437,10 @@ func main() {
 		fs := i18n.NewFlagSet("vetroff " + os.Args[1])
 		protocolPolicy := fs.String("protocol-policy", "builtin", "protocol confirmation: builtin or strict; a connection profile owns this setting")
 		eventsJSON, stdinEOF := new(bool), new(bool)
+		tcpCC, quicCC := new(string), new(string)
+		if os.Args[1] == "client" {
+			tcpCC, quicCC = congestionFlags(fs)
+		}
 		var tun tunOptions
 		realityFile := realityFlag(fs)
 		var inlineReality *reality.ClientConfig
@@ -564,7 +586,7 @@ func main() {
 			conflict := false
 			fs.Visit(func(f *flag.Flag) {
 				switch f.Name {
-				case "tun-device", "tun-helper", "tun-mtu", "events-json", "shutdown-on-stdin-eof", "listen", "ca-cert", "local-bundle", "lang", "link", "link-file", "enable-udp", "udp-stream", "udp-multi-node", "max-connections", "h2-receive-profile", "tls-client-profile", "bond-lanes", "quic-backend", "h3-fallback", "quic-handshake-timeout", "engine", "necko-bundle", "browser-profile", "engine-status-interval", "node-pins-file", "socks-allow-lan", "bond-route", "bond-adaptive", "bond-autotune", "bond-traffic", "bond-metrics-interval", "node-status-interval":
+				case "tcp-congestion", "quic-congestion", "tun-device", "tun-helper", "tun-mtu", "events-json", "shutdown-on-stdin-eof", "listen", "ca-cert", "local-bundle", "lang", "link", "link-file", "enable-udp", "udp-stream", "udp-multi-node", "max-connections", "h2-receive-profile", "tls-client-profile", "bond-lanes", "quic-backend", "h3-fallback", "quic-handshake-timeout", "engine", "necko-bundle", "browser-profile", "engine-status-interval", "node-pins-file", "socks-allow-lan", "bond-route", "bond-adaptive", "bond-autotune", "bond-traffic", "bond-metrics-interval", "node-status-interval":
 				default:
 					conflict = true
 				}
@@ -773,6 +795,7 @@ func main() {
 		client.RequireProtocolNegotiation = wirePolicy == contract.ProtocolStrict
 		failClient := func(v ...any) { client.Close(); log.Fatal(v...) }
 		intent := transportengine.Config{
+			TCPCongestion: *tcpCC, QUICCongestion: *quicCC,
 			Reality: inlineReality, RealityFile: *realityFile,
 			Engine: *engine, Transport: *nativeTransport, NeckoBundle: *neckoBundle,
 			BrowserProfile:    *browserProfile,
@@ -805,10 +828,10 @@ func main() {
 		}
 		plan, err := transportengine.Resolve(intent)
 		if err != nil {
-			failClient(err)
+			failClient(i18n.Text(err.Error()))
 		}
 		if err := plan.Apply(client, *sni, *pin); err != nil {
-			failClient(err)
+			failClient(i18n.Text(err.Error()))
 		}
 		if err := client.SetXHTTPSettings(*xhttpPath, *xhttpHost); err != nil {
 			failClient(err)
@@ -968,7 +991,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, i18n.Text("usage: vetroff <version|init-tls|reality-keygen|setup|server|client|share|cluster-add|access|check-config|doctor> [flags] (credentials: environment or vetroff link)"))
+	fmt.Fprintln(os.Stderr, i18n.Text("usage: vetroff <version|congestion|init-tls|reality-keygen|setup|server|client|share|cluster-add|access|check-config|doctor> [flags] (credentials: environment or vetroff link)"))
 	os.Exit(2)
 }
 

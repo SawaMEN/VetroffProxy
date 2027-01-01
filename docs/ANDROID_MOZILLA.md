@@ -52,6 +52,32 @@ fun openTunnel(service: VpnService, tun: ParcelFileDescriptor, link: String): Se
 
 Для создания ссылки в памяти используйте `Androidsdk.createRealityLink(serverURL, username, password, transport, serverName, publicKey, shortID, "firefox-162")`. Метод `Androidsdk.linkQRCodePNG(link)` возвращает PNG. `moduleInfoJSON()` сообщает возможности сборки. `session.statusJSON()` показывает выбранные параметры без пароля и ключей. Профиль Firefox 162.0.1 задаёт настройки TLS и HTTP/2 в H2 и XHTTP. В HTTP/3 применяются поддерживаемые лимиты Neqo.
 
+## Управление перегрузкой
+
+Для двух списков «TCP» и «UDP (QUIC)» используйте `Androidsdk.congestionProfilesJSON("ru")`.
+Метод возвращает массив с полями `transport`, `id`, `name`, `description`, `recommendation`,
+`available` и для QUIC — `backends`. При `available=false` отключайте пункт. Выбор храните локально,
+отдельно от ссылки. Пустая строка и `auto` сохраняют штатные настройки.
+
+Для HTTP/3 в сборке Mozilla пример с HyStart++ выглядит так.
+
+```kotlin
+val session = Androidtun.startProtectedWithCongestion(
+    link, tun.fd, 1500, "", "", false, "auto", "cubic-hystart"
+) { fd -> service.protect(fd) }
+```
+
+Если приложение само обслуживает TUN, вызовите
+`Androidsdk.newProtectedSessionWithCongestion(link, tcp, quic) { fd -> service.protect(fd) }`.
+Для HTTP/2, WSS и XHTTP передавайте `"auto"` в параметре QUIC.
+При HTTP/3 без резерва задайте `"auto"` для TCP. Для VAT и HTTP/3 с резервным HTTP/2
+доступны обе настройки. Параметр `tcpOnly` влияет на пакеты внутри TUN и не отключает QUIC.
+
+В диагностическом APK нажмите «TCP» или «UDP (QUIC)» до запуска проверки. Список показывает
+описание и рекомендацию, галочка отмечает выбор. Приложение запомнит его для следующих запусков.
+Проверка подтверждает применение настроек в SDK и отправку первого пакета.
+Для оценки скорости и задержки нужен рабочий сервер. См. [подбор профиля](CONGESTION.md).
+
 ## Проверка на устройстве
 
 GitHub Actions собирает два варианта из одних исходников. В архив входит только ARM64. Для чистого эмулятора Android 11 собирается временный вариант x86_64, чтобы проверить VPN без трансляции инструкций ARM. Тест проходит системный диалог, проверяет TUN, вызов `protect` и первый пакет каждого транспорта. Затем на эмуляторе запускаются тесты SDK с локальным сервером. Этот результат не подтверждает работу на физическом телефоне ARM64. Для такой проверки выполните следующие действия.

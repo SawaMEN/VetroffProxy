@@ -3,8 +3,8 @@
 use neqo_common::{Datagram, Header, event::Provider};
 use neqo_http3::{Http3Client, Http3ClientEvent, Http3Parameters, Http3State, Priority};
 use neqo_transport::{
-    ConnectionParameters, Output, RandomConnectionIdGenerator, StreamDataLimit, StreamId,
-    StreamType,
+    CongestionControl, ConnectionParameters, Output, RandomConnectionIdGenerator, SlowStart,
+    StreamDataLimit, StreamId, StreamType,
 };
 use nss::AuthenticationStatus;
 use std::{
@@ -84,6 +84,22 @@ impl<'a> Fields<'a> {
         }
         *self = next;
         Ok(true)
+    }
+    // Local ABI fields only. An absent marker preserves the Neqo defaults.
+    fn congestion(&mut self, params: ConnectionParameters) -> Result<ConnectionParameters, ()> {
+        if !self.consume("cc-v1")? {
+            return Ok(params);
+        }
+        let (algorithm, startup) = match self.text()? {
+            "cubic" => (CongestionControl::Cubic, SlowStart::Classic),
+            "cubic-hystart" => (CongestionControl::Cubic, SlowStart::HyStart),
+            "cubic-search" => (CongestionControl::Cubic, SlowStart::Search),
+            "newreno" => (CongestionControl::NewReno, SlowStart::Classic),
+            "newreno-hystart" => (CongestionControl::NewReno, SlowStart::HyStart),
+            "newreno-search" => (CongestionControl::NewReno, SlowStart::Search),
+            _ => return Err(()),
+        };
+        Ok(params.congestion_control(algorithm).slow_start(startup))
     }
     fn reality(&mut self) -> Result<bool, ()> {
         let enabled = self.consume("reality-quic-v1")?;
@@ -171,11 +187,11 @@ pub unsafe extern "C" fn ftn_new(p: *const u8, n: usize) -> *mut Engine {
         let local = f.text()?.parse().map_err(|_| ())?;
         let remote = f.text()?.parse().map_err(|_| ())?;
         let firefox_profile = f.consume("firefox-162")? || f.consume("firefox-158")?;
+        let params = f.congestion(client_params(firefox_profile))?;
         let reality = f.reality()?;
         if name.is_empty() {
             return Err(());
         }
-        let params = client_params(firefox_profile);
         let client = Http3Client::new(
             name,
             Rc::new(RefCell::new(RandomConnectionIdGenerator::new(12))),
@@ -803,6 +819,7 @@ mod server_bridge {
             let mut fields = Fields(unsafe { bytes(p, n, 4096)? });
             let nickname = fields.text()?;
             let local: SocketAddr = fields.text()?.parse().map_err(|_| ())?;
+            let params = fields.congestion(ConnectionParameters::default())?;
             let reality = fields.reality()?;
             if reality != nickname.is_empty()
                 || nickname.len() > 128
@@ -820,7 +837,7 @@ mod server_bridge {
             };
             nss::Server::new(certs).map_err(|_| ())?;
             let now = Instant::now();
-            let params = ConnectionParameters::default()
+            let params = params
                 .disable_migration(true)
                 .datagram_size(0)
                 .idle_timeout(Duration::from_secs(30))
@@ -1227,6 +1244,45 @@ mod tests {
         let mut f = Fields(&data);
         assert_eq!(f.consume("firefox-162"), Ok(true));
         assert!(f.reality().is_err());
+    }
+    #[test]
+    fn sender_profiles_preserve_limits_and_identity() {
+        for (id, algo, startup) in [
+            ("cubic", CongestionControl::Cubic, SlowStart::Classic),
+            (
+                "cubic-hystart",
+                CongestionControl::Cubic,
+                SlowStart::HyStart,
+            ),
+            ("cubic-search", CongestionControl::Cubic, SlowStart::Search),
+            ("newreno", CongestionControl::NewReno, SlowStart::Classic),
+            (
+                "newreno-hystart",
+                CongestionControl::NewReno,
+                SlowStart::HyStart,
+            ),
+            (
+                "newreno-search",
+                CongestionControl::NewReno,
+                SlowStart::Search,
+            ),
+        ] {
+            let mut data = vec![];
+            for field in ["cc-v1", id, "reality-quic-v1"] {
+                put(&mut data, field.as_bytes()).unwrap();
+            }
+            let mut fields = Fields(&data);
+            let p = fields.congestion(client_params(true)).unwrap();
+            assert_eq!(p.get_congestion_control(), algo);
+            assert_eq!(p.get_slow_start(), startup);
+            assert_eq!(p.get_max_data(), 24 << 20);
+            assert_eq!(fields.reality(), Ok(true));
+        }
+        let mut data = vec![];
+        put(&mut data, b"cc-v1").unwrap();
+        assert!(Fields(&data).congestion(client_params(false)).is_err());
+        put(&mut data, b"unknown").unwrap();
+        assert!(Fields(&data).congestion(client_params(false)).is_err());
     }
     #[test]
     fn bounded_fields() {

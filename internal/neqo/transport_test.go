@@ -807,7 +807,7 @@ func TestNeqoServerPullIsolation(t *testing.T) {
 		_, _ = io.Copy(w, r.Body)
 	})
 	go func() {
-		done <- ServeHTTP3(ctx, socket, &tls.Config{Certificates: []tls.Certificate{pair}}, 1, handler)
+		done <- ServeHTTP3(ctx, socket, &tls.Config{Certificates: []tls.Certificate{pair}}, 1, "cubic-hystart", handler)
 	}()
 	defer func() {
 		cancel()
@@ -917,7 +917,7 @@ func TestRealityQUICTrustBeforeCredentials(t *testing.T) {
 	defer socket.Close()
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	go func() { done <- ServeRealityHTTP3(ctx, socket, server, 8, handler) }()
+	go func() { done <- ServeRealityHTTP3(ctx, socket, server, 8, "newreno-search", handler) }()
 	defer func() {
 		cancel()
 		select {
@@ -956,7 +956,7 @@ func TestRealityQUICTrustBeforeCredentials(t *testing.T) {
 		}
 	}
 	newClient := func(id *reality.Client) Transport {
-		tr, err := NewRealityTransport(id, 2*time.Second, nsstls.Firefox162, nil)
+		tr, err := NewRealityTransport(id, 2*time.Second, nsstls.Firefox162, "cubic-search", nil)
 		if err != nil {
 			t.Fatal(err)
 		}

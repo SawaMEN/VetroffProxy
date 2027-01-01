@@ -45,7 +45,7 @@ func duplicateFD(fd int32) (int, error) {
 // The caller must establish VpnService with a matching MTU and exclude
 // the VPN application's own UID before calling Start.
 func Start(link string, fd int32, mtu int32, dns4, dns6 string, tcpOnly bool) (*Session, error) {
-	return start(link, fd, mtu, dns4, dns6, tcpOnly, nil)
+	return start(link, fd, mtu, dns4, dns6, tcpOnly, "", "", nil)
 }
 
 // SocketProtector borrows an outer socket for VpnService.protect(int).
@@ -54,13 +54,19 @@ type SocketProtector interface{ Protect(fd int32) bool }
 // StartProtected requires protection of every physical carrier connection.
 // The host still owns bootstrap DNS and the original TUN descriptor.
 func StartProtected(link string, fd, mtu int32, dns4, dns6 string, tcpOnly bool, protector SocketProtector) (*Session, error) {
+	return StartProtectedWithCongestion(link, fd, mtu, dns4, dns6, tcpOnly, "", "", protector)
+}
+
+// StartProtectedWithCongestion applies the local TCP and QUIC sender choices
+// to the outer carriers. tcpOnly controls the inner TUN traffic independently.
+func StartProtectedWithCongestion(link string, fd, mtu int32, dns4, dns6 string, tcpOnly bool, tcp, quic string, protector SocketProtector) (*Session, error) {
 	if protector == nil {
 		return nil, errors.New("socket protector required")
 	}
-	return start(link, fd, mtu, dns4, dns6, tcpOnly, protector)
+	return start(link, fd, mtu, dns4, dns6, tcpOnly, tcp, quic, protector)
 }
 
-func start(link string, fd, mtu int32, dns4, dns6 string, tcpOnly bool, protector SocketProtector) (*Session, error) {
+func start(link string, fd, mtu int32, dns4, dns6 string, tcpOnly bool, tcp, quic string, protector SocketProtector) (*Session, error) {
 	if mtu < 1280 || mtu > 9000 {
 		return nil, errors.New("MTU must be 1280..9000")
 	}
@@ -72,6 +78,7 @@ func start(link string, fd, mtu int32, dns4, dns6 string, tcpOnly bool, protecto
 	if err != nil {
 		return nil, errors.New("invalid connection profile")
 	}
+	cfg.TCPCongestion, cfg.QUICCongestion = tcp, quic
 	if protector != nil {
 		cfg.ProtectSocket = func(fd int) bool { return protector.Protect(int32(fd)) }
 	}

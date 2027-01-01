@@ -15,6 +15,7 @@ import (
 
 	"github.com/SawaMEN/VetroffProxy/internal/browserprofile"
 	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
+	"github.com/SawaMEN/VetroffProxy/internal/congestion"
 	"github.com/SawaMEN/VetroffProxy/internal/enginestatus"
 	"github.com/SawaMEN/VetroffProxy/internal/h2profile"
 	"github.com/SawaMEN/VetroffProxy/internal/i18n"
@@ -151,6 +152,9 @@ func makeNativeTransport(mode, backend string, config *tls.Config, auth string, 
 	if quic.backend == "neqo" && !isH3Transport(mode) {
 		return nil, errors.New("Neqo requires h3-post or h3-connect")
 	}
+	if !isH3Transport(mode) {
+		dial = congestion.TCPDial(dial, quic.tcpCC)
+	}
 	if xhttp.IsMode(mode) {
 		return newXHTTPTransport(mode, backend, config, auth, settings, receiveProfile, clientProfile, dial)
 	}
@@ -187,7 +191,7 @@ func newNeqoTransport(mode, backend string, config *tls.Config, clientProfile st
 	if timeout == 0 {
 		timeout = 2 * time.Second
 	}
-	transport, err := neqo.NewTransport(neqo.Config{DialContext: dial, TLS: config, HandshakeTimeout: timeout, BrowserProfile: quic.profile})
+	transport, err := neqo.NewTransport(neqo.Config{Congestion: quic.quicCC, DialContext: dial, TLS: config, HandshakeTimeout: timeout, BrowserProfile: quic.profile})
 	if err != nil {
 		return nil, err
 	}
@@ -200,7 +204,7 @@ func newNeqoTransport(mode, backend string, config *tls.Config, clientProfile st
 		if quic.profile != "" {
 			receive, client = quic.profile, quic.profile
 		}
-		h2, err := makeTLStransport("nss", config, receive, client, dial)
+		h2, err := makeTLStransport("nss", config, receive, client, congestion.TCPDial(dial, quic.tcpCC))
 		if err != nil {
 			transport.CloseIdleConnections()
 			return nil, err

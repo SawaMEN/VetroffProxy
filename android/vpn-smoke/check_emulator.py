@@ -18,9 +18,10 @@ def adb(*args, timeout=20):
                                    timeout=timeout).strip()
 
 
-def tap_button(package, control):
+def tap_control(package, control, widget="android.widget.Button"):
     deadline = time.monotonic() + 40
     root = None
+    scrolled = False
     while time.monotonic() < deadline:
         path = "/data/local/tmp/vetroff-ui.xml"
         adb("shell", "rm", "-f", path)
@@ -33,17 +34,27 @@ def tap_button(package, control):
             root = ET.fromstring(dump[start:end + len("</hierarchy>")])
             for node in root.iter("node"):
                 if (node.get("package") != package or node.get("enabled") != "true"
-                        or node.get("class") != "android.widget.Button"
-                        or control not in (node.get("resource-id"), node.get("text"))):
+                        or node.get("class") != widget
+                        or control not in (node.get("resource-id"), node.get("content-desc"), node.get("text"))):
                     continue
                 x, y, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
                 adb("shell", "input", "tap", str((x + right) // 2), str((y + bottom) // 2))
                 return
+            # The two extra settings can move the launch button below the fold.
+            if package == PACKAGE and control == "Запустить проверку" and not scrolled:
+                for node in root.iter("node"):
+                    if node.get("package") == PACKAGE and node.get("scrollable") == "true":
+                        left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
+                        x = str((left + right) // 2)
+                        gap = (bottom - top) // 4
+                        adb("shell", "input", "swipe", x, str(bottom - gap), x, str(top + gap), "350")
+                        scrolled = True
+                        break
         time.sleep(1)
     if root is not None:
         print("Visible controls", [(n.get("package"), n.get("resource-id"), n.get("text"))
               for n in root.iter("node") if n.get("clickable") == "true"][:10])
-    raise RuntimeError(f"Missing enabled button {control} in {package}")
+    raise RuntimeError(f"Missing enabled control {control} in {package}")
 
 
 def verify(log):
@@ -75,8 +86,12 @@ def run(apk):
     print(adb("install", str(apk), timeout=90))
     adb("logcat", "-c")
     print(adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.Check"))
-    tap_button(PACKAGE, "Запустить проверку")
-    tap_button("com.android.vpndialogs", "android:id/button1")
+    # Exercise the picker before asking for VPN consent. The second QUIC row
+    # is available on every Neqo build, regardless of kernel TCP support.
+    tap_control(PACKAGE, "Профиль UDP (QUIC), Авто")
+    tap_control(PACKAGE, "CUBIC", "android.widget.TextView")
+    tap_control(PACKAGE, "Запустить проверку")
+    tap_control("com.android.vpndialogs", "android:id/button1")
     for _ in range(90):
         log = adb("logcat", "-d", "-v", "raw", "VetroffVpnCheck:I", "*:S")
         if "Проверка завершена." in log:

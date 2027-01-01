@@ -62,9 +62,13 @@ type NodeStatus = nodeperf.Snapshot
 
 type Credentials struct{ Username, Password string }
 type ClientConfig struct {
-	Reality     *RealityConfig // In-memory client identity, mutually exclusive with RealityFile.
-	RealityFile string         // Experimental owner-only v1 client configuration.
-	NeckoBundle string         // Verified Necko distribution; Engine may be necko or auto.
+	// Local sender profiles. Empty and auto keep defaults. These preferences
+	// stay on this device and are never exported in a connection link.
+	TCPCongestion  string         // H2, WSS, XHTTP, or H2 recovery.
+	QUICCongestion string         // H3 or VAT, independently of the inner payload.
+	Reality        *RealityConfig // In-memory client identity, mutually exclusive with RealityFile.
+	RealityFile    string         // Experimental owner-only v1 client configuration.
+	NeckoBundle    string         // Verified Necko distribution; Engine may be necko or auto.
 	// RequireProtocolNegotiation opts into strict draft/capability confirmation.
 	// False preserves builtin interoperability. Configure both ends explicitly.
 	RequireProtocolNegotiation bool
@@ -255,6 +259,7 @@ func newClient(config ClientConfig, validateOnly bool) (*Client, error) {
 		}
 	}()
 	plan, err := transportengine.Resolve(transportengine.Config{
+		TCPCongestion: config.TCPCongestion, QUICCongestion: config.QUICCongestion,
 		Reality: config.Reality, RealityFile: config.RealityFile, Engine: config.Engine, Transport: config.Transport, NeckoBundle: config.NeckoBundle,
 		BrowserProfile:    config.BrowserProfile,
 		AutoNeckoExcluded: (config.RequireProtocolNegotiation || !config.Bond && (config.Padding || config.AdaptivePadding)) && !transportengine.NativeHTTPHeaders(config.Transport),

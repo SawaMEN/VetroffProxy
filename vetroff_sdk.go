@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/SawaMEN/VetroffProxy/internal/buildinfo"
+	"github.com/SawaMEN/VetroffProxy/internal/congestion"
 	"github.com/SawaMEN/VetroffProxy/internal/neqo"
 	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
 	"github.com/SawaMEN/VetroffProxy/internal/reality"
@@ -24,6 +25,15 @@ const SDKSchema = buildinfo.SDKSchema
 type BuildInfo = buildinfo.Info
 
 func RuntimeInfo() BuildInfo { return buildinfo.Current() }
+
+// CongestionProfile describes one local TCP or QUIC selection.
+type CongestionProfile = congestion.Profile
+
+// CongestionProfiles returns an independent catalogue in Russian ("ru") or
+// English (default). Availability is checked without sending any traffic.
+func CongestionProfiles(language string) []CongestionProfile {
+	return congestion.Profiles(language, RuntimeInfo().QUICBackends)
+}
 
 // ClientSnapshot contains local aggregate counts only, without target addresses,
 // credentials, node hostnames, request contents or arbitrary error messages.
@@ -118,6 +128,9 @@ func (c *Client) ServeSOCKSContext(ctx context.Context, listener net.Listener) e
 // loaded once per listener unless RealityFile supplies its identity. MaxConnections includes
 // incomplete handshakes and defaults to 256.
 type ServerHTTPSConfig struct {
+	// Sender-side settings on SDK-owned listeners. Empty or auto retains defaults.
+	TCPCongestion   string // ServeHTTPSContext only. Use a raw TCP listener.
+	QUICCongestion  string // ServeHTTP3Context only.
 	RealityFile     string // Experimental v1 server file, exclusive with a PKI key pair.
 	CertificateFile string
 	PrivateKeyFile  string
@@ -169,6 +182,12 @@ func (s *Server) ServeHTTPSContext(ctx context.Context, listener net.Listener, c
 		}
 		tlsConfig.NextProtos = append(tlsConfig.NextProtos, "http/1.1")
 		tlsConfig.GetCertificate = store.Get
+	}
+	if err := congestion.ValidateTCP(config.TCPCongestion); err != nil {
+		return err
+	}
+	if err := congestion.ApplyTCP(listener, config.TCPCongestion); err != nil {
+		return err
 	}
 	server := &http.Server{
 		Handler:           s,
@@ -227,14 +246,14 @@ func (s *Server) ServeHTTP3Context(ctx context.Context, socket net.PacketConn, c
 		if loadErr != nil {
 			return loadErr
 		}
-		err = neqo.ServeRealityHTTP3(ctx, socket, identity, config.MaxConnections, s)
+		err = neqo.ServeRealityHTTP3(ctx, socket, identity, config.MaxConnections, config.QUICCongestion, s)
 	} else {
 		store, loadErr := tlsidentity.NewCertificateStoreWithValidator(config.CertificateFile, config.PrivateKeyFile, nsstls.ValidateServerCertificate)
 		if loadErr != nil {
 			return loadErr
 		}
 		cfg := &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13, GetCertificate: store.Get}
-		err = neqo.ServeHTTP3(ctx, socket, cfg, config.MaxConnections, s)
+		err = neqo.ServeHTTP3(ctx, socket, cfg, config.MaxConnections, config.QUICCongestion, s)
 	}
 	if errors.Is(err, neqo.ErrServerShutdown) {
 		return err

@@ -17,8 +17,10 @@ import (
 
 	"github.com/SawaMEN/VetroffProxy/internal/authheader"
 	"github.com/SawaMEN/VetroffProxy/internal/cluster"
+	"github.com/SawaMEN/VetroffProxy/internal/congestion"
 	"github.com/SawaMEN/VetroffProxy/internal/contract"
 	"github.com/SawaMEN/VetroffProxy/internal/egress"
+	"github.com/SawaMEN/VetroffProxy/internal/neqo"
 	"github.com/SawaMEN/VetroffProxy/internal/profile"
 	"github.com/SawaMEN/VetroffProxy/internal/safejson"
 	"github.com/SawaMEN/VetroffProxy/internal/stealth"
@@ -27,6 +29,8 @@ import (
 )
 
 type ServerConfig struct {
+	TCPCongestion         string                  `json:"tcp_congestion,omitempty"`
+	QUICCongestion        string                  `json:"quic_congestion,omitempty"`
 	EgressProxy           string                  `json:"egress_proxy,omitempty"`
 	EgressDNS             string                  `json:"egress_dns,omitempty"`
 	ProtocolPolicy        contract.ProtocolPolicy `json:"protocol_policy,omitempty"`
@@ -60,6 +64,7 @@ type ServerConfig struct {
 	MaxConnections        int                     `json:"max_connections"`
 }
 type Options struct {
+	TCPCongestion, QUICCongestion                                                                   string
 	AutoCertificate                                                                                 bool
 	ProtocolPolicy                                                                                  contract.ProtocolPolicy
 	Server, Certificate, PrivateKey, Output, SNI, CACertFile, JoinLinkFile, UpstreamCAFile, WebRoot string
@@ -79,6 +84,22 @@ func validCredentials(c ServerConfig) bool {
 	return authheader.ValidCredentials(c.Username, c.Password)
 }
 
+// ValidateCongestion checks only the local server. Client choices are
+// independent, and are never taken from an untrusted connection link.
+func ValidateCongestion(tcp, quic string, h3 bool) error {
+	if err := congestion.ValidateTCP(tcp); err != nil {
+		return err
+	}
+	if congestion.Canonical(quic) != "" && !h3 {
+		return congestion.ErrNoQUIC
+	}
+	backend := "quic-go"
+	if neqo.Available {
+		backend = "neqo"
+	}
+	return congestion.ValidateQUIC(quic, backend)
+}
+
 func ReadServer(path string) (ServerConfig, error) {
 	var c ServerConfig
 	f, err := os.Open(path)
@@ -88,6 +109,9 @@ func ReadServer(path string) (ServerConfig, error) {
 	defer f.Close()
 	if safejson.Decode(f, 32<<10, &c) != nil || c.Version != 1 || c.Certificate == "" || c.PrivateKey == "" || !validCredentials(c) || c.MaxTunnels < 1 || c.MaxTunnels > 65536 || c.MaxConnections < 1 || c.MaxConnections > 65536 {
 		return ServerConfig{}, ErrConfig
+	}
+	if err := ValidateCongestion(c.TCPCongestion, c.QUICCongestion, c.H3Listen != ""); err != nil {
+		return ServerConfig{}, err
 	}
 	if _, err := egress.New(c.EgressProxy, c.EgressDNS); err != nil {
 		return ServerConfig{}, ErrConfig
@@ -325,6 +349,10 @@ func Generate(o Options) error {
 	if linkConfig.Transport == "vat" || linkConfig.Transport == "h3-post" || linkConfig.Transport == "h3-connect" {
 		config.H3Listen = listen
 	}
+	if err := ValidateCongestion(o.TCPCongestion, o.QUICCongestion, config.H3Listen != ""); err != nil {
+		return err
+	}
+	config.TCPCongestion, config.QUICCongestion = congestion.Canonical(o.TCPCongestion), congestion.Canonical(o.QUICCongestion)
 	if o.JoinLinkFile == "" && xhttp.IsMode(linkConfig.Transport) && linkConfig.XHTTPPath == "" {
 		// The route is independent of the access secret. Joined/builtin profiles
 		// retain their existing route rather than silently generating a new one.

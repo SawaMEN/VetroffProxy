@@ -33,6 +33,7 @@ import (
 // Server terminates authenticated native H2 CONNECT, H2/H3 POST and WSS.
 // It has no Firefox fingerprint parity. Padding is an opt-in experiment.
 type Server struct {
+	QUICCongestion string // Local HTTP/3 sender profile.
 	// RequireProtocolNegotiation rejects authenticated builtin TCP/UDP requests.
 	// Outer WSS/XHTTP handshakes and cluster/bond extensions are separate.
 	RequireProtocolNegotiation bool

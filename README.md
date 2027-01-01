@@ -31,6 +31,7 @@ go build -tags nss,neqo,mozilla -o vetroff ./cmd/vetroff
 
 ## Возможности
 
+- [Управление перегрузкой TCP и QUIC](docs/CONGESTION.md). Команда `./vetroff congestion` показывает доступность профилей и рекомендации для текущей системы.
 - HTTP/2, HTTP/3, WebSocket и XHTTP. В клиенте с HTTP/3 можно [включить резервный HTTP/2](docs/FEATURES.md#резервный-http2-для-http3).
 - [VAT](docs/VAT.md) сохраняет TCP-сессию через общий Bond Hub при смене HTTP/3 и HTTP/2. Достаточно одного сервера с TCP и UDP на одном порту.
 - UDP, несколько нод, Bonding и выход через SOCKS5-каскад. См. [сочетания настроек и порядок обновления](docs/COMBINATIONS.md).

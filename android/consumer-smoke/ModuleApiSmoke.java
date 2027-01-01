@@ -20,6 +20,16 @@ public final class ModuleApiSmoke {
         }
     }
 
+    public static String congestion(String link, String tcp, String quic, android.net.VpnService vpn) throws Exception {
+        String catalog = Androidsdk.congestionProfilesJSON("ru");
+        Session session = Androidsdk.newProtectedSessionWithCongestion(link, tcp, quic, fd -> vpn.protect(fd));
+        try {
+            return catalog + session.statusJSON();
+        } finally {
+            session.stop();
+        }
+    }
+
     public static String legacy(String link) throws Exception {
         Session session = Androidsdk.newSession(link);
         try {

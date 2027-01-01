@@ -20,6 +20,13 @@ func SetLanguage(language string) error {
 	}
 	return nil
 }
+func Language() string {
+	if russian.Load() {
+		return "ru"
+	}
+	return "en"
+}
+
 func Text(english string) string {
 	if russian.Load() {
 		if value, ok := translations[english]; ok {
@@ -35,6 +42,20 @@ func (e messageError) Error() string { return Text(string(e)) }
 func Error(english string) error     { return messageError(english) }
 
 var translations = map[string]string{
+	"TCP sender profile for HTTPS (see vetroff congestion)":            "Профиль TCP для отправки через HTTPS (см. vetroff congestion)",
+	"QUIC sender profile for HTTP/3 over UDP (see vetroff congestion)": "Профиль QUIC для отправки через HTTP/3 поверх UDP (см. vetroff congestion)",
+	"print profiles as JSON":         "Вывести профили в JSON",
+	"TCP congestion control":         "Управление перегрузкой TCP",
+	"UDP congestion control (QUIC)":  "Управление перегрузкой UDP (QUIC)",
+	"unavailable":                    "недоступно",
+	"unknown TCP congestion profile": "Неизвестный профиль TCP",
+	"TCP congestion profile unavailable or not permitted on this host":    "Профиль TCP недоступен в этом ядре или запрещён для приложения",
+	"unsupported QUIC congestion profile for this backend":                "Выбранная реализация QUIC не поддерживает этот профиль",
+	"QUIC congestion requires HTTP/3 or VAT":                              "Для профиля QUIC нужен HTTP/3 или VAT",
+	"TCP congestion requires a TCP carrier or HTTP/2 fallback":            "Для профиля TCP нужен транспорт TCP или резервный HTTP/2",
+	"Prague requires a native ECN-capable UDP socket":                     "Для Prague нужен штатный UDP-сокет с поддержкой ECN",
+	"Necko owns congestion control; use auto profiles or a native engine": "Necko самостоятельно управляет перегрузкой. Выберите «Авто» или встроенный движок",
+
 	"TLS backend: auto or nss":                                        "Реализация TLS — auto или nss",
 	"TLS backend: auto, go or nss":                                    "Реализация TLS — auto, go или nss",
 	"local transport engine: auto, builtin, mozilla or necko":         "Движок транспорта — auto, builtin, mozilla или necko",
