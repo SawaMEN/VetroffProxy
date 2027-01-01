@@ -17,6 +17,8 @@ import (
 	"net/netip"
 	"runtime"
 	"unsafe"
+
+	"github.com/SawaMEN/VetroffProxy/internal/nsstls"
 )
 
 const Available = true
@@ -40,6 +42,12 @@ func ptr(p []byte) *C.uint8_t {
 	}
 	return (*C.uint8_t)(unsafe.Pointer(&p[0]))
 }
+func initBridge() error {
+	if err := nsstls.InitForQUIC(); err != nil {
+		return err
+	}
+	return checkABI()
+}
 func checkABI() error {
 	if C.ftn_abi() != 2 || C.ftn_init() != 0 {
 		return errors.New("Neqo ABI or pinned NSS 3.130 runtime mismatch")
@@ -52,7 +60,7 @@ func checkABI() error {
 func ProbeServerIdentity(nickname string) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	if err := checkABI(); err != nil {
+	if err := initBridge(); err != nil {
 		return err
 	}
 	name := []byte(nickname)
@@ -63,7 +71,7 @@ func ProbeServerIdentity(nickname string) error {
 }
 
 func newEngine(settings []byte) (*engine, error) {
-	if err := checkABI(); err != nil {
+	if err := initBridge(); err != nil {
 		return nil, err
 	}
 	p := C.ftn_new(ptr(settings), C.size_t(len(settings)))
@@ -166,7 +174,7 @@ func startServerEngine(nickname, local string, limit int, reality bool, cc strin
 	if limit < 1 || limit > 512 {
 		return nil, errors.New("invalid Neqo server limit")
 	}
-	if err := checkABI(); err != nil {
+	if err := initBridge(); err != nil {
 		return nil, err
 	}
 	settings := putFields(nickname, local)

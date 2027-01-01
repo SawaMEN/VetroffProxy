@@ -14,6 +14,9 @@ import (
 
 var errUnavailable = i18n.Error("NSS backend unavailable: build on Linux with CGO_ENABLED=1 and -tags nss (NSS/NSPR development packages required)")
 
+// InitForQUIC leaves initialization to nss-rs when TCP TLS is not built.
+func InitForQUIC() error { return nil }
+
 func NewTransportWithDialer(_ *tls.Config, profile, clientProfile string, _ func(context.Context, string, string) (net.Conn, error)) (Transport, error) {
 	if err := h2profile.Validate(profile); err != nil {
 		return nil, err

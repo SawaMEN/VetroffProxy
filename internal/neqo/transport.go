@@ -136,7 +136,7 @@ func newTransport(config Config, identity *reality.Client) (Transport, error) {
 	go func() {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
-		checked <- checkABI()
+		checked <- initBridge()
 	}()
 	if err := <-checked; err != nil {
 		return nil, err

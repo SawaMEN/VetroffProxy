@@ -46,6 +46,13 @@ import (
 var initOnce sync.Once
 var initError error
 
+// InitForQUIC serializes first use of the process-wide NSS runtime with
+// TCP TLS. nss-rs will see an initialized runtime and reuse it.
+func InitForQUIC() error {
+	initOnce.Do(initNSS)
+	return initError
+}
+
 func initNSS() {
 	if code := C.ft_init(); code != 0 {
 		initError = fmt.Errorf(i18n.Text("NSS initialization failed: %d"), code)
