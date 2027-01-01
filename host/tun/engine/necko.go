@@ -229,12 +229,31 @@ func (b *NeckoBackend) Check(ctx context.Context) error {
 
 func numericPacket(address string, payload []byte) ([]byte, error) {
 	target, err := netip.ParseAddrPort(address)
-	if err != nil || target.Port() == 0 || target.Addr().Zone() != "" ||
-		target.Addr().IsUnspecified() || target.Addr().IsMulticast() {
+	if err != nil || target.Port() == 0 || target.Addr().Zone() != "" {
+		return nil, errors.New("invalid numeric Necko destination")
+	}
+	ip := target.Addr().Unmap()
+	if ip.IsUnspecified() || ip.IsMulticast() || ip.IsLoopback() ||
+		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip == ipv4Broadcast {
 		return nil, errors.New("invalid numeric Necko destination")
 	}
 	return udpproto.Encode(udpproto.Packet{
-		Host: target.Addr().Unmap().String(), Port: target.Port(), Data: payload,
+		Host: ip.String(), Port: target.Port(), Data: payload,
+	})
+}
+
+func numericFrameBuffer(address string, payload []byte) ([]byte, error) {
+	target, err := netip.ParseAddrPort(address)
+	if err != nil || target.Port() == 0 || target.Addr().Zone() != "" {
+		return nil, errors.New("invalid numeric Necko destination")
+	}
+	ip := target.Addr().Unmap()
+	if ip.IsUnspecified() || ip.IsMulticast() || ip.IsLoopback() ||
+		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip == ipv4Broadcast {
+		return nil, errors.New("invalid numeric Necko destination")
+	}
+	return udpproto.EncodeFrameBuffer(udpproto.Packet{
+		Host: ip.String(), Port: target.Port(), Data: payload,
 	})
 }
 
@@ -348,14 +367,14 @@ func (s *neckoDatagrams) operate(ctx context.Context, deadline func(time.Time) e
 }
 
 func (s *neckoDatagrams) Send(ctx context.Context, d vetroff.Datagram) error {
-	wire, err := numericPacket(d.Address, d.Payload)
+	frame, err := numericFrameBuffer(d.Address, d.Payload)
 	if err != nil {
 		return err
 	}
 	s.write.Lock()
 	defer s.write.Unlock()
 	return s.operate(ctx, s.conn.SetWriteDeadline, func() error {
-		return udpproto.WriteFrame(s.conn, wire)
+		return udpproto.WriteFrameBuffer(s.conn, frame)
 	})
 }
 

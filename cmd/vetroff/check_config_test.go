@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -161,7 +162,24 @@ func TestCheckConfigManagedUsersDoesNotCreateLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	saveCheckServer(t, path, c)
+	if runtime.GOOS == "windows" {
+		r, err, _ := runConfigReport(t, "--config", path)
+		if err == nil || r.OK {
+			t.Fatalf("unsupported durable ledger platform accepted: %+v, %v", r, err)
+		}
+		return
+	}
+	if err := os.Chmod(filepath.Dir(c.UsersState), 0755); err != nil {
+		t.Fatal(err)
+	}
 	r, err, _ := runConfigReport(t, "--config", path)
+	if err == nil || r.OK {
+		t.Fatalf("non-private ledger directory accepted: %+v, %v", r, err)
+	}
+	if err := os.Chmod(filepath.Dir(c.UsersState), 0700); err != nil {
+		t.Fatal(err)
+	}
+	r, err, _ = runConfigReport(t, "--config", path)
 	if err != nil || !r.OK {
 		t.Fatalf("managed users rejected: %+v, %v", r, err)
 	}

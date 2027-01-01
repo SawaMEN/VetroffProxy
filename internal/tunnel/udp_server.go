@@ -47,13 +47,7 @@ func (s *Server) serveUDP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid datagram", http.StatusBadRequest)
 		return
 	}
-	ip, err := s.resolveUDP(ctx, packet.Host)
-	if err != nil {
-		http.Error(w, "destination unavailable", http.StatusBadGateway)
-		return
-	}
-	dest := net.JoinHostPort(ip.String(), strconv.Itoa(int(packet.Port)))
-	conn, err := s.dialUDPTarget(ctx, dest)
+	conn, ip, err := s.dialUDPResolved(ctx, packet.Host, packet.Port)
 	if err != nil {
 		status := http.StatusBadGateway
 		if errors.Is(err, access.ErrLimited) || errors.Is(err, access.ErrQuota) {
@@ -92,31 +86,64 @@ func (s *Server) serveUDP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) resolveUDP(ctx context.Context, host string) (netip.Addr, error) {
-	var addrs []netip.Addr
+	addrs, err := s.resolveUDPAll(ctx, host)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	return addrs[0], nil
+}
+
+func (s *Server) resolveUDPAll(ctx context.Context, host string) ([]netip.Addr, error) {
 	if ip, err := netip.ParseAddr(host); err == nil {
 		ip = ip.Unmap()
 		if s.AllowPrivate || safePublicIP(ip) {
-			return ip, nil
+			return []netip.Addr{ip}, nil
 		}
-		return netip.Addr{}, errors.New("UDP destination prohibited")
+		return nil, errors.New("UDP destination prohibited")
 	}
 	if host == "" || strings.ContainsAny(host, "/\\\x00\r\n\t @?#") {
-		return netip.Addr{}, errors.New("invalid UDP target")
+		return nil, errors.New("invalid UDP target")
 	}
 	resolver := s.destinationResolver()
 	if resolver == nil {
 		resolver = net.DefaultResolver
 	}
-	var err error
-	addrs, err = resolver.LookupNetIP(ctx, "ip", host)
+	addrs, err := resolver.LookupNetIP(ctx, "ip", host)
 	if err != nil {
-		return netip.Addr{}, err
+		return nil, err
 	}
+	permitted := make([]netip.Addr, 0, len(addrs))
 	for _, ip := range addrs {
 		ip = ip.Unmap()
 		if s.AllowPrivate || safePublicIP(ip) {
-			return ip, nil
+			permitted = append(permitted, ip)
 		}
 	}
-	return netip.Addr{}, errors.New("UDP destination prohibited")
+	if len(permitted) == 0 {
+		return nil, errors.New("UDP destination prohibited")
+	}
+	return permitted, nil
+}
+
+// dialUDPResolved filters and pins DNS addresses, falling back across resolved
+// address families (e.g. IPv6 -> IPv4 on IPv4-only exits) if dialing fails.
+func (s *Server) dialUDPResolved(ctx context.Context, host string, port uint16) (net.Conn, netip.Addr, error) {
+	addrs, err := s.resolveUDPAll(ctx, host)
+	if err != nil {
+		return nil, netip.Addr{}, err
+	}
+	portStr := strconv.Itoa(int(port))
+	var lastErr error
+	for _, ip := range addrs {
+		dest := net.JoinHostPort(ip.String(), portStr)
+		conn, dialErr := s.dialUDPTarget(ctx, dest)
+		if dialErr == nil {
+			return conn, ip, nil
+		}
+		lastErr = dialErr
+		if errors.Is(dialErr, access.ErrLimited) || errors.Is(dialErr, access.ErrQuota) || ctx.Err() != nil {
+			return nil, netip.Addr{}, dialErr
+		}
+	}
+	return nil, netip.Addr{}, lastErr
 }

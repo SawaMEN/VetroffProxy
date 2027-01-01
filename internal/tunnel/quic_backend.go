@@ -233,6 +233,12 @@ func (t *neqoFallbackTransport) RoundTrip(r *http.Request) (*http.Response, erro
 		t.status.Route("h2", "vat-recovery")
 		return t.h2.RoundTrip(r)
 	}
+	// A multiplexed request on an already-connected Neqo origin needs no new
+	// probe and must not consume a stream slot inside Probe().
+	if live, ok := t.h3.(interface{ Live(*url.URL) bool }); ok && r.Context().Err() == nil && live.Live(r.URL) {
+		t.status.Route("h3", "direct")
+		return t.h3.RoundTrip(r)
+	}
 	// The original HTTP request and its body are never replayed or cloned.
 	// After selecting a backend, all errors and HTTP statuses are terminal
 	// for this request (including failures after H3 stream creation).
@@ -241,7 +247,7 @@ func (t *neqoFallbackTransport) RoundTrip(r *http.Request) (*http.Response, erro
 		err = r.Context().Err()
 	}
 	if err != nil {
-		if r.Context().Err() == nil {
+		if r.Context().Err() == nil && !errors.Is(err, neqo.ErrCapacity) {
 			bond.RejectedHandshake(r.Context())
 		}
 		if r.Body != nil {

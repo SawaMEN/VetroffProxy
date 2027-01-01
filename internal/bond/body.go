@@ -45,6 +45,7 @@ func readBoundedInto(reader io.Reader, length int64, limit int, buffer []byte) (
 type frameSet struct {
 	mu              sync.Mutex
 	closed          bool
+	headerBuf       [headerSize]byte
 	header, payload []byte
 }
 

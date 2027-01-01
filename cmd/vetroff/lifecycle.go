@@ -65,14 +65,22 @@ func serveListeners(parent context.Context, server *http.Server, handler *tunnel
 		count--
 	}
 	cancel()
-	deadline, stop := context.WithTimeout(context.Background(), 5*time.Second)
-	defer stop()
 	// The native dispatcher owns shutdown for H1, H2 and hijacked sockets.
+	// For non-native Go servers, reserve a separate post-Close drain window so
+	// an exhausted Shutdown timeout does not immediately time out result collection.
 	if !buildinfo.NSSAvailable {
-		if err := server.Shutdown(deadline); err != nil {
+		graceful, stopGraceful := context.WithTimeout(context.Background(), 4*time.Second)
+		if err := server.Shutdown(graceful); err != nil {
 			_ = server.Close()
 		}
+		stopGraceful()
 	}
+	drainTimeout := 5 * time.Second
+	if !buildinfo.NSSAvailable {
+		drainTimeout = time.Second
+	}
+	deadline, stop := context.WithTimeout(context.Background(), drainTimeout)
+	defer stop()
 	var shutdownErr error
 	if errors.Is(first, tunnel.ErrMozillaTCPShutdown) || errors.Is(first, neqo.ErrServerShutdown) {
 		shutdownErr = first

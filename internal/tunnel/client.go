@@ -234,7 +234,7 @@ func (c *Client) SetTLSBackend(name string) error {
 	if c.transport != nil {
 		c.transport.CloseIdleConnections()
 	}
-	c.transport = &identityPool{base: transport, config: c.tlsConfig.Clone(), backend: resolved, mode: c.nativeTransport, quic: settings, outerDial: c.outerDial, h2ReceiveProfile: c.h2ReceiveProfile, tlsClientProfile: c.tlsClientProfile, xhttpSettings: c.xhttpSettings, auth: basicAuth(c.Username, c.Password), primary: c.ServerURL.Scheme + "://" + c.ServerURL.Host, policy: c.identity, nodePolicies: nodePolicies, entries: make(map[string]identityEntry), monitor: c.nodeMetrics}
+	c.transport = &identityPool{base: transport, config: c.tlsConfig.Clone(), backend: resolved, mode: c.nativeTransport, quic: settings, outerDial: c.outerDial, h2ReceiveProfile: c.h2ReceiveProfile, tlsClientProfile: c.tlsClientProfile, xhttpSettings: c.xhttpSettings, auth: basicAuth(c.Username, c.Password), primary: c.ServerURL.Scheme + "://" + c.ServerURL.Host, policy: c.identity, nodePolicies: nodePolicies, entries: make(map[identityKey]*identityEntry), monitor: c.nodeMetrics}
 	c.backend = name
 	return nil
 }
@@ -242,7 +242,7 @@ func (c *Client) SetTLSBackend(name string) error {
 // SetOuterDialer installs the host TCP/UDP carrier dialer before Prepare.
 // It is not safe to change during concurrent use.
 func (c *Client) SetOuterDialer(dial contextDial) error {
-	if dial == nil || c.managed != nil || (c.backend != "nss" && c.backend != "go") || c.bondClient != nil || c.bondDiscovery != nil {
+	if dial == nil || c.managed != nil || (c.backend != "nss" && c.backend != "go" && c.backend != "auto") || c.bondClient != nil || c.bondDiscovery != nil {
 		return errors.New("configure the outer dialer on a native carrier before enabling Bond")
 	}
 	old := c.outerDial
@@ -265,7 +265,9 @@ func (c *Client) Close() {
 			tr.Close()
 		}
 	}
-	c.transport.CloseIdleConnections()
+	if c.transport != nil {
+		c.transport.CloseIdleConnections()
+	}
 }
 
 // NotifyNetworkChange is an optional integration hook for OS connectivity
@@ -468,6 +470,7 @@ func socks5RequestAuth(conn net.Conn, user, password string) (byte, string, erro
 func socks5Reply(w io.Writer, code byte) error {
 	if conn, ok := w.(net.Conn); ok {
 		_ = conn.SetWriteDeadline(time.Now().Add(time.Second))
+		defer conn.SetWriteDeadline(time.Time{})
 	}
 	_, err := w.Write([]byte{5, code, 0, 1, 0, 0, 0, 0, 0, 0})
 	return err

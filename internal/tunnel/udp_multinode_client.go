@@ -41,10 +41,17 @@ func (c *Client) handleUDPMultiNodeStream(parent context.Context, control net.Co
 		return
 	}
 	ctx, cancel := context.WithCancel(parent)
-	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = socket.Close(); _ = control.Close() })
-	defer stop()
+	controlDone := make(chan struct{})
+	defer func() {
+		cancel()
+		_ = socket.Close()
+		_ = control.Close()
+		stop()
+		<-controlDone
+	}()
 	go func() {
+		defer close(controlDone)
 		_, _ = io.Copy(io.Discard, control)
 		cancel()
 	}()
@@ -88,7 +95,7 @@ func (c *Client) handleUDPMultiNodeStream(parent context.Context, control net.Co
 	var source atomic.Pointer[net.UDPAddr]
 	guards := make([]udpReplyGuard, len(streams))
 	type upload struct {
-		frame []byte
+		frame pooledUDPFrame
 		host  string
 		port  uint16
 	}
@@ -99,18 +106,34 @@ func (c *Client) handleUDPMultiNodeStream(parent context.Context, control net.Co
 		workers.Add(2)
 		go func(s *udpStream, queue <-chan upload, guard *udpReplyGuard) {
 			defer workers.Done()
+			drain := func() {
+				for {
+					select {
+					case pkt := <-queue:
+						pkt.frame.release()
+					default:
+						return
+					}
+				}
+			}
 			for {
 				select {
 				case <-ctx.Done():
+					drain()
 					return
 				case packet := <-queue:
 					if ctx.Err() != nil {
+						packet.frame.release()
+						drain()
 						return
 					}
 					// Queue overflow must not register an unsent destination.
 					guard.remember(udpproto.Packet{Host: packet.host, Port: packet.port})
-					if err := udpproto.WriteFrameBuffer(s.writer, packet.frame); err != nil {
+					err := udpproto.WriteFrameBuffer(s.writer, packet.frame.buf[:packet.frame.n])
+					packet.frame.release()
+					if err != nil {
 						cancel()
+						drain()
 						return
 					}
 				}
@@ -177,14 +200,18 @@ func (c *Client) handleUDPMultiNodeStream(parent context.Context, control net.Co
 		// Each SOCKS UDP destination always hashes to the same server,
 		// independent of queue pressure. No per-packet exit switching.
 		index := udpIngressIndex(packet.Host, packet.Port, len(queues))
-		// The queue owns this frame, including space for its length prefix.
-		owned := make([]byte, udpproto.FramePrefixSize+n)
-		copy(owned[udpproto.FramePrefixSize:], buf[:n])
+		// The queue owns this pooled frame, including space for its length prefix.
+		frameBuf := udpFramePool.Get().(*[udpFramePoolSize]byte)
+		frameLen := udpproto.FramePrefixSize + n
+		copy(frameBuf[udpproto.FramePrefixSize:frameLen], buf[:n])
+		pkt := pooledUDPFrame{buf: frameBuf, n: frameLen}
 		select {
 		case <-ctx.Done():
+			pkt.release()
 			return
-		case queues[index] <- upload{frame: owned, host: packet.Host, port: packet.Port}:
+		case queues[index] <- upload{frame: pkt, host: packet.Host, port: packet.Port}:
 		default:
+			pkt.release()
 			// Bound UDP latency rather than blocking all other flows behind
 			// a slow exit. Overflow is a drop, never a silent reroute.
 		}

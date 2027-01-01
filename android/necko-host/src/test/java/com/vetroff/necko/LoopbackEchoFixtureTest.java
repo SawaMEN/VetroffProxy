@@ -38,7 +38,14 @@ public final class LoopbackEchoFixtureTest {
                 Socket client = new Socket("127.0.0.1", fixture.port())) {
             client.setSoTimeout(3000);
             send(client, "/wrong", payload);
-            if (client.getInputStream().read() != -1 || fixture.awaitMatch()) {
+            try {
+                if (client.getInputStream().read() != -1) {
+                    throw new AssertionError("Wrong path accepted");
+                }
+            } catch (java.net.SocketException expected) {
+                // Closing a socket with an unread request body may reset on BSD/macOS.
+            }
+            if (fixture.awaitMatch()) {
                 throw new AssertionError("Wrong path accepted");
             }
         }

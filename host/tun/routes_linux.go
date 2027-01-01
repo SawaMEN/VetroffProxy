@@ -144,7 +144,18 @@ func (p routePlan) preflight(ctx context.Context, run ipRunner) error {
 func (p routePlan) checkTables(ctx context.Context, run ipRunner) error {
 	table := strconv.Itoa(p.table)
 	priority := strconv.Itoa(p.priority) + ":"
+	var has4, has6 bool
+	for _, prefix := range p.prefixes {
+		if prefix.Addr().Is4() {
+			has4 = true
+		} else {
+			has6 = true
+		}
+	}
 	for _, family := range []string{"-4", "-6"} {
+		if (family == "-4" && !has4) || (family == "-6" && !has6) {
+			continue
+		}
 		rules, err := run(ctx, family, "-N", "rule", "show")
 		if err != nil {
 			return err

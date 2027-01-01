@@ -1,4 +1,4 @@
-//go:build linux
+//go:build unix
 
 package access
 
@@ -7,6 +7,24 @@ import (
 	"os"
 	"path/filepath"
 )
+
+// ValidateStateLocation checks offline whether persistent state locking can
+// succeed at path without creating or mutating any files.
+func ValidateStateLocation(path string) error {
+	dir, err := os.Stat(filepath.Dir(path))
+	if err != nil || !dir.IsDir() || dir.Mode().Perm()&0077 != 0 {
+		return ErrState
+	}
+	info, err := os.Lstat(path + ".lock")
+	if err == nil {
+		if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+			return ErrState
+		}
+	} else if !os.IsNotExist(err) {
+		return ErrState
+	}
+	return nil
+}
 
 func lockState(path string) (func(), error) {
 	dir, err := os.Stat(filepath.Dir(path))

@@ -52,7 +52,7 @@ func NewCover(root string) (http.Handler, error) {
 		if info.IsDir() {
 			if !strings.HasSuffix(r.URL.Path, "/") {
 				_ = file.Close()
-				http.Redirect(w, r, r.URL.Path+"/", http.StatusMovedPermanently)
+				http.Redirect(w, r, name+"/", http.StatusMovedPermanently)
 				return
 			}
 			_ = file.Close()

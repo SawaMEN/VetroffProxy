@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 )
 
@@ -33,5 +34,6 @@ func watchCertificate(reload func() error) func() {
 			}
 		}
 	}()
-	return func() { signal.Stop(signals); close(done); <-finished }
+	var once sync.Once
+	return func() { once.Do(func() { signal.Stop(signals); close(done); <-finished }) }
 }

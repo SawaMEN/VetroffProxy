@@ -136,7 +136,7 @@ func (s *Server) ServeHTTPSContext(ctx context.Context, listener net.Listener, c
 		return errors.New("SDK HTTPS listener is nil")
 	}
 	defer listener.Close()
-	if s == nil || s.core == nil {
+	if s == nil || s.core == nil || ctx == nil {
 		return errors.New("SDK HTTPS server is nil")
 	}
 	if !buildinfo.NSSAvailable {

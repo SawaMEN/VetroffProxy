@@ -66,9 +66,9 @@ func (b *bucket) take(now time.Time, rate float64, burst int) bool {
 }
 
 type account struct {
-	charged, available, inflight, used int64
-	requests, tunnels                  int
-	rate                               bucket
+	charged, available, pending, inflight, used int64
+	requests, tunnels                           int
+	rate                                        bucket
 }
 type grant struct {
 	owner              *Controller
@@ -80,6 +80,7 @@ type grant struct {
 	account            *account
 }
 type Controller struct {
+	persistMu      sync.Mutex
 	mu             sync.Mutex
 	users          map[[32]byte]*grant
 	accounts       map[string]*account
@@ -202,9 +203,9 @@ func New(d Document, statePath string) (*Controller, error) {
 		return nil, err
 	}
 	if statePath != "" {
-		c.mu.Lock()
+		c.persistMu.Lock()
 		err := c.persist()
-		c.mu.Unlock()
+		c.persistMu.Unlock()
 		if err != nil {
 			c.Close()
 			return nil, ErrState

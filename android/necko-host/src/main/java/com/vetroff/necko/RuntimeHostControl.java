@@ -69,7 +69,11 @@ final class RuntimeHostControl<C> {
             schedule();
         } catch (RuntimeException | LinkageError failure) {
             lifecycle.fail();
-            requestFailureCleanup();
+            if (!engine.exists()) {
+                lifecycle.shutdown();
+            } else {
+                requestFailureCleanup();
+            }
             schedule();
             throw new IllegalStateException("Gecko runtime initialization failed");
         }

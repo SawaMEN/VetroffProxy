@@ -64,8 +64,8 @@ func quicConfig() *quic.Config {
 	return &quic.Config{
 		HandshakeIdleTimeout: 10 * time.Second, MaxIdleTimeout: 90 * time.Second,
 		MaxIncomingStreams: 32, MaxIncomingUniStreams: 8,
-		InitialStreamReceiveWindow: 64 << 10, MaxStreamReceiveWindow: 512 << 10,
-		InitialConnectionReceiveWindow: 1 << 20, MaxConnectionReceiveWindow: 8 << 20,
+		InitialStreamReceiveWindow: 64 << 10, MaxStreamReceiveWindow: 4 << 20,
+		InitialConnectionReceiveWindow: 1 << 20, MaxConnectionReceiveWindow: 16 << 20,
 		Allow0RTT: false,
 	}
 }

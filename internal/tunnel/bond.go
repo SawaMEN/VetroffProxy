@@ -129,7 +129,7 @@ func (c *Client) handleBondContext(ctx context.Context, conn net.Conn, target st
 	uploadDone := make(chan struct{})
 	go func() {
 		defer close(uploadDone)
-		_, err := io.Copy(upload, conn)
+		_, err := fastCopy(upload, conn)
 		if err == nil {
 			err = stream.CloseWrite()
 		}
@@ -137,7 +137,12 @@ func (c *Client) handleBondContext(ctx context.Context, conn net.Conn, target st
 			cancel()
 		}
 	}()
-	_, _ = io.Copy(conn, download)
+	_, downloadErr := fastCopy(conn, download)
+	if downloadErr != nil {
+		if tcp, ok := conn.(interface{ SetLinger(int) error }); ok {
+			_ = tcp.SetLinger(0)
+		}
+	}
 	cancel()
 	_ = conn.Close()
 	_ = stream.Close()
@@ -206,11 +211,16 @@ func newBondRelay(upstream *Client) (http.Handler, func(), error) {
 	endpoint := *upstream.ServerURL
 	endpoint.Path = bond.Path
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		req := r.Clone(r.Context())
-		req.URL = &endpoint
-		req.Host = endpoint.Host
-		req.RequestURI = ""
 		streaming := r.Header.Get(bond.LaneHeader) == bond.LaneVersion
+		if !streaming && r.ContentLength > 64<<10 {
+			http.Error(w, "bad frame", http.StatusBadRequest)
+			return
+		}
+		u := endpoint
+		req := r.Clone(r.Context())
+		req.URL = &u
+		req.Host = u.Host
+		req.RequestURI = ""
 		if !streaming {
 			req.Body = io.NopCloser(io.LimitReader(r.Body, 64<<10))
 		}
@@ -224,6 +234,7 @@ func newBondRelay(upstream *Client) (http.Handler, func(), error) {
 			return
 		}
 		defer resp.Body.Close()
+		laneResp := streaming && resp.StatusCode == http.StatusOK && resp.Header.Get(bond.LaneHeader) == bond.LaneVersion
 		if resp.Header.Get(bond.LaneHeader) == bond.LaneVersion {
 			w.Header().Set(bond.LaneHeader, bond.LaneVersion)
 		}
@@ -231,13 +242,19 @@ func newBondRelay(upstream *Client) (http.Handler, func(), error) {
 		if resp.ContentLength == 0 {
 			return
 		}
-		if streaming {
-			if err := http.NewResponseController(w).Flush(); err != nil {
+		if laneResp {
+			controller := http.NewResponseController(w)
+			if err := controller.Flush(); err != nil {
 				return
 			}
-			_, _ = copyBondLaneResponse(w, resp.Body)
+			if _, err := copyBondLaneResponse(w, controller, resp.Body); err != nil && r.Context().Err() == nil {
+				panic(http.ErrAbortHandler)
+			}
 		} else {
-			_, _ = copyBondResponse(w, io.LimitReader(resp.Body, 64<<10))
+			n, err := copyBondResponse(w, io.LimitReader(resp.Body, (64<<10)+1))
+			if (err != nil || n > 64<<10) && r.Context().Err() == nil {
+				panic(http.ErrAbortHandler)
+			}
 		}
 	})
 	return handler, upstream.Close, nil
@@ -246,6 +263,7 @@ func newBondRelay(upstream *Client) (http.Handler, func(), error) {
 // One global bounded cache avoids allocating a copy buffer for every relay RPC.
 // Buffers are exclusively owned during CopyBuffer and cleared before reuse.
 var relayCopyBuffers = make(chan *[32 << 10]byte, 32)
+var relayLaneBuffers = make(chan *[(32 << 10) + 6]byte, 32)
 
 func copyBondResponse(w io.Writer, r io.Reader) (int64, error) {
 	var buffer *[32 << 10]byte
@@ -266,8 +284,20 @@ func copyBondResponse(w io.Writer, r io.Reader) (int64, error) {
 
 // Forward one bounded reply at a time. Flushing arbitrary transport Read chunks
 // would turn a split six-byte header into its own TLS/H2 write.
-func copyBondLaneResponse(w http.ResponseWriter, r io.Reader) (int64, error) {
-	buffer := make([]byte, (32<<10)+6)
+func copyBondLaneResponse(w http.ResponseWriter, controller *http.ResponseController, r io.Reader) (int64, error) {
+	var buffer *[(32 << 10) + 6]byte
+	select {
+	case buffer = <-relayLaneBuffers:
+	default:
+		buffer = new([(32 << 10) + 6]byte)
+	}
+	defer func() {
+		clear(buffer[:])
+		select {
+		case relayLaneBuffers <- buffer:
+		default:
+		}
+	}()
 	var total int64
 	for {
 		if _, err := io.ReadFull(r, buffer[:6]); err != nil {
@@ -276,10 +306,11 @@ func copyBondLaneResponse(w http.ResponseWriter, r io.Reader) (int64, error) {
 			}
 			return total, err
 		}
-		n := int(binary.BigEndian.Uint32(buffer[2:6]))
-		if n > 32<<10 {
+		size := binary.BigEndian.Uint32(buffer[2:6])
+		if size > 32<<10 {
 			return total, errors.New("oversized bond lane reply")
 		}
+		n := int(size)
 		if _, err := io.ReadFull(r, buffer[6:6+n]); err != nil {
 			return total, err
 		}
@@ -291,7 +322,7 @@ func copyBondLaneResponse(w http.ResponseWriter, r io.Reader) (int64, error) {
 		if written != 6+n {
 			return total, io.ErrShortWrite
 		}
-		if err := http.NewResponseController(w).Flush(); err != nil {
+		if err := controller.Flush(); err != nil {
 			return total, err
 		}
 	}

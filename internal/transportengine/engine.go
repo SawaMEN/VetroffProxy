@@ -193,7 +193,8 @@ func Resolve(cfg Config) (Plan, error) {
 		}
 		return Plan{Config: cfg}, nil
 	case "auto":
-		if cfg.NeckoBundle == "" {
+		explicitBundle := cfg.NeckoBundle != ""
+		if !explicitBundle {
 			cfg.NeckoBundle = DefaultNeckoBundle()
 		}
 		compatible := !cfg.AutoNeckoExcluded &&
@@ -208,6 +209,9 @@ func Resolve(cfg Config) (Plan, error) {
 			// An explicitly selected, damaged bundle must fail verification, not
 			// silently downgrade to a different TLS or HTTP implementation.
 			return Resolve(cfg)
+		}
+		if explicitBundle {
+			return Plan{}, errors.New("explicit Necko bundle is incompatible with selected transport or TLS/QUIC options")
 		}
 		cfg.NeckoBundle = ""
 		// Native selection must fail closed when Neqo is unavailable.

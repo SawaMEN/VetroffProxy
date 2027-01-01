@@ -31,12 +31,15 @@ func GenerateProbeKey() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b[:]), nil
 }
 
-func keyBytes(value string) ([]byte, bool) {
+var strictRawURL = base64.RawURLEncoding.Strict()
+
+func keyBytes(value string) ([32]byte, bool) {
+	var out [32]byte
 	if len(value) != 43 {
-		return nil, false
+		return out, false
 	}
-	b, err := base64.RawURLEncoding.DecodeString(value)
-	return b, err == nil && len(b) == 32 && base64.RawURLEncoding.EncodeToString(b) == value
+	n, err := strictRawURL.Decode(out[:], []byte(value))
+	return out, err == nil && n == 32
 }
 
 func ValidateProbeKey(value string, strict bool) error {
@@ -49,13 +52,15 @@ func ValidateProbeKey(value string, strict bool) error {
 	return nil
 }
 
-func proofMAC(key []byte, stamp, nonce string) []byte {
+func proofMAC(key []byte, stamp, nonce string) [sha256.Size]byte {
 	mac := hmac.New(sha256.New, key)
 	mac.Write([]byte(probeDomain))
 	mac.Write([]byte(stamp))
 	mac.Write([]byte{'.'})
 	mac.Write([]byte(nonce))
-	return mac.Sum(nil)
+	var sum [sha256.Size]byte
+	mac.Sum(sum[:0])
+	return sum
 }
 
 // A fresh nonce and wall-clock timestamp produce one bounded authenticated
@@ -72,7 +77,8 @@ func NewProbeProof(key string) (string, error) {
 	}
 	stamp := strconv.FormatInt(time.Now().Unix(), 10)
 	token := base64.RawURLEncoding.EncodeToString(nonce[:])
-	signature := base64.RawURLEncoding.EncodeToString(proofMAC(b, stamp, token))
+	sum := proofMAC(b[:], stamp, token)
+	signature := base64.RawURLEncoding.EncodeToString(sum[:])
 	return stamp + "." + token + "." + signature, nil
 }
 
@@ -82,10 +88,12 @@ func ProbeConfirmation(key, proof string) (string, error) {
 	if !ok {
 		return "", ErrProbeKey
 	}
-	mac := hmac.New(sha256.New, b)
+	mac := hmac.New(sha256.New, b[:])
 	mac.Write([]byte("VetroffProxy/probe-accepted-v1:"))
 	mac.Write([]byte(proof))
-	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
+	var sum [sha256.Size]byte
+	mac.Sum(sum[:0])
+	return base64.RawURLEncoding.EncodeToString(sum[:]), nil
 }
 
 func VerifyProbeConfirmation(key, proof, received string) bool {
@@ -101,24 +109,30 @@ func VerifyProbeProof(key, proof string, now time.Time) (int64, bool) {
 	if !ok || len(proof) > 90 || len(proof) < 65 {
 		return 0, false
 	}
-	pieces := strings.Split(proof, ".")
-	if len(pieces) != 3 || len(pieces[1]) != 16 || len(pieces[2]) != 43 {
+	stampStr, rest, ok := strings.Cut(proof, ".")
+	if !ok {
 		return 0, false
 	}
-	stamp, err := strconv.ParseInt(pieces[0], 10, 64)
-	if err != nil || strconv.FormatInt(stamp, 10) != pieces[0] ||
+	nonceStr, sigStr, ok := strings.Cut(rest, ".")
+	if !ok || strings.Contains(sigStr, ".") || len(nonceStr) != 16 || len(sigStr) != 43 {
+		return 0, false
+	}
+	stamp, err := strconv.ParseInt(stampStr, 10, 64)
+	if err != nil || strconv.FormatInt(stamp, 10) != stampStr ||
 		stamp < now.Unix()-int64(ProbeWindow/time.Second) ||
 		stamp > now.Unix()+int64(ProbeWindow/time.Second) {
 		return 0, false
 	}
-	nonce, err := base64.RawURLEncoding.DecodeString(pieces[1])
-	if err != nil || len(nonce) != 12 || base64.RawURLEncoding.EncodeToString(nonce) != pieces[1] {
+	var nonce [12]byte
+	if n, err := strictRawURL.Decode(nonce[:], []byte(nonceStr)); err != nil || n != 12 {
 		return 0, false
 	}
-	sig, err := base64.RawURLEncoding.DecodeString(pieces[2])
-	if err != nil || len(sig) != sha256.Size ||
-		base64.RawURLEncoding.EncodeToString(sig) != pieces[2] ||
-		!hmac.Equal(sig, proofMAC(b, pieces[0], pieces[1])) {
+	var sig [sha256.Size]byte
+	if n, err := strictRawURL.Decode(sig[:], []byte(sigStr)); err != nil || n != sha256.Size {
+		return 0, false
+	}
+	expected := proofMAC(b[:], stampStr, nonceStr)
+	if !hmac.Equal(sig[:], expected[:]) {
 		return 0, false
 	}
 	return stamp, true

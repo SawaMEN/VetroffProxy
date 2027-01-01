@@ -2,8 +2,10 @@ package access
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net"
+	"strings"
 	"sync"
 )
 
@@ -61,7 +63,8 @@ func Dial(ctx context.Context, dial func(context.Context) (net.Conn, error)) (ne
 		release()
 		return nil, err
 	}
-	w := &meteredConn{Conn: conn, g: g, release: release}
+	packet := conn.LocalAddr() != nil && strings.HasPrefix(conn.LocalAddr().Network(), "udp")
+	w := &meteredConn{Conn: conn, g: g, release: release, packet: packet}
 	stop := context.AfterFunc(g.ctx, func() { w.Close() })
 	w.stopMu.Lock()
 	if w.closed {
@@ -87,6 +90,7 @@ type meteredConn struct {
 	net.Conn
 	g                       *grant
 	release                 func()
+	packet                  bool
 	once                    sync.Once
 	stop                    func() bool
 	readMu, writeMu, stopMu sync.Mutex
@@ -113,49 +117,131 @@ func (w *meteredConn) CloseWrite() error {
 	}
 	return nil
 }
-func (g *grant) reserve(n int) (int, error) {
+
+// ensureAvailableLocked tops up a.available from the account's remaining quota.
+// When durable persistence is configured, disk fsync runs under c.persistMu
+// with c.mu released so unrelated accounts and in-memory I/O never stall.
+// Callers must hold c.mu on entry; c.mu is ALWAYS held on return.
+func (g *grant) ensureAvailableLocked(need int64) error {
+	c := g.owner
+	a := g.account
+	remaining := func() int64 {
+		if g.config.QuotaBytes > 0 {
+			return g.config.QuotaBytes - a.charged - a.pending
+		}
+		return int64(1<<62) - a.charged - a.pending
+	}
+	rem := remaining()
+	if a.available >= need || rem <= 0 {
+		return nil
+	}
+	if c.statePath == "" {
+		add := min(reservation-a.available, rem)
+		if add > 0 {
+			a.charged += add
+			a.available += add
+		}
+		return nil
+	}
+	// Release c.mu before acquiring persistMu to preserve global lock order
+	// (persistMu -> mu).
+	c.mu.Unlock()
+	c.persistMu.Lock()
+	defer c.persistMu.Unlock()
+	c.mu.Lock()
+	if c.failed {
+		return ErrState
+	}
+	if c.closed || g.ctx.Err() != nil {
+		return ErrDenied
+	}
+	rem = remaining()
+	if a.available >= need || rem <= 0 {
+		return nil
+	}
+	add := min(reservation-a.available, rem)
+	if add <= 0 {
+		return nil
+	}
+	a.pending += add
+	l := ledger{Version: 1, Charged: make(map[string]int64, len(c.accounts))}
+	for id, acc := range c.accounts {
+		l.Charged[id] = acc.charged + acc.pending
+	}
+	statePath := c.statePath
+	c.mu.Unlock()
+
+	data, err := json.Marshal(l)
+	if err == nil {
+		err = atomicWrite(statePath, data)
+	}
+
+	c.mu.Lock()
+	a.pending -= add
+	if err != nil {
+		c.failed = true
+		for _, user := range c.users {
+			user.cancel()
+		}
+		return ErrState
+	}
+	a.charged += add
+	a.available += add
+	return nil
+}
+
+func (g *grant) reserveWrite(n int, atomicPacket bool) (int, error) {
 	c := g.owner
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	a := g.account
-	if c.closed || c.failed || g.ctx.Err() != nil {
+	if c.failed {
+		return 0, ErrState
+	}
+	if c.closed || g.ctx.Err() != nil {
 		return 0, ErrDenied
 	}
-	if n > 32<<10 {
+	if !atomicPacket && n > 32<<10 {
 		n = 32 << 10
 	}
 	if n == 0 {
 		return 0, nil
 	}
-	quota := g.config.QuotaBytes
-	remaining := int64(1<<62) - a.charged
-	if quota > 0 {
-		remaining = quota - a.charged
+	if err := g.ensureAvailableLocked(int64(n)); err != nil {
+		return 0, err
 	}
-	if a.available < int64(n) && remaining > 0 {
-		add := min(reservation-a.available, remaining)
-		a.charged += add
-		if err := c.persist(); err != nil {
-			return 0, err
-		}
-		a.available += add
+	if c.failed {
+		return 0, ErrState
+	}
+	if c.closed || g.ctx.Err() != nil {
+		return 0, ErrDenied
 	}
 	allowed := a.available
-	if quota > 0 {
-		allowed = min(allowed, max(0, quota-(a.charged-a.available)))
+	if g.config.QuotaBytes > 0 {
+		allowed = min(allowed, max(0, g.config.QuotaBytes-(a.charged-a.available)))
 	}
-	n = int(min(int64(n), allowed))
-	if n == 0 {
-		if a.inflight == 0 {
-			g.cancel()
+	if atomicPacket {
+		if allowed < int64(n) {
+			if a.inflight == 0 && allowed == 0 {
+				g.cancel()
+			}
+			return 0, ErrQuota
 		}
-		return 0, ErrQuota
+	} else {
+		n = int(min(int64(n), allowed))
+		if n == 0 {
+			if a.inflight == 0 {
+				g.cancel()
+			}
+			return 0, ErrQuota
+		}
 	}
 	a.available -= int64(n)
 	a.inflight += int64(n)
 	return n, nil
 }
-func (g *grant) settle(reserved, n int) {
+
+func (g *grant) settleWrite(reserved, n int) {
 	c := g.owner
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -167,28 +253,148 @@ func (g *grant) settle(reserved, n int) {
 		g.cancel()
 	}
 }
+
+// readLimit checks quota availability before a potentially blocking Read
+// without deducting speculative bytes from a.available. This prevents idle
+// blocked reads from starving concurrent writes or new requests on small
+// quotas, and avoids truncating UDP datagrams into undersized buffers.
+func (g *grant) readLimit(want int, packet bool) (int, error) {
+	c := g.owner
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	a := g.account
+	if c.failed {
+		return 0, ErrState
+	}
+	if c.closed || g.ctx.Err() != nil {
+		return 0, ErrDenied
+	}
+	if want == 0 {
+		return 0, nil
+	}
+	if g.config.QuotaBytes > 0 {
+		remaining := g.config.QuotaBytes - (a.charged - a.available)
+		if remaining <= 0 {
+			if a.inflight == 0 {
+				g.cancel()
+			}
+			return 0, ErrQuota
+		}
+		if !packet {
+			want = int(min(int64(want), 32<<10, remaining))
+		}
+		return want, nil
+	}
+	if !packet && want > 32<<10 {
+		want = 32 << 10
+	}
+	return want, nil
+}
+
+// chargeRead durably accounts for bytes actually received before exposing them
+// to the caller, clamping TCP reads or dropping over-quota UDP datagrams.
+func (g *grant) chargeRead(got int, packet bool) (int, error) {
+	c := g.owner
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	a := g.account
+	if c.failed {
+		return 0, ErrState
+	}
+	if c.closed || g.ctx.Err() != nil {
+		return 0, ErrDenied
+	}
+	if got <= 0 {
+		return 0, nil
+	}
+	if err := g.ensureAvailableLocked(int64(got)); err != nil {
+		return 0, err
+	}
+	if c.failed {
+		return 0, ErrState
+	}
+	if c.closed || g.ctx.Err() != nil {
+		return 0, ErrDenied
+	}
+	allowed := a.available
+	if g.config.QuotaBytes > 0 {
+		allowed = min(allowed, max(0, g.config.QuotaBytes-(a.charged-a.available)))
+	}
+	if packet {
+		if allowed < int64(got) {
+			if a.inflight == 0 && allowed == 0 {
+				g.cancel()
+			}
+			return 0, ErrQuota
+		}
+		a.available -= int64(got)
+		a.used += int64(got)
+		if g.config.QuotaBytes > 0 && a.charged-a.available >= g.config.QuotaBytes && a.inflight == 0 {
+			g.cancel()
+		}
+		return got, nil
+	}
+	admitted := int(min(int64(got), allowed))
+	if admitted > 0 {
+		a.available -= int64(admitted)
+		a.used += int64(admitted)
+	}
+	if g.config.QuotaBytes > 0 && a.charged-a.available >= g.config.QuotaBytes && a.inflight == 0 {
+		g.cancel()
+	}
+	if admitted < got {
+		return admitted, ErrQuota
+	}
+	return admitted, nil
+}
+
 func (w *meteredConn) Read(p []byte) (int, error) {
 	w.readMu.Lock()
 	defer w.readMu.Unlock()
-	n, err := w.g.reserve(len(p))
+	n, err := w.g.readLimit(len(p), w.packet)
 	if err != nil {
 		return 0, err
 	}
-	got, err := w.Conn.Read(p[:n])
-	w.g.settle(n, got)
-	return got, err
+	if n == 0 {
+		return 0, nil
+	}
+	got, readErr := w.Conn.Read(p[:n])
+	if got > 0 {
+		admitted, chargeErr := w.g.chargeRead(got, w.packet)
+		if chargeErr != nil {
+			return admitted, chargeErr
+		}
+		return admitted, readErr
+	}
+	return 0, readErr
 }
+
 func (w *meteredConn) Write(p []byte) (int, error) {
 	w.writeMu.Lock()
 	defer w.writeMu.Unlock()
+	if w.packet {
+		n, err := w.g.reserveWrite(len(p), true)
+		if err != nil {
+			return 0, err
+		}
+		sent, err := w.Conn.Write(p[:n])
+		w.g.settleWrite(n, sent)
+		if err != nil {
+			return sent, err
+		}
+		if sent != n {
+			return sent, io.ErrShortWrite
+		}
+		return sent, nil
+	}
 	total := 0
 	for len(p) > 0 {
-		n, err := w.g.reserve(len(p))
+		n, err := w.g.reserveWrite(len(p), false)
 		if err != nil {
 			return total, err
 		}
 		sent, err := w.Conn.Write(p[:n])
-		w.g.settle(n, sent)
+		w.g.settleWrite(n, sent)
 		total += sent
 		p = p[sent:]
 		if err != nil {

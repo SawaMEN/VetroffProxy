@@ -73,7 +73,10 @@ class UnifiedDeploymentTests(unittest.TestCase):
             # Verify package-level hash checks independent of the signed digest.
             import tarfile
             with tarfile.open(archive) as tf:
-                tf.extractall(extracted, filter="data")
+                if hasattr(tarfile, "data_filter"):
+                    tf.extractall(extracted, filter="data")
+                else:
+                    tf.extractall(extracted)
             bundle = extracted / "vetroff-necko"
             (bundle / "vetroff").write_bytes(b"tampered")
             # Extracted manifest must never authorize modified files.

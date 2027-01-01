@@ -149,6 +149,10 @@ func (a *AdaptiveSessions) NewSession(link string) (*Session, error) {
 	}
 	selected := a.choose(time.Now())
 	cfg.Transport = a.modes[selected]
+	if cfg.Transport == "h2-connect" || cfg.Transport == "h2-post" {
+		cfg.H3Fallback = ""
+		cfg.QUICHandshakeTimeout = 0
+	}
 	client, err := vetroff.NewClient(cfg)
 	if err != nil {
 		return nil, err
@@ -176,8 +180,10 @@ func (a *AdaptiveSessions) NetworkChanged() {
 }
 
 func terminalFailure(f enginestatus.Failures) bool {
-	return f.Trust != 0 || f.Protocol != 0 || f.Peer != 0 ||
-		f.Limited != 0 || f.Other != 0
+	// Only trust and protocol negotiation failures permanently block adaptive
+	// switching. Destination-level HTTP 502 (Peer) or transient 503/429
+	// (Limited) from a dead website must not permanently brick the factory.
+	return f.Trust != 0 || f.Protocol != 0
 }
 
 func (a *AdaptiveSessions) finish(index int, epoch uint64, ops enginestatus.Operations, now time.Time) {

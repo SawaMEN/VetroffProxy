@@ -222,6 +222,27 @@ func (c *Client) discoveredBond(ctx context.Context) (*bond.Client, error) {
 				}
 				var transport http.RoundTripper = c.transport
 				if pool, ok := c.transport.(*identityPool); ok {
+					if pool.policy != (tlsidentity.Policy{}) {
+						for origin, policy := range policies {
+							if !sameIdentityOrigin(origin, pool.primary) {
+								continue
+							}
+							if (policy.PinSHA256 != "" && pool.policy.PinSHA256 != "" && policy.PinSHA256 != pool.policy.PinSHA256) ||
+								(policy.SNI != "" && pool.policy.SNI != "" && policy.SNI != pool.policy.SNI) {
+								close(d.refreshing)
+								d.refreshing = nil
+								d.mu.Unlock()
+								return nil, i18n.Error("invalid TLS identity settings")
+							}
+							if pool.policy.PinSHA256 != "" {
+								policy.PinSHA256 = pool.policy.PinSHA256
+							}
+							if pool.policy.SNI != "" {
+								policy.SNI = pool.policy.SNI
+							}
+							policies[origin] = policy
+						}
+					}
 					transport = identityView{pool: pool, policies: policies}
 				} else {
 					for _, policy := range policies {

@@ -6,13 +6,28 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/SawaMEN/VetroffProxy/internal/udpproto"
 )
+
+const udpFramePoolSize = udpproto.FramePrefixSize + udpproto.MaxDatagram
+
+var udpFramePool = sync.Pool{New: func() any { return new([udpFramePoolSize]byte) }}
+
+type pooledUDPFrame struct {
+	buf *[udpFramePoolSize]byte
+	n   int
+}
+
+func (p pooledUDPFrame) release() {
+	if p.buf != nil {
+		clear(p.buf[:p.n])
+		udpFramePool.Put(p.buf)
+	}
+}
 
 // UDP stream v2 is intentionally separate from the one-datagram POST v1.
 // An association multiplexes destinations over one authenticated request;
@@ -90,7 +105,7 @@ func (s *Server) runUDPStream(parent context.Context, body io.ReadCloser, w io.W
 		close(writerDone)
 		return err
 	}
-	out := make(chan []byte, udpStreamQueued)
+	out := make(chan pooledUDPFrame, udpStreamQueued)
 	// The request handler remains alive for the whole duplex exchange.
 	// Only this goroutine writes/flushes response data.
 	go func() {
@@ -98,12 +113,24 @@ func (s *Server) runUDPStream(parent context.Context, body io.ReadCloser, w io.W
 		for {
 			select {
 			case <-ctx.Done():
-				return
+				for {
+					select {
+					case pkt, ok := <-out:
+						if !ok {
+							return
+						}
+						pkt.release()
+					default:
+						return
+					}
+				}
 			case pkt, ok := <-out:
 				if !ok {
 					return
 				}
-				if err := udpproto.WriteFrameBuffer(w, pkt); err != nil {
+				err := udpproto.WriteFrameBuffer(w, pkt.buf[:pkt.n])
+				pkt.release()
+				if err != nil {
 					cancel()
 					return
 				}
@@ -125,10 +152,13 @@ func (s *Server) runUDPStream(parent context.Context, body io.ReadCloser, w io.W
 		readers.Wait()
 		close(out)
 		<-writerDone
+		for pkt := range out {
+			pkt.release()
+		}
 	}()
 
 	// This handler consumes the packet synchronously; queued replies own
-	// separate allocations, so the receive scratch never crosses goroutines.
+	// pooled buffers that are returned by the writer goroutine.
 	scratch := make([]byte, udpproto.MaxDatagram)
 	for {
 		raw, err := udpproto.ReadFrameInto(body, scratch)
@@ -152,7 +182,11 @@ func (s *Server) runUDPStream(parent context.Context, body io.ReadCloser, w io.W
 			f = nil
 		}
 		if f == nil {
-			ip, err := s.resolveUDP(ctx, packet.Host) // Filter + pin DNS before dial.
+			// Bound DNS resolution and dialing so one slow destination cannot
+			// stall the packet reader for all other flows in this association.
+			dialCtx, dialCancel := context.WithTimeout(ctx, s.timeout())
+			conn, ip, err := s.dialUDPResolved(dialCtx, packet.Host, packet.Port)
+			dialCancel()
 			if err != nil {
 				continue
 			}
@@ -169,11 +203,6 @@ func (s *Server) runUDPStream(parent context.Context, body io.ReadCloser, w io.W
 				}
 				_ = flows[oldestKey].conn.Close()
 				delete(flows, oldestKey)
-			}
-			dest := net.JoinHostPort(ip.String(), strconv.Itoa(int(packet.Port)))
-			conn, err := s.dialUDPTarget(ctx, dest)
-			if err != nil {
-				continue
 			}
 			// Start activity deadlines after resolution and dial. One cancel
 			// hook covers all sends and receives for this destination.
@@ -193,17 +222,26 @@ func (s *Server) runUDPStream(parent context.Context, body io.ReadCloser, w io.W
 					if err != nil {
 						return
 					}
-					raw, err := udpproto.EncodeFrameBuffer(udpproto.Packet{
+					// Refresh idle deadline on active replies so receive-heavy
+					// UDP flows stay alive even without periodic client writes.
+					_ = flow.conn.SetReadDeadline(time.Now().Add(udpFlowIdle))
+					encoded, err := udpproto.Encode(udpproto.Packet{
 						Host: flow.ip, Port: flow.port, Data: buf[:n],
 					})
 					if err != nil {
 						continue
 					}
+					frameBuf := udpFramePool.Get().(*[udpFramePoolSize]byte)
+					frameLen := udpproto.FramePrefixSize + len(encoded)
+					copy(frameBuf[udpproto.FramePrefixSize:frameLen], encoded)
+					pkt := pooledUDPFrame{buf: frameBuf, n: frameLen}
 					select {
-					case out <- raw:
+					case out <- pkt:
 					case <-ctx.Done():
+						pkt.release()
 						return
 					default: // bounded queue; drop instead of blocking a UDP reader
+						pkt.release()
 					}
 				}
 			}(f)

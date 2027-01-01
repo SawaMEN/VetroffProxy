@@ -118,31 +118,40 @@ func StartClient(ctx context.Context, options ClientOptions) (*Client, error) {
 	if err != nil {
 		return nil, ErrStart
 	}
-	stdout, err := cmd.StdoutPipe()
+	stdoutRead, stdoutWrite, err := os.Pipe()
 	if err != nil {
 		stdin.Close()
 		return nil, ErrStart
 	}
+	cmd.Stdout = stdoutWrite
 	if err = cmd.Start(); err != nil {
 		stdin.Close()
-		stdout.Close()
+		stdoutRead.Close()
+		stdoutWrite.Close()
 		return nil, ErrStart
 	}
+	_ = stdoutWrite.Close()
 	c := &Client{done: make(chan struct{})}
 	var once sync.Once
+	var procMu sync.Mutex
+	var reaped bool
 	c.shutdown = func() {
 		once.Do(func() {
-			stdin.Close()
+			_ = stdin.Close()
 			go func() {
 				timer := time.NewTimer(5 * time.Second)
 				defer timer.Stop()
 				select {
 				case <-c.done:
 				case <-timer.C:
-					cmd.Process.Kill()
+					procMu.Lock()
+					if !reaped && cmd.Process != nil {
+						_ = cmd.Process.Kill()
+					}
+					procMu.Unlock()
 					// The direct child may leave an inherited stdout pipe in
 					// another process. Unblock the scanner before reaping.
-					stdout.Close()
+					_ = stdoutRead.Close()
 				}
 			}()
 		})
@@ -153,7 +162,8 @@ func StartClient(ctx context.Context, options ClientOptions) (*Client, error) {
 		defer close(c.done)
 		defer stop()
 		defer stdin.Close()
-		scanner := bufio.NewScanner(stdout)
+		defer stdoutRead.Close()
+		scanner := bufio.NewScanner(stdoutRead)
 		scanner.Buffer(make([]byte, 1024), 4096)
 		read := func(sequence int, kind string) (event, bool) {
 			var e event
@@ -169,10 +179,19 @@ func StartClient(ctx context.Context, options ClientOptions) (*Client, error) {
 			number, portErr := strconv.Atoi(port)
 			ok = err == nil && ip != nil && ip.IsLoopback() && portErr == nil && number > 0 && number <= 65535
 		}
+		serveFailed := false
 		if ok {
 			ready <- e
 			e, ok = read(2, "stopped")
-			ok = ok && e.Outcome == "shutdown"
+			if ok {
+				switch e.Outcome {
+				case "shutdown":
+				case "serve_failed":
+					serveFailed = true
+				default:
+					ok = false
+				}
+			}
 		}
 		if ok {
 			ok = !scanner.Scan() && scanner.Err() == nil
@@ -180,8 +199,14 @@ func StartClient(ctx context.Context, options ClientOptions) (*Client, error) {
 		if !ok {
 			c.err = ErrContract
 			c.shutdown()
+		} else if serveFailed {
+			c.err = ErrRuntime
 		}
-		if err := cmd.Wait(); err != nil && c.err == nil {
+		waitErr := cmd.Wait()
+		procMu.Lock()
+		reaped = true
+		procMu.Unlock()
+		if waitErr != nil && c.err == nil {
 			c.err = ErrRuntime
 		}
 	}()

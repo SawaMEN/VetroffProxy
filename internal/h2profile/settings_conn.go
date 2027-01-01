@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 
 	"github.com/SawaMEN/VetroffProxy/internal/browserprofile"
 )
@@ -38,7 +39,7 @@ type settingsConn struct {
 	net.Conn
 	mu     sync.Mutex
 	buffer []byte
-	ready  bool
+	ready  atomic.Bool
 	failed error
 }
 
@@ -54,32 +55,45 @@ func (c *settingsConn) Write(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.failed != nil {
-		return 0, c.failed
+	if c.ready.Load() {
+		return c.Conn.Write(p)
 	}
-	if c.ready {
+	c.mu.Lock()
+	if c.failed != nil {
+		err := c.failed
+		c.mu.Unlock()
+		return 0, err
+	}
+	if c.ready.Load() {
+		c.mu.Unlock()
 		return c.Conn.Write(p)
 	}
 	if len(c.buffer)+len(p) > maxInitialBuffer {
-		return c.fail(errors.New("Mozilla HTTP/2 initial write exceeds bounded buffer"))
+		n, err := c.fail(errors.New("Mozilla HTTP/2 initial write exceeds bounded buffer"))
+		c.mu.Unlock()
+		return n, err
 	}
 	c.buffer = append(c.buffer, p...)
 	rewritten, complete, err := rewriteInitial(c.buffer)
 	if err != nil {
-		return c.fail(err)
+		n, err := c.fail(err)
+		c.mu.Unlock()
+		return n, err
 	}
 	if !complete {
 		// The pinned Go HTTP/2 transport normally flushes preface and
 		// SETTINGS together. Bound and buffer fragmented initial writes.
+		c.mu.Unlock()
 		return len(p), nil
 	}
 	if err := writeComplete(c.Conn, rewritten); err != nil {
-		return c.fail(err)
+		n, err := c.fail(err)
+		c.mu.Unlock()
+		return n, err
 	}
 	c.buffer = nil
-	c.ready = true
+	c.ready.Store(true)
+	c.mu.Unlock()
 	return len(p), nil
 }
 

@@ -181,7 +181,7 @@ func TestIdentityConstructionFailureClosesRequestBody(t *testing.T) {
 	}}
 	pool := &identityPool{
 		base: base, config: &tls.Config{}, backend: "go", mode: "h3-post",
-		quic: quicSettings{backend: "neqo"}, entries: make(map[string]identityEntry),
+		quic: quicSettings{backend: "neqo"}, entries: make(map[identityKey]*identityEntry),
 	}
 	r, err := http.NewRequest(http.MethodPost, "https://proxy.example", nil)
 	if err != nil {

@@ -22,7 +22,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def digest(path):
     with path.open('rb') as file:
-        return hashlib.file_digest(file, 'sha256').hexdigest()
+        if hasattr(hashlib, 'file_digest'):
+            return hashlib.file_digest(file, 'sha256').hexdigest()
+        h = hashlib.sha256()
+        for chunk in iter(lambda: file.read(1 << 20), b''):
+            h.update(chunk)
+        return h.hexdigest()
 
 
 def package(runtime, provenance, launcher, out, cli=None):

@@ -56,6 +56,7 @@ final class ListenerWorkerControl<C> {
     private final BoundedDispatch dispatch;
     private final ListenerLifecycle lifecycle = new ListenerLifecycle();
     private final Consumer<String> diagnostics;
+    private boolean startDispatched;
 
     ListenerWorkerControl(Owner<C> host, BoundedDispatch dispatch,
             LongSupplier clock, Consumer<String> diagnostics) {
@@ -99,6 +100,7 @@ final class ListenerWorkerControl<C> {
                 report("module-schema2-confirmed");
             }
             phase = "start-dispatch";
+            startDispatched = true;
             Pending<StartReply> pending = dispatch.call(
                     () -> host.start(config),
                     Math.min(DISPATCH_TIMEOUT_MS, remaining(deadline)));
@@ -136,6 +138,10 @@ final class ListenerWorkerControl<C> {
     /** Confirm exact native stop response, or report terminal ambiguity. */
     synchronized void stop() throws Exception {
         if (!lifecycle.beginStop()) return;
+        if (!startDispatched) {
+            lifecycle.stopped(1, "stopped");
+            return;
+        }
         boolean success = false;
         String phase = "stop-dispatch";
         try {

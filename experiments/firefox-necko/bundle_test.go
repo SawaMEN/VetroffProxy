@@ -129,7 +129,11 @@ func TestBundleResolvesVersionPointerBeforeExecution(t *testing.T) {
 	if e := os.Symlink(second, pointer); e != nil {
 		t.Fatal(e)
 	}
-	if verified != filepath.Join(first, "runtime", "xpcshell") {
+	resolvedFirst, e := filepath.EvalSymlinks(first)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if verified != filepath.Join(resolvedFirst, "runtime", "xpcshell") {
 		t.Fatal("verified runtime still follows mutable version pointer")
 	}
 }
@@ -233,6 +237,16 @@ func TestBundleRejectsAmbiguousManifestAndRehashedSource(t *testing.T) {
 }
 
 func TestBundlePreservesCaseSensitiveFileNames(t *testing.T) {
+	probeDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(probeDir, "CASE_PROBE"), []byte("a"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(probeDir, "case_probe"), []byte("b"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(probeDir, "CASE_PROBE")); err == nil && string(data) == "b" {
+		t.Skip("filesystem is case-insensitive")
+	}
 	root := testBundle(t)
 	manifest := filepath.Join(root, "manifest.json")
 	raw, err := os.ReadFile(manifest)

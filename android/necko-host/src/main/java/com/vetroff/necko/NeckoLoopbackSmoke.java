@@ -1,12 +1,17 @@
 package com.vetroff.necko;
 
 import android.os.Looper;
+import android.os.SystemClock;
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.security.SecureRandom;
 import java.util.Arrays;
+import java.util.Timer;
+import java.util.TimerTask;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.mozilla.geckoview.GeckoResult;
 import org.mozilla.geckoview.GeckoRuntime;
 import org.mozilla.geckoview.GeckoWebExecutor;
@@ -42,6 +47,10 @@ public final class NeckoLoopbackSmoke {
         upload.put(payload);
         upload.flip();
         GeckoResult<WebResponse> pending = null;
+        Timer watchdog = new Timer("necko-loopback-watchdog", true);
+        AtomicReference<InputStream> activeBody = new AtomicReference<>();
+        AtomicBoolean timedOut = new AtomicBoolean();
+        long start = SystemClock.elapsedRealtime();
         try (LoopbackEchoFixture fixture = new LoopbackEchoFixture(path, payload)) {
             WebRequest request = new WebRequest.Builder(
                     "http://127.0.0.1:" + fixture.port() + path)
@@ -52,26 +61,50 @@ public final class NeckoLoopbackSmoke {
                     .build();
             pending = executor.fetch(request, GeckoWebExecutor.FETCH_FLAGS_ANONYMOUS
                     | GeckoWebExecutor.FETCH_FLAGS_NO_REDIRECTS);
+            GeckoResult<WebResponse> activePending = pending;
+            watchdog.schedule(new TimerTask() {
+                @Override public void run() {
+                    timedOut.set(true);
+                    InputStream stream = activeBody.get();
+                    if (stream != null) {
+                        try {
+                            stream.close();
+                        } catch (IOException | RuntimeException ignored) {
+                        }
+                    }
+                    fixture.close();
+                    try {
+                        activePending.cancel();
+                    } catch (RuntimeException | LinkageError ignored) {
+                    }
+                }
+            }, TIMEOUT_MS);
             WebResponse response = pending.poll(TIMEOUT_MS);
             if (response == null) {
                 return "no-response";
             }
             try (InputStream body = response.body) {
+                activeBody.set(body);
                 if (response.statusCode != 200 || response.redirected || body == null) {
                     return "unexpected-response";
                 }
                 byte[] echo = new byte[payload.length];
                 int offset = 0;
                 while (offset < echo.length) {
+                    if (timedOut.get() || SystemClock.elapsedRealtime() - start > TIMEOUT_MS) {
+                        return "loopback-deadline";
+                    }
                     int n = body.read(echo, offset, echo.length - offset);
                     if (n <= 0) {
-                        return "short-response";
+                        return timedOut.get() ? "loopback-deadline" : "short-response";
                     }
                     offset += n;
                 }
                 if (!Arrays.equals(payload, echo) || body.read(new byte[1], 0, 1) != -1) {
-                    return "echo-mismatch";
+                    return timedOut.get() ? "loopback-deadline" : "echo-mismatch";
                 }
+            } finally {
+                activeBody.set(null);
             }
             return fixture.awaitMatch() ? "loopback-ok" : "fixture-failed";
         } catch (InterruptedException interrupted) {
@@ -80,8 +113,9 @@ public final class NeckoLoopbackSmoke {
         } catch (VirtualMachineError | ThreadDeath fatal) {
             throw fatal;
         } catch (Throwable failure) {
-            return "native-request-failed";
+            return timedOut.get() ? "loopback-deadline" : "native-request-failed";
         } finally {
+            watchdog.cancel();
             // A GeckoResult may not support cancellation; this is best-effort.
             // Closing the fixture independently releases its local sockets.
             if (pending != null) {

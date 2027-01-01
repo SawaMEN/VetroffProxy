@@ -565,6 +565,10 @@ func main() {
 			fs.Visit(func(f *flag.Flag) {
 				switch f.Name {
 				case "tun-device", "tun-helper", "tun-mtu", "events-json", "shutdown-on-stdin-eof", "listen", "ca-cert", "local-bundle", "lang", "link", "link-file", "enable-udp", "udp-stream", "udp-multi-node", "max-connections", "h2-receive-profile", "tls-client-profile", "bond-lanes", "quic-backend", "h3-fallback", "quic-handshake-timeout", "engine", "necko-bundle", "browser-profile", "engine-status-interval", "node-pins-file", "socks-allow-lan", "bond-route", "bond-adaptive", "bond-autotune", "bond-traffic", "bond-metrics-interval", "node-status-interval":
+				case "out", "qr-out":
+					if os.Args[1] != "share" {
+						conflict = true
+					}
 				default:
 					conflict = true
 				}

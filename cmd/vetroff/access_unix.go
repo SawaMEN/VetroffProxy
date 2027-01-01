@@ -13,22 +13,22 @@ import (
 )
 
 func watchAccess(c *access.Controller, path string, relay bool) func() {
-	signals := make(chan os.Signal, 1)
+	sighup := make(chan os.Signal, 1)
+	sigusr1 := make(chan os.Signal, 1)
 	done := make(chan struct{})
 	finished := make(chan struct{})
-	signal.Notify(signals, syscall.SIGHUP, syscall.SIGUSR1)
+	signal.Notify(sighup, syscall.SIGHUP)
+	signal.Notify(sigusr1, syscall.SIGUSR1)
 	go func() {
 		defer close(finished)
 		for {
 			select {
 			case <-done:
 				return
-			case sig := <-signals:
-				if sig == syscall.SIGUSR1 {
-					data, _ := json.Marshal(c.Snapshot())
-					log.Printf("access statistics: %s", data)
-					continue
-				}
+			case <-sigusr1:
+				data, _ := json.Marshal(c.Snapshot())
+				log.Printf("access statistics: %s", data)
+			case <-sighup:
 				d, err := readAccessPolicy(path, relay)
 				if err == nil {
 					err = c.Replace(d)
@@ -42,5 +42,12 @@ func watchAccess(c *access.Controller, path string, relay bool) func() {
 		}
 	}()
 	var once sync.Once
-	return func() { once.Do(func() { signal.Stop(signals); close(done); <-finished }) }
+	return func() {
+		once.Do(func() {
+			signal.Stop(sighup)
+			signal.Stop(sigusr1)
+			close(done)
+			<-finished
+		})
+	}
 }

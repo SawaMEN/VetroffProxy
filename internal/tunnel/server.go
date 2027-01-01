@@ -38,9 +38,10 @@ type Server struct {
 	RequireProtocolNegotiation bool
 	// ProbeKey requires a fresh HMAC proof on every authenticated TCP/UDP
 	// transport request. Empty keeps the existing cover/auth behavior.
-	ProbeKey  string
-	probeMu   sync.Mutex
-	probeUsed map[string]int64
+	ProbeKey         string
+	probeMu          sync.Mutex
+	probeUsed        map[string]int64
+	probeUsedByOwner map[string]map[string]int64
 
 	// Access is mutually exclusive with builtin credentials; set before serving.
 	Access *access.Controller
@@ -72,8 +73,12 @@ type Server struct {
 	// serving and do not copy Server after first use.
 	MaxCoverRequests    int
 	activeTunnels       atomic.Int64
+	activeBondRequests  atomic.Int64
 	activeCoverRequests atomic.Int64
 	activeWebSockets    atomic.Int64
+	xhttpSettingsOnce   sync.Once
+	xhttpNormalized     xhttp.Settings
+	xhttpValid          bool
 	xhttpOnce           sync.Once
 	xhttpServer         *xhttp.Server
 	// Cover serves ordinary requests and rejected probes. Nil returns a plain 404.
@@ -84,6 +89,23 @@ type Server struct {
 	BondRelayOnly bool
 	// Cluster is authenticated coordinator discovery on the common exit.
 	Cluster http.Handler
+}
+
+func (s *Server) matchesXHTTP(r *http.Request) bool {
+	s.xhttpSettingsOnce.Do(func() {
+		normalized, err := xhttp.Normalize(s.XHTTPSettings.Path, s.XHTTPSettings.Host)
+		if err == nil {
+			s.xhttpNormalized = normalized
+			s.xhttpValid = true
+		}
+	})
+	if !s.xhttpValid {
+		return false
+	}
+	if !strings.HasPrefix(r.URL.Path, s.xhttpNormalized.Path) {
+		return false
+	}
+	return xhttp.MatchesAt(r, s.xhttpNormalized)
 }
 
 func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
@@ -100,11 +122,12 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if r.ProtoMajor == 2 && xhttp.MatchesAt(r, s.XHTTPSettings) {
+	inner := isInnerCarrier(r.Context())
+	if !inner && r.ProtoMajor == 2 && s.matchesXHTTP(r) {
 		s.serveXHTTP(w, r)
 		return
 	}
-	if r.Method == http.MethodGet && r.ProtoMajor == 1 && r.TLS != nil && r.URL.Path == wsPath {
+	if !inner && r.Method == http.MethodGet && r.ProtoMajor == 1 && r.TLS != nil && r.URL.Path == wsPath {
 		s.serveWSS(w, r)
 		return
 	}
@@ -125,11 +148,11 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.Bond != nil && r.Method == http.MethodPost && (r.ProtoMajor == 2 || r.ProtoMajor == 3) && r.URL.Path == bond.Path {
-		if !s.acquireTunnel() {
+		if !s.acquireBond() {
 			http.Error(w, "server busy", http.StatusServiceUnavailable)
 			return
 		}
-		defer s.activeTunnels.Add(-1)
+		defer s.activeBondRequests.Add(-1)
 		s.Bond.ServeHTTP(w, r)
 		return
 	}
@@ -224,38 +247,94 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 
 // acceptProbe consumes an authenticated proof exactly once. The fixed-size
 // cache refuses new proofs when full rather than evicting live replay entries.
+// In multi-user managed access mode, caches are partitioned per owner so one
+// user cannot exhaust the replay cache for other accounts.
 func (s *Server) acceptProbe(w http.ResponseWriter, r *http.Request) bool {
-	proof, present, valid := protocolValue(r.Header, stealth.ProbeHeader)
-	if !valid || !present {
-		return false
-	}
-	stamp, ok := stealth.VerifyProbeProof(s.ProbeKey, proof, time.Now())
-	if !ok {
-		return false
-	}
-	s.probeMu.Lock()
-	defer s.probeMu.Unlock()
-	if s.probeUsed == nil {
-		s.probeUsed = make(map[string]int64)
-	}
-	if _, exists := s.probeUsed[proof]; exists {
-		return false
-	}
-	if len(s.probeUsed) >= stealth.MaxProbeCache {
-		now := time.Now().Unix()
-		for token, expiry := range s.probeUsed {
-			if expiry < now {
-				delete(s.probeUsed, token)
-			}
+	var proof string
+	var stamp int64
+	if pre, ok := r.Context().Value(verifiedProbeKey{}).(verifiedProbe); ok {
+		proof, stamp = pre.proof, pre.stamp
+	} else {
+		var present, valid bool
+		proof, present, valid = protocolValue(r.Header, stealth.ProbeHeader)
+		if !valid || !present {
+			return false
 		}
-		if len(s.probeUsed) >= stealth.MaxProbeCache {
+		var ok bool
+		stamp, ok = stealth.VerifyProbeProof(s.ProbeKey, proof, time.Now())
+		if !ok {
 			return false
 		}
 	}
-	s.probeUsed[proof] = stamp + int64(stealth.ProbeWindow/time.Second)
 	confirmation, err := stealth.ProbeConfirmation(s.ProbeKey, proof)
 	if err != nil {
 		return false
+	}
+	expiry := stamp + int64(stealth.ProbeWindow/time.Second)
+	owner := access.Owner(r.Context())
+	s.probeMu.Lock()
+	defer s.probeMu.Unlock()
+	if owner == "" {
+		if s.probeUsed == nil {
+			s.probeUsed = make(map[string]int64)
+		}
+		if _, exists := s.probeUsed[proof]; exists {
+			return false
+		}
+		if len(s.probeUsed) >= stealth.MaxProbeCache {
+			now := time.Now().Unix()
+			for token, exp := range s.probeUsed {
+				if exp < now {
+					delete(s.probeUsed, token)
+				}
+			}
+			if len(s.probeUsed) >= stealth.MaxProbeCache {
+				return false
+			}
+		}
+		s.probeUsed[proof] = expiry
+	} else {
+		const perOwnerCap = 1024
+		const maxOwners = 1024
+		if s.probeUsedByOwner == nil {
+			s.probeUsedByOwner = make(map[string]map[string]int64)
+		}
+		cache := s.probeUsedByOwner[owner]
+		if cache == nil {
+			if len(s.probeUsedByOwner) >= maxOwners {
+				now := time.Now().Unix()
+				for k, m := range s.probeUsedByOwner {
+					for token, exp := range m {
+						if exp < now {
+							delete(m, token)
+						}
+					}
+					if len(m) == 0 {
+						delete(s.probeUsedByOwner, k)
+					}
+				}
+				if len(s.probeUsedByOwner) >= maxOwners {
+					return false
+				}
+			}
+			cache = make(map[string]int64)
+			s.probeUsedByOwner[owner] = cache
+		}
+		if _, exists := cache[proof]; exists {
+			return false
+		}
+		if len(cache) >= perOwnerCap {
+			now := time.Now().Unix()
+			for token, exp := range cache {
+				if exp < now {
+					delete(cache, token)
+				}
+			}
+			if len(cache) >= perOwnerCap {
+				return false
+			}
+		}
+		cache[proof] = expiry
 	}
 	w.Header().Set(stealth.ProbeAcceptedHeader, confirmation)
 	return true
@@ -379,6 +458,26 @@ func (s *Server) acquireTunnel() bool {
 			return false
 		}
 		if s.activeTunnels.CompareAndSwap(active, active+1) {
+			return true
+		}
+	}
+}
+
+// acquireBond bounds concurrent Bond HTTP/lane streams independently from
+// direct tunnel slots so persistent lanes (up to 16 per session) cannot starve
+// CONNECT, UDP, Cluster discovery, or opClose teardown requests.
+func (s *Server) acquireBond() bool {
+	limit := s.MaxTunnels
+	if limit <= 0 {
+		limit = 256
+	}
+	bondLimit := int64(limit) * 16
+	for {
+		active := s.activeBondRequests.Load()
+		if active >= bondLimit {
+			return false
+		}
+		if s.activeBondRequests.CompareAndSwap(active, active+1) {
 			return true
 		}
 	}

@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -81,11 +82,22 @@ func validCredentials(c ServerConfig) bool {
 
 func ReadServer(path string) (ServerConfig, error) {
 	var c ServerConfig
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return c, ErrConfig
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
+		return c, ErrConfig
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return c, ErrConfig
 	}
 	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		return c, ErrConfig
+	}
 	if safejson.Decode(f, 32<<10, &c) != nil || c.Version != 1 || c.Certificate == "" || c.PrivateKey == "" || !validCredentials(c) || c.MaxTunnels < 1 || c.MaxTunnels > 65536 || c.MaxConnections < 1 || c.MaxConnections > 65536 {
 		return ServerConfig{}, ErrConfig
 	}

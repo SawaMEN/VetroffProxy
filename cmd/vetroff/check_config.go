@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -167,7 +168,10 @@ func checkServerConfig(path string, r *configReport) {
 			_, err = readAccessPolicy(c.UsersFile, c.BondUpstream != "")
 		}
 		r.add("access_policy", "private access policy, separate ledger path and supported relay quotas", err)
-		_, err = access.ReadUsage(c.UsersState)
+		err = access.ValidateStateLocation(c.UsersState)
+		if err == nil {
+			_, err = access.ReadUsage(c.UsersState)
+		}
 		r.add("access_state", "existing ledger is readable and valid; a missing ledger is allowed", err)
 	}
 	if c.WebRoot != "" {
@@ -228,7 +232,13 @@ func checkClientConfig(path, ca, engine string, r *configReport) {
 		r.add("client_trust", "REALITY cannot use custom CA", errCheckConfig)
 		return
 	}
-	plan, err := transportengine.Resolve(transportengine.Config{Engine: engine, Transport: c.Transport, H3Fallback: c.H3Fallback, TLSBackend: c.TLSBackend, Reality: c.Reality, BrowserProfile: c.BrowserProfile,
+	neckoBundle := ""
+	if engine == "necko" {
+		if exe, exeErr := os.Executable(); exeErr == nil {
+			neckoBundle = filepath.Dir(exe)
+		}
+	}
+	plan, err := transportengine.Resolve(transportengine.Config{Engine: engine, Transport: c.Transport, H3Fallback: c.H3Fallback, TLSBackend: c.TLSBackend, Reality: c.Reality, BrowserProfile: c.BrowserProfile, NeckoBundle: neckoBundle,
 		AutoNeckoExcluded: (c.ProtocolPolicy == contract.ProtocolStrict || !c.Bond && (c.Padding || c.AdaptivePadding)) && !transportengine.NativeHTTPHeaders(c.Transport)})
 	r.add("engine", "requested engine is compatible with this build and profile", err)
 	if err != nil {
@@ -249,12 +259,20 @@ func checkClientConfig(path, ca, engine string, r *configReport) {
 	defer client.Close()
 	client.RequireProtocolNegotiation = c.ProtocolPolicy == contract.ProtocolStrict
 	client.EnableUDP = c.BondUDP
+	client.UDPStreaming = c.BondUDP
 	client.Padding = c.Padding
 	client.AdaptivePadding = c.AdaptivePadding
 	client.AdaptiveFragmentation = c.AdaptiveFragmentation
 	client.TrafficShaping = c.TrafficShaping
 	client.ProbeKey = c.ProbeKey
 	client.TimingJitter, _ = time.ParseDuration(c.TimingJitter)
+	client.ConnectTimeout, _ = time.ParseDuration(c.ConnectTimeout)
+	switch c.Pipeline {
+	case "4":
+		client.BondPipeline = 4
+	case "8":
+		client.BondPipeline = 8
+	}
 	err = plan.Apply(client, c.SNI, c.PinSHA256)
 	if err == nil {
 		err = client.SetXHTTPSettings(c.XHTTPPath, c.XHTTPHost)
@@ -264,6 +282,9 @@ func checkClientConfig(path, ca, engine string, r *configReport) {
 	}
 	if err == nil {
 		err = client.SetBalance(c.Balance)
+	}
+	if err == nil {
+		err = client.CheckManagedConfig(c.Bond)
 	}
 	if err == nil && c.Bond && !c.Discover {
 		client.FallbackAttemptTimeout, _ = time.ParseDuration(c.AttemptTimeout)

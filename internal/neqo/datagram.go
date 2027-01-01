@@ -135,7 +135,16 @@ func (s *serverSocket) receive(ctx context.Context, free chan *datagram, input c
 			return
 		}
 		p := s.read(packet, control)
-		if p.err == nil && packet.n == 0 {
+		if p.err != nil {
+			// A transient per-peer ICMP error on a shared UDP server socket
+			// must not crash the entire HTTP/3 server.
+			if errors.Is(p.err, unix.ENETUNREACH) || errors.Is(p.err, unix.EHOSTUNREACH) ||
+				errors.Is(p.err, unix.ECONNREFUSED) || errors.Is(p.err, unix.EMSGSIZE) ||
+				errors.Is(p.err, unix.ENOBUFS) {
+				free <- packet
+				continue
+			}
+		} else if packet.n == 0 {
 			free <- packet
 			continue
 		}

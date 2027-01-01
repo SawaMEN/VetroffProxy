@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit;
 final class LoopbackStreamFixture implements AutoCloseable {
     static final int SIZE = 16 * 1024 * 1024;
     static final int BLOCK = 16 * 1024;
-    private static final int TIMEOUT_MS = 15000;
+    private static final int TIMEOUT_MS = 30000;
     private final ServerSocket server;
     private final Thread worker;
     private Socket accepted;

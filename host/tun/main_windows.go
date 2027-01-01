@@ -98,6 +98,9 @@ func runWindows(ctx context.Context, args []string) (result error) {
 			return err
 		}
 	} else {
+		if cfg.Transport == "h3-connect" || cfg.Transport == "h3-post" || cfg.Transport == "vat" {
+			return errors.New("--outbound-interface currently supports only TCP outer transports (h2-connect, h2-post, wss, xhttp)")
+		}
 		if strings.EqualFold(*outbound, *name) {
 			return errors.New("outbound interface must not be the TUN")
 		}

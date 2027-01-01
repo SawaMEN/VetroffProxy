@@ -210,8 +210,8 @@ func TestTunnelLimitIncludesDialAndRevocationCancelsIt(t *testing.T) {
 	}
 }
 func TestDurableReservationsSurviveRestartAndStateFailure(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("Linux durable ledger")
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix durable ledger")
 	}
 	if testing.Short() {
 		t.Skip("durability")
