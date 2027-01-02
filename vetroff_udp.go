@@ -13,6 +13,10 @@ type Datagram = tunnel.Datagram
 
 const MaxUDPDatagram = tunnel.MaxUDPDatagram
 
+// MaxUDPPayload returns the maximum outgoing payload for a host:port after
+// encoding the SOCKS header. It does not probe the network or resolve names.
+func MaxUDPPayload(address string) (int, error) { return tunnel.MaxUDPPayload(address) }
+
 var ErrUDPDisabled = tunnel.ErrUDPDisabled
 var ErrUDPNoResponse = tunnel.ErrUDPNoResponse
 

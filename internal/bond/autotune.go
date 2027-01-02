@@ -42,13 +42,15 @@ func (c *Client) pipelineTargetLocked(now time.Time) int {
 		aggregate += rate * latency.Seconds()
 		ready++
 	}
-	if ready == 0 {
-		return 4 // no fabricated bandwidth estimate during cold start
+	// Use hysteresis so adjacent rate samples do not repeatedly discard
+	// and reallocate upload buffers. Missing measurements always start small.
+	if ready == 0 || aggregate <= 4*block {
+		c.widePipeline = false
+	} else if aggregate >= 5*block {
+		c.widePipeline = true
 	}
-	// A margin above four blocks avoids increasing concurrency for only
-	// borderline BDP estimates that may regress short interactive traffic.
-	if aggregate >= 5*block {
-		return 8
+	if c.widePipeline {
+		return window
 	}
 	return 4
 }

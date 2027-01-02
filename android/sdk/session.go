@@ -37,6 +37,9 @@ type Session struct {
 // The descriptor is borrowed only for this call and must never be closed.
 type SocketProtector interface{ Protect(fd int32) bool }
 
+// MaxUDPPayload reports the address-dependent wire budget without dialing.
+func MaxUDPPayload(address string) (int, error) { return vetroff.MaxUDPPayload(address) }
+
 // ValidateLink checks the profile against the installed SDK without dialing.
 func ValidateLink(link string) error { return vetroff.ValidateClientLink(link) }
 

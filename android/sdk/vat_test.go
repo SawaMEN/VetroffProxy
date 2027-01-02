@@ -50,3 +50,22 @@ func TestVATProtectedSession(t *testing.T) {
 		t.Fatal("unexpected VAT status")
 	}
 }
+
+func TestVATAndroidStaticUDP(t *testing.T) {
+	cfg := vetroff.ClientConfig{ServerURL: "https://127.0.0.1:443", Transport: "vat", TLSBackend: "go", EnableUDP: true, Credentials: vetroff.Credentials{Username: "alice", Password: "private-pass"}}
+	link, err := vetroff.ClientConfigToLink(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewProtectedSession(link, new(denySocket))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	if !strings.Contains(s.StatusJSON(), `"vat_udp":true`) || !strings.Contains(ModuleInfoJSON(), `"vat-udp":"experimental"`) {
+		t.Fatal("missing VAT UDP capabilities")
+	}
+	if n, err := MaxUDPPayload("[::1]:53"); err != nil || n != 1210 {
+		t.Fatal("invalid budget", n, err)
+	}
+}

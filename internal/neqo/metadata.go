@@ -18,6 +18,18 @@ import (
 
 const maxHeaders = 64 << 10
 
+// encodePacketAddresses matches putFields(remote.String(), local.String())
+// without allocating a pair of strings and a new field list per packet.
+func encodePacketAddresses(dst []byte, remote, local netip.AddrPort) []byte {
+	for _, addr := range [2]netip.AddrPort{remote, local} {
+		start := len(dst)
+		dst = binary.BigEndian.AppendUint32(dst, 0)
+		dst = addr.AppendTo(dst)
+		binary.BigEndian.PutUint32(dst[start:], uint32(len(dst)-start-4))
+	}
+	return dst
+}
+
 func putFields(fields ...string) []byte {
 	var out []byte
 	for _, v := range fields {

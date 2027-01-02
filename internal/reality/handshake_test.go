@@ -5,6 +5,7 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/binary"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -308,5 +309,44 @@ func TestRealityQUICBindingAndReplay(t *testing.T) {
 	defer tls.Close()
 	if tls.derive(secret, msg[6:38]) == nil || bytes.Equal(tls.auth, h.auth) {
 		t.Fatal("TCP and QUIC keys must be distinct")
+	}
+}
+
+func TestSharedReplayCacheAcrossListenerReload(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "identity")
+	if err := Generate(dir, "vpn.example"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "server.json")
+	cache := new(ReplayCache)
+	var listeners []*Server
+	for range 2 {
+		s, err := LoadServerWithCache(path, cache)
+		if err != nil {
+			t.Fatal(err)
+		}
+		listeners = append(listeners, s)
+	}
+	var accepts atomic.Int32
+	var wg sync.WaitGroup
+	now := time.Now().Unix()
+	for i := range 32 {
+		s := listeners[i%2]
+		wg.Go(func() {
+			if s.admit([32]byte{1}, now, now, s.ids[0][:]) {
+				accepts.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if accepts.Load() != 1 {
+		t.Fatalf("accepted %d times", accepts.Load())
+	}
+	reloaded, err := LoadServerWithCache(path, cache)
+	if err != nil || reloaded.admit([32]byte{1}, now, now, reloaded.ids[0][:]) {
+		t.Fatal("replay on restart", err)
+	}
+	if _, err := LoadServerWithCache(path+".missing", cache); err == nil {
+		t.Fatal("identity was not revalidated")
 	}
 }

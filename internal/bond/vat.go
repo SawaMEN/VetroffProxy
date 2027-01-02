@@ -66,15 +66,16 @@ func RejectedHandshake(ctx context.Context) {
 	}
 }
 
-func (c *Client) finishVAT(a *vatAttempt, failed, accepted bool, now time.Time) {
+// finishVAT confirms recovery only after a trial record succeeds on H3.
+func (c *Client) finishVAT(a *vatAttempt, failed, accepted bool, now time.Time) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if a.epoch != c.qualityEpoch {
-		return
+		return false
 	}
 	p := &c.vatPaths[a.index]
 	if a.revision != p.revision {
-		return
+		return false
 	}
 	if a.trial {
 		p.testing = false
@@ -94,7 +95,8 @@ func (c *Client) finishVAT(a *vatAttempt, failed, accepted bool, now time.Time) 
 		// If a handshake selected H2, its own reachability cache takes over.
 		p.until, p.delay = time.Time{}, 0
 	default:
-		return
+		return false
 	}
 	p.revision++
+	return a.trial && accepted && !a.usedH2
 }

@@ -118,6 +118,7 @@ func main() {
 		server := fs.String("server", "", i18n.Text("remote HTTPS proxy URL"))
 		cert := fs.String("cert", "", i18n.Text("TLS certificate PEM"))
 		key := fs.String("key", "", i18n.Text("TLS private key PEM"))
+		vatStatic := fs.Bool("vat-static", false, "generate a single-origin VAT link for clients with protected sockets, without discovery")
 		autoCert := fs.Bool("auto-cert", false, "generate a local TLS certificate for the server address")
 		out := fs.String("out", "vetroff-config", i18n.Text("new private configuration directory (must not exist)"))
 		transport := fs.String("transport", "h2-connect", i18n.Text("native transport: h2-connect, h2-post, h3-post, h3-connect, vat, wss, xhttp-stream-one, xhttp-stream-up or xhttp-packet-up (no external proxy)"))
@@ -151,7 +152,7 @@ func main() {
 		if err := stealth.ValidateTrafficShaping(*trafficShaping, *adaptivePadding); err != nil {
 			log.Fatal(err)
 		}
-		if err := bootstrap.Generate(bootstrap.Options{TCPCongestion: *tcpCC, QUICCongestion: *quicCC, Padding: *padding, AutoCertificate: *autoCert, AdaptivePadding: *adaptivePadding, ProbeGuard: *probeGuard, AdaptiveFragmentation: *adaptiveFragmentation, TrafficShaping: *trafficShaping, TimingJitter: *timingJitter, ProtocolPolicy: wirePolicy, Server: *server, Certificate: *cert, PrivateKey: *key, Output: *out, SNI: *sni, CACertFile: *ca, JoinLinkFile: *join, UpstreamCAFile: *upstreamCA, WebRoot: *web, TLSBackend: *backend, Transport: *transport, XHTTPPath: *xhttpPath, XHTTPHost: *xhttpHost, EnableUDP: *enableUDP}); err != nil {
+		if err := bootstrap.Generate(bootstrap.Options{VATStatic: *vatStatic, TCPCongestion: *tcpCC, QUICCongestion: *quicCC, Padding: *padding, AutoCertificate: *autoCert, AdaptivePadding: *adaptivePadding, ProbeGuard: *probeGuard, AdaptiveFragmentation: *adaptiveFragmentation, TrafficShaping: *trafficShaping, TimingJitter: *timingJitter, ProtocolPolicy: wirePolicy, Server: *server, Certificate: *cert, PrivateKey: *key, Output: *out, SNI: *sni, CACertFile: *ca, JoinLinkFile: *join, UpstreamCAFile: *upstreamCA, WebRoot: *web, TLSBackend: *backend, Transport: *transport, XHTTPPath: *xhttpPath, XHTTPHost: *xhttpHost, EnableUDP: *enableUDP}); err != nil {
 			log.Fatal(i18n.Text(err.Error()))
 		}
 		fmt.Println(i18n.Text("configuration created: server.json, connection.txt and node.json (secrets not printed)"))

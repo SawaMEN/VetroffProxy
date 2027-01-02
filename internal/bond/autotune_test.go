@@ -1,6 +1,7 @@
 package bond
 
 import (
+	"context"
 	"net/url"
 	"testing"
 	"time"
@@ -66,5 +67,46 @@ func TestAutoTuneBoundedAndNetworkReset(t *testing.T) {
 	c.ResetRouteQuality()
 	if got := c.pipelineDepth(); got != 4 {
 		t.Fatalf("network reset should relearn: %d", got)
+	}
+}
+
+func TestAutoTuneHysteresisAndLiveShrink(t *testing.T) {
+	c := &Client{Adaptive: true, AutoTune: true}
+	now := time.Now()
+	c.paths = []pathState{{uploadSamples: 5, lastUpload: now, latency: 100 * time.Millisecond}}
+	for _, tc := range []struct {
+		rate  float64
+		depth int
+	}{
+		{1_500_000, 4}, {1_800_000, 8}, {1_500_000, 8}, {1_200_000, 4}, {1_500_000, 4}, {1_800_000, 8},
+	} {
+		c.paths[0].uploadBps = tc.rate
+		if got := c.pipelineDepth(); got != tc.depth {
+			t.Fatalf("rate %v depth %d", tc.rate, got)
+		}
+	}
+	s := &Stream{client: c, ctx: t.Context(), uploadSlots: make(chan *[chunkSize]byte, window)}
+	first, err := s.acquireUpload(c.pipelineDepth())
+	if err != nil || len(s.uploadSlots) != 7 {
+		t.Fatal("failed to grow", err)
+	}
+	c.ResetRouteQuality()
+	next, err := s.acquireUpload(c.pipelineDepth())
+	if err != nil || s.uploadCapacity != 4 || len(s.uploadSlots) != 2 {
+		t.Fatal("failed to shrink", err)
+	}
+	s.uploadSlots <- first
+	s.uploadSlots <- next
+	if len(s.uploadSlots) != 4 {
+		t.Fatal("returned in-flight slot lost")
+	}
+}
+
+func TestUploadShrinkCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	s := &Stream{ctx: ctx, uploadCapacity: 8, uploadSlots: make(chan *[chunkSize]byte, window)}
+	cancel()
+	if _, err := s.acquireUpload(4); err != context.Canceled {
+		t.Fatal(err)
 	}
 }

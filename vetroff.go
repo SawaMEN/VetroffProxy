@@ -79,7 +79,7 @@ type ClientConfig struct {
 	Engine                 string // Empty uses auto on NSS builds, builtin otherwise; Mozilla builds require native TLS for all engines.
 	BrowserProfile         string // Local firefox-162 or firefox-158 preset for H2, XHTTP or H3. Requires native Mozilla support.
 	TLSBackend             string // Empty selects auto; Mozilla builds reject Go TLS.
-	Transport              string // Empty selects h2-connect. "vat" includes TCP-only Bond over H3/H2.
+	Transport              string // Empty selects h2-connect. "vat" carries Bond over H3/H2 with opt-in UDP.
 	QUICBackend            string // Empty selects the engine default; Mozilla builds reject quic-go.
 	H3Fallback             string // Empty/none or h2; only before HTTP request dispatch (quic-go or Neqo).
 	QUICHandshakeTimeout   time.Duration
@@ -137,8 +137,8 @@ func (c *ClientConfig) applyVAT() error {
 	if c.Transport != "vat" {
 		return nil
 	}
-	if c.RequireProtocolNegotiation || c.EnableUDP || c.UDPStreaming || c.UDPMultiNode ||
-		c.Padding || c.AdaptivePadding || c.Balance == "adaptive" || c.Reality != nil || c.RealityFile != "" ||
+	if c.RequireProtocolNegotiation || (c.UDPStreaming && !c.EnableUDP) || c.UDPMultiNode ||
+		c.Padding || c.AdaptivePadding || c.Balance == "adaptive" ||
 		c.Engine == "necko" || c.NeckoBundle != "" || (c.H3Fallback != "" && c.H3Fallback != "h2") ||
 		(c.BondDiscover && (len(c.FallbackServers) != 0 || c.NodePinsFile != "")) ||
 		(c.FallbackAttemptTimeout != 0 && c.FallbackAttemptTimeout < 100*time.Millisecond) {
@@ -541,7 +541,10 @@ type ServerConfig struct {
 
 // Server is an http.Handler for verified TLS 1.3. Use ServeHTTPSContext for
 // an SDK-owned Mozilla NSS TCP listener, or ServeHTTP with a host-owned listener.
-type Server struct{ core *tunnel.Server }
+type Server struct {
+	core   *tunnel.Server
+	replay *reality.ReplayCache
+}
 
 func NewServer(config ServerConfig) (*Server, error) {
 	if err := stealth.ValidateTimingJitter(config.TimingJitter, config.AdaptivePadding); err != nil {
@@ -577,7 +580,7 @@ func NewServer(config ServerConfig) (*Server, error) {
 	if config.BondHub {
 		core.Bond = core.NewBondHub()
 	}
-	return &Server{core: core}, nil
+	return &Server{core: core, replay: new(reality.ReplayCache)}, nil
 }
 
 // Close terminates active Bond sessions. Listener lifetime remains owned by

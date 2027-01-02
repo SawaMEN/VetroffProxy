@@ -65,6 +65,7 @@ type ServerConfig struct {
 	MaxConnections        int                     `json:"max_connections"`
 }
 type Options struct {
+	VATStatic                                                                                       bool
 	TCPCongestion, QUICCongestion                                                                   string
 	AutoCertificate                                                                                 bool
 	ProtocolPolicy                                                                                  contract.ProtocolPolicy
@@ -173,6 +174,9 @@ func ReadServer(path string) (ServerConfig, error) {
 }
 
 func Generate(o Options) error {
+	if o.VATStatic && (o.Transport != "vat" || o.JoinLinkFile != "") {
+		return ErrSetup
+	}
 	if err := stealth.ValidateTimingJitter(o.TimingJitter, o.AdaptivePadding); err != nil {
 		return ErrSetup
 	}
@@ -298,6 +302,9 @@ func Generate(o Options) error {
 	config.Password = base64.RawURLEncoding.EncodeToString(secret[:])
 	linkConfig := profile.Config{Padding: o.Padding, BondUDP: o.EnableUDP && o.ProtocolPolicy != contract.ProtocolStrict, Version: 1, Servers: []string{u.String()}, Username: config.Username, Password: config.Password, SNI: policy.SNI, PinSHA256: policy.PinSHA256, Encryption: "tls13", TLSBackend: o.TLSBackend, Transport: o.Transport, XHTTPPath: o.XHTTPPath, XHTTPHost: o.XHTTPHost, Bond: true, Discover: true, AdaptivePadding: o.AdaptivePadding, AdaptiveFragmentation: o.AdaptiveFragmentation, TrafficShaping: o.TrafficShaping, TimingJitter: stealth.FormatTimingJitter(o.TimingJitter)}
 	linkConfig.ProtocolPolicy = o.ProtocolPolicy
+	if o.VATStatic {
+		linkConfig.Discover = false
+	}
 	if o.ProbeGuard {
 		probeKey, err := stealth.GenerateProbeKey()
 		if err != nil {

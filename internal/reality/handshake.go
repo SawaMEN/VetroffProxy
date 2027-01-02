@@ -49,14 +49,20 @@ func NewClient(name string, cfg id.ClientIdentity) (*Client, error) {
 	return &Client{name, [32]byte(key), short}, nil
 }
 
-// Server is owned by a listener. All connections share its replay cache.
+// Server owns the validated identity of a listener.
 type Server struct {
 	name    string
 	private *ecdh.PrivateKey
 	ids     [][8]byte
-	mu      sync.Mutex
-	swept   int64
-	seen    map[[32]byte]int64
+	*ReplayCache
+}
+
+// ReplayCache is shared by the listeners of one SDK server. It holds no
+// private keys. Each listener reloads and validates its own identity.
+type ReplayCache struct {
+	mu    sync.Mutex
+	swept int64
+	seen  map[[32]byte]int64
 }
 
 func (s *Server) Name() string { return s.name }
@@ -71,7 +77,7 @@ func NewServer(name string, cfg id.ServerIdentity) (*Server, error) {
 	if err != nil {
 		return nil, ErrConfig
 	}
-	s := &Server{name: name, private: priv, seen: make(map[[32]byte]int64)}
+	s := &Server{name: name, private: priv, ReplayCache: new(ReplayCache)}
 	for _, str := range cfg.ShortIDs {
 		v, _ := id.ParseShortID(str)
 		s.ids = append(s.ids, v)
@@ -92,6 +98,9 @@ func (s *Server) admit(token [32]byte, timestamp, now int64, short []byte) bool 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.seen == nil {
+		s.seen = make(map[[32]byte]int64)
+	}
 	if now != s.swept {
 		for k, expires := range s.seen {
 			if expires < now {

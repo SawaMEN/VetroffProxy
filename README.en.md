@@ -30,7 +30,7 @@ Check for `build_flavor` set to `mozilla`, with only `nss` in `tls_backends` and
 
 - [TCP and QUIC congestion control](docs/CONGESTION.md) for each sender, including three BBR profiles, Brutal with optional loss compensation and Vegas over QUIC. Run `./vetroff congestion --lang en` for availability and recommendations.
 - HTTP/2, HTTP/3, WebSocket and XHTTP. The Go client supports optional pre-request H2 fallback for H3.
-- [VAT](docs/VAT.md) keeps a TCP session on a shared Bond Hub when switching between HTTP/3 and HTTP/2. One server listening on the same TCP and UDP port is sufficient.
+- [VAT](docs/VAT.md) can keep a TCP session or an opt-in UDP association on a shared Bond Hub across HTTP/3 and HTTP/2.
 - UDP, multiple nodes, Bonding and SOCKS5 cascades. See [combined modes and upgrade order (Russian)](docs/COMBINATIONS.md).
 - The Mozilla client and server use NSS for TCP and Neqo for HTTP/3.
 - [Android ARM64](docs/ANDROID_MOZILLA.md) combines the SDK, TUN, NSS and Neqo in one experimental AAR.

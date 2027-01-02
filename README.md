@@ -33,7 +33,7 @@ go build -tags nss,neqo,mozilla -o vetroff ./cmd/vetroff
 
 - [Управление перегрузкой TCP и QUIC](docs/CONGESTION.md). Для HTTP/3 доступны BBR с тремя профилями, Brutal с компенсацией потерь и без неё, Vegas и другие режимы. Команда `./vetroff congestion` показывает доступные варианты и рекомендации.
 - HTTP/2, HTTP/3, WebSocket и XHTTP. В клиенте с HTTP/3 можно [включить резервный HTTP/2](docs/FEATURES.md#резервный-http2-для-http3).
-- [VAT](docs/VAT.md) сохраняет TCP-сессию через общий Bond Hub при смене HTTP/3 и HTTP/2. Достаточно одного сервера с TCP и UDP на одном порту.
+- [VAT](docs/VAT.md) сохраняет TCP-сессию и, по выбору, ассоциацию UDP при смене HTTP/3 и HTTP/2. Оба транспорта должны вести на общий Bond Hub.
 - UDP, несколько нод, Bonding и выход через SOCKS5-каскад. См. [сочетания настроек и порядок обновления](docs/COMBINATIONS.md).
 - В сборке Mozilla клиент и сервер используют NSS для TCP и Neqo для HTTP/3.
 - [Профиль Firefox 162.0.1](docs/FEATURES.md#профиль-firefox-16201) включается флагом `--browser-profile firefox-162` для HTTP/2, XHTTP и HTTP/3. Работает с обычными сертификатами и с REALITY.

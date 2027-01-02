@@ -50,6 +50,15 @@ func encodeDatagram(d Datagram) (udpproto.Packet, []byte, error) {
 	return p, wire, err
 }
 
+// MaxUDPPayload is the encoded protocol budget for an address, without DNS.
+func MaxUDPPayload(address string) (int, error) {
+	_, wire, err := encodeDatagram(Datagram{Address: address})
+	if err != nil {
+		return 0, err
+	}
+	return MaxUDPDatagram - len(wire), nil
+}
+
 // ExchangeUDP is one-shot v1. A timeout never automatically resends a packet.
 func (c *Client) ExchangeUDP(ctx context.Context, d Datagram) (Datagram, error) {
 	if !c.EnableUDP {

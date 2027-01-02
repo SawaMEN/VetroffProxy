@@ -45,6 +45,10 @@ type clientFile struct {
 }
 
 func LoadServer(path string) (*Server, error) {
+	return LoadServerWithCache(path, nil)
+}
+
+func LoadServerWithCache(path string, cache *ReplayCache) (*Server, error) {
 	var f serverFile
 	if err := readFile(path, &f); err != nil {
 		return nil, err
@@ -52,7 +56,11 @@ func LoadServer(path string) (*Server, error) {
 	if f.Version != 1 {
 		return nil, ErrConfig
 	}
-	return NewServer(f.Name, id.ServerIdentity{PrivateKey: f.Private, ShortIDs: f.IDs})
+	server, err := NewServer(f.Name, id.ServerIdentity{PrivateKey: f.Private, ShortIDs: f.IDs})
+	if err == nil && cache != nil {
+		server.ReplayCache = cache
+	}
+	return server, err
 }
 
 func LoadClient(path string) (*Client, error) {

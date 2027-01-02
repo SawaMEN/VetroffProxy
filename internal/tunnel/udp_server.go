@@ -47,6 +47,10 @@ func (s *Server) serveUDP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid datagram", http.StatusBadRequest)
 		return
 	}
+	if !access.AllowUDP(ctx, false) {
+		http.Error(w, "UDP rate limited", http.StatusTooManyRequests)
+		return
+	}
 	conn, ip, err := s.dialUDPResolved(ctx, packet.Host, packet.Port)
 	if err != nil {
 		status := http.StatusBadGateway
@@ -73,6 +77,10 @@ func (s *Server) serveUDP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		http.Error(w, "datagram read failed", http.StatusBadGateway)
+		return
+	}
+	if !access.AllowUDP(ctx, true) {
+		http.Error(w, "UDP rate limited", http.StatusTooManyRequests)
 		return
 	}
 	payload, err := udpproto.Encode(udpproto.Packet{Host: ip.String(), Port: packet.Port, Data: response[:n]})

@@ -290,3 +290,36 @@ func TestAccessDocumentsAndDiagnosticsDoNotExposeSecrets(t *testing.T) {
 		t.Fatal("world-readable credentials accepted")
 	}
 }
+
+func TestManagedUDPAccountLimits(t *testing.T) {
+	d := policy()
+	for _, limit := range []int{-1, 1000001} {
+		d.Users[0].UDPPacketsPerSecond = limit
+		if Validate(d) == nil {
+			t.Fatal("invalid limit accepted")
+		}
+	}
+	d.Users[0].UDPPacketsPerSecond = 1
+	c := newTest(t, d, "")
+	a, done := begin(t, c, "alice", secretA)
+	defer done()
+	b, stop := begin(t, c, "bob", secretB)
+	defer stop()
+	// Freeze refill for this account, even under a slow race-detector build.
+	c.mu.Lock()
+	c.accounts["a"].udpSend = bucket{tokens: 1, last: time.Now().Add(time.Hour)}
+	c.mu.Unlock()
+	if !AllowUDP(a, false) || AllowUDP(Scope(a), false) || !AllowUDP(a, true) || AllowUDP(Scope(a), true) {
+		t.Fatal("broken session sharing or reply budget")
+	}
+	if !AllowUDP(b, false) || !AllowUDP(b, false) || !AllowUDP(b, true) || !AllowUDP(b, true) {
+		t.Fatal("unlimited account constrained")
+	}
+	if c.Snapshot().Users[0].UDPDrops != 2 {
+		t.Fatal("missing drops")
+	}
+	d.Users[0].Disabled = true
+	if err := c.Replace(d); err != nil || AllowUDP(a, true) {
+		t.Fatal("revocation", err)
+	}
+}

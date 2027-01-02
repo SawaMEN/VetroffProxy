@@ -36,6 +36,10 @@ type Snapshot struct {
 	H3Unreachable       uint64     `json:"h3_unreachable"`
 	H3ProbeRejected     uint64     `json:"h3_probe_rejected"`
 	H3Selected          uint64     `json:"h3_selected"`
+	VATUDP              bool       `json:"vat_udp,omitempty"`
+	VATH2UploadACKs     uint64     `json:"vat_h2_upload_acks,omitempty"`
+	VATH3UploadACKs     uint64     `json:"vat_h3_upload_acks,omitempty"`
+	VATH3Recoveries     uint64     `json:"vat_h3_recoveries,omitempty"`
 	VATH2Attempts       uint64     `json:"vat_h2_attempts,omitempty"`
 	H2Selected          uint64     `json:"h2_selected"`
 	ActiveProbes        int        `json:"active_probes"`
@@ -46,6 +50,32 @@ type Recorder struct {
 	s                          Snapshot
 	failureEpoch               uint64
 	failureSince, networkSince time.Time
+}
+
+// VATRecovered records successful H3 trials after a transport failure.
+func (r *Recorder) VATRecovered() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.s.VATH3Recoveries++
+	r.mu.Unlock()
+}
+
+// VATUploadACK counts valid upload acknowledgements, including deduplicated
+// retries. Neither transport selection nor a read poll is a delivery signal.
+func (r *Recorder) VATUploadACK(proto int) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch proto {
+	case 2:
+		r.s.VATH2UploadACKs++
+	case 3:
+		r.s.VATH3UploadACKs++
+	}
 }
 
 func New() *Recorder {

@@ -31,7 +31,7 @@ func TestVATSDK(t *testing.T) {
 		t.Fatalf("bad status %+v", s)
 	}
 	for _, change := range []func(*ClientConfig){
-		func(c *ClientConfig) { c.H3Fallback = "none" }, func(c *ClientConfig) { c.Engine = "necko" }, func(c *ClientConfig) { c.EnableUDP = true },
+		func(c *ClientConfig) { c.H3Fallback = "none" }, func(c *ClientConfig) { c.Engine = "necko" }, func(c *ClientConfig) { c.UDPStreaming = true }, func(c *ClientConfig) { c.EnableUDP, c.UDPMultiNode = true, true },
 		func(c *ClientConfig) { c.RequireProtocolNegotiation = true }, func(c *ClientConfig) { c.Padding = true },
 	} {
 		bad := cfg
@@ -86,5 +86,23 @@ func TestVATSocketOwner(t *testing.T) {
 	_, err = protected.DialContext(ctx, "tcp", "example.invalid:443")
 	if !errors.Is(err, ErrSocketProtection) || protected.Status().H2Selected != 0 {
 		t.Fatalf("socket protection %v", err)
+	}
+}
+
+func TestVATUDPSDKRoundTrip(t *testing.T) {
+	cfg := ClientConfig{Transport: "vat", ServerURL: "https://127.0.0.1:443", TLSBackend: "go", Credentials: Credentials{Username: "alice", Password: "secret"}, EnableUDP: true, UDPStreaming: true}
+	for _, discover := range []bool{false, true} {
+		cfg.BondDiscover = discover
+		link, err := ClientConfigToLink(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := ClientConfigFromLink(link)
+		if err != nil || !got.Bond || !got.EnableUDP || !got.UDPStreaming || got.BondDiscover != discover {
+			t.Fatal("VAT UDP import", err)
+		}
+		if err = ValidateClientLink(link); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
