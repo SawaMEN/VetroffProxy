@@ -147,7 +147,10 @@ func testBondedSOCKSNativeLanes(t *testing.T, backend string, depth int, discove
 			t.Fatal(err)
 		}
 	}
-	client.FallbackAttemptTimeout = 250 * time.Millisecond
+	// This fixture runs two TLS hops, including a healthy relay under -race.
+	// Keep the blackholed node and the 15 s end-to-end deadline. The bounded
+	// alternate-path retry is tested separately in the bond package.
+	client.FallbackAttemptTimeout = time.Second
 	client.BondLanes = lanes
 	client.BondPipeline = depth
 	if len(traffic) > 0 {

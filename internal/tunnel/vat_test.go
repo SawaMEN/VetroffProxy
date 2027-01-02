@@ -16,7 +16,12 @@ import (
 
 func enableTestVAT(t *testing.T, c *Client) {
 	t.Helper()
-	c.FallbackAttemptTimeout = 800 * time.Millisecond
+	// Leave room for a QUIC handshake under -race after the fixture starts
+	// serving its previously silent socket. Stay well below the 30 s cooldown.
+	if err := c.SetQUICBackend("quic-go", true, 750*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	c.FallbackAttemptTimeout = 1400 * time.Millisecond
 	if err := c.ConfigureVAT(); err != nil {
 		t.Fatal(err)
 	}
@@ -207,6 +212,10 @@ func TestVATRecoversFromH2BeforeHandshakeCooldown(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, err := io.ReadAll(stream)
+	status := c.TransportStatus()
+	if status.VATH3Recoveries != 1 || status.VATH3UploadACKs != 1 || status.VATH2UploadACKs != 0 {
+		t.Fatalf("expected a single confirmed H3 upload before cooldown: %+v", status)
+	}
 	if err != nil || string(data) != "payload" || seen.h2.Load() != 1 || seen.h3.Load() != 1 || dials.Load() != 1 {
 		t.Fatalf("H2=%d H3=%d bytes=%d dials=%d err=%v", seen.h2.Load(), seen.h3.Load(), len(data), dials.Load(), err)
 	}

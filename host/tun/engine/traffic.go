@@ -17,6 +17,7 @@ import (
 type TrafficStats struct {
 	tcp4, tcp6, udp4, udp6, dns trafficPair
 	udp443                      udpFlowStats
+	oversize4, oversize6        atomic.Uint64
 }
 
 // UDP/443 observations are diagnostic only; the destination may not be QUIC.
@@ -105,43 +106,48 @@ func (p *trafficPair) snapshot() trafficTotals {
 	return trafficTotals{TX: p.tx.Load(), RX: p.rx.Load()}
 }
 
-// JSON publishes only aggregate byte counters, never addresses or content.
+type udpDropped struct {
+	IPv4 uint64 `json:"ipv4"`
+	IPv6 uint64 `json:"ipv6"`
+}
+
+// JSON publishes only aggregate counters, never addresses or content.
 func (s *TrafficStats) JSON() string {
 	if s == nil {
 		return "{}"
 	}
 	b, _ := json.Marshal(struct {
-		TCP4       trafficTotals     `json:"tcp4"`
-		TCP6       trafficTotals     `json:"tcp6"`
-		UDP4       trafficTotals     `json:"udp4"`
-		UDP6       trafficTotals     `json:"udp6"`
-		DNS        trafficTotals     `json:"dns53"`
-		UDP443     udpFlowTotals     `json:"udp443"`
-		UDP443Open map[string]uint64 `json:"udp443_open"`
-	}{s.tcp4.snapshot(), s.tcp6.snapshot(), s.udp4.snapshot(), s.udp6.snapshot(), s.dns.snapshot(), s.udp443.snapshot(), s.udp443.openSnapshot()})
+		TCP4        trafficTotals     `json:"tcp4"`
+		TCP6        trafficTotals     `json:"tcp6"`
+		UDP4        trafficTotals     `json:"udp4"`
+		UDP6        trafficTotals     `json:"udp6"`
+		DNS         trafficTotals     `json:"dns53"`
+		UDP443      udpFlowTotals     `json:"udp443"`
+		UDP443Open  map[string]uint64 `json:"udp443_open"`
+		UDPOversize udpDropped        `json:"udp_oversize_drops"`
+	}{s.tcp4.snapshot(), s.tcp6.snapshot(), s.udp4.snapshot(), s.udp6.snapshot(), s.dns.snapshot(), s.udp443.snapshot(), s.udp443.openSnapshot(), udpDropped{s.oversize4.Load(), s.oversize6.Load()}})
 	return string(b)
 }
 
 type flowTraffic struct {
 	pair, dns, udp443 *trafficPair
 	udpEvents         *udpFlowStats
+	oversize          *atomic.Uint64
 }
 
 func (s *TrafficStats) flow(dst netip.AddrPort, udp bool) flowTraffic {
 	if s == nil {
 		return flowTraffic{}
 	}
-	p := &s.tcp4
-	if dst.Addr().Is6() {
-		p = &s.tcp6
-	}
+	f := flowTraffic{pair: &s.tcp4}
 	if udp {
-		p = &s.udp4
+		f.pair, f.oversize = &s.udp4, &s.oversize4
 		if dst.Addr().Is6() {
-			p = &s.udp6
+			f.pair, f.oversize = &s.udp6, &s.oversize6
 		}
+	} else if dst.Addr().Is6() {
+		f.pair = &s.tcp6
 	}
-	f := flowTraffic{pair: p}
 	if udp && dst.Port() == 443 {
 		f.udp443 = &s.udp443.payload
 		f.udpEvents = &s.udp443
