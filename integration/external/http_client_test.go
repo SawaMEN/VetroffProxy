@@ -22,6 +22,28 @@ import (
 	"github.com/quic-go/quic-go/http3"
 )
 
+// This external module cannot import the core's internal socket fixtures.
+// Keep both protocols reserved before starting TLS. A free TCP port may be
+// excluded from UDP's ephemeral range on Windows.
+func proxyListeners(t *testing.T) (net.Listener, net.PacketConn) {
+	t.Helper()
+	var last error
+	for range 32 {
+		packet, err := net.ListenPacket("udp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		listener, err := net.Listen("tcp4", packet.LocalAddr().String())
+		if err == nil {
+			return listener, packet
+		}
+		last = err
+		_ = packet.Close()
+	}
+	t.Fatalf("cannot reserve UDP and TCP loopback sockets: %v", last)
+	return nil, nil
+}
+
 // Only exported Vetroff APIs are available in this independent module.
 func publicProxy(t *testing.T, udp ...bool) (string, string, ft.Credentials, *atomic.Int64) {
 	t.Helper()
@@ -37,15 +59,15 @@ func publicProxy(t *testing.T, udp ...bool) (string, string, ft.Credentials, *at
 		}
 		handler.ServeHTTP(w, r)
 	})
+	t.Cleanup(func() { _ = handler.Close() })
+	listener, packet := proxyListeners(t)
 	server := httptest.NewUnstartedServer(wrapped)
+	_ = server.Listener.Close()
+	server.Listener = listener
 	server.EnableHTTP2 = true
 	server.TLS = &tls.Config{MinVersion: tls.VersionTLS13}
 	server.StartTLS()
 	t.Cleanup(server.Close)
-	packet, err := net.ListenPacket("udp4", server.Listener.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
 	h3 := &http3.Server{Handler: wrapped, TLSConfig: server.TLS.Clone()}
 	done := make(chan struct{})
 	go func() { defer close(done); _ = h3.Serve(packet) }()
