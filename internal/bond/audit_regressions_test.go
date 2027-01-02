@@ -151,12 +151,12 @@ func TestHubRejectsWritesAfterFinAndTombstoneCannotBePinned(t *testing.T) {
 		t.Fatal("expected tombstone entry after close")
 	}
 	deadlineBefore := s.tombstoneUntil.Load()
-	touchedBefore := s.touched.Load()
+	touchedBefore := s.lastActivity
 	time.Sleep(15 * time.Millisecond)
 	if code := send(opWrite, 0, []byte("probe")); code != http.StatusGone {
 		t.Fatalf("write to closed tombstone got %d, want 410", code)
 	}
-	if s.tombstoneUntil.Load() != deadlineBefore || s.touched.Load() != touchedBefore {
+	if s.tombstoneUntil.Load() != deadlineBefore || s.lastActivity != touchedBefore {
 		t.Fatal("closed tombstone timestamp was extended by probe")
 	}
 }

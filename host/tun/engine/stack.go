@@ -100,10 +100,16 @@ func relayTCP(ctx context.Context, local, remote net.Conn, traffic flowTraffic) 
 
 // A connected UDP endpoint has exactly one numeric destination. Keep the
 // streaming association alive in both directions until idle or canceled.
-func relayUDP(ctx context.Context, local *gonet.UDPConn, client Backend, dst netip.AddrPort, traffic flowTraffic) {
+func relayUDP(ctx context.Context, local net.Conn, client Backend, dst netip.AddrPort, traffic flowTraffic) {
 	defer local.Close()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	// Use the actual relay target (including DNS rewrites) once per flow.
+	address := dst.String()
+	maxPayload, err := vetroff.MaxUDPPayload(address)
+	if err != nil {
+		return
+	}
 	remote, err := client.OpenDatagrams(ctx)
 	if err != nil {
 		if traffic.udpEvents != nil && ctx.Err() == nil {
@@ -148,13 +154,8 @@ func relayUDP(ctx context.Context, local *gonet.UDPConn, client Backend, dst net
 		remote.Close()
 		<-done
 	}()
-	// MaxUDPDatagram includes the SOCKS5 UDP address header (10B IPv4, 22B IPv6).
-	// Drop oversized individual payloads without tearing down the live UDP flow.
-	headerSize := 10
-	if dst.Addr().Is6() {
-		headerSize = 22
-	}
-	maxPayload := vetroff.MaxUDPDatagram - headerSize
+	// Reserve a sentinel byte to detect truncated datagrams. Dropping one
+	// oversized packet must not close the association or count its bytes.
 	buf := make([]byte, maxPayload+1)
 	for {
 		deadline := time.Unix(0, last.Load()).Add(idleUDP)
@@ -170,11 +171,14 @@ func relayUDP(ctx context.Context, local *gonet.UDPConn, client Backend, dst net
 			return
 		}
 		if n > maxPayload {
+			if traffic.oversize != nil {
+				traffic.oversize.Add(1)
+			}
 			continue
 		}
 		last.Store(time.Now().UnixNano())
 		sendCtx, stopSend := context.WithTimeout(ctx, 5*time.Second)
-		err = remote.Send(sendCtx, vetroff.Datagram{Address: dst.String(), Payload: buf[:n]})
+		err = remote.Send(sendCtx, vetroff.Datagram{Address: address, Payload: buf[:n]})
 		stopSend()
 		if err != nil {
 			if errors.Is(err, udpproto.ErrPacket) {

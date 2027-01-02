@@ -10,10 +10,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/SawaMEN/VetroffProxy/internal/access"
 	"github.com/SawaMEN/VetroffProxy/internal/udpproto"
 )
 
-const udpFramePoolSize = udpproto.FramePrefixSize + udpproto.MaxDatagram
+// One sentinel byte detects truncation, including on connected UDP sockets.
+const udpFramePoolSize = udpproto.FramePrefixSize + udpproto.MaxDatagram + 1
 
 var udpFramePool = sync.Pool{New: func() any { return new([udpFramePoolSize]byte) }}
 
@@ -48,11 +50,57 @@ type udpStreamKey struct {
 }
 
 type udpStreamFlow struct {
-	conn net.Conn
-	ip   string
-	port uint16
-	last time.Time // Owned only by the stream request reader.
-	dead atomic.Bool
+	conn   net.Conn
+	header []byte
+	mu     sync.Mutex
+	last   time.Time
+	dead   atomic.Bool
+}
+
+// The reader and sender both refresh the same deadline and LRU timestamp.
+func (f *udpStreamFlow) touch() time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.last = time.Now()
+	_ = f.conn.SetReadDeadline(f.last.Add(udpFlowIdle))
+	return f.last
+}
+
+func (f *udpStreamFlow) activity() time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.last
+}
+
+// Read straight into the eventual queued frame. Only the fixed address
+// header needs copying, and oversize datagrams never enter the queue.
+func (f *udpStreamFlow) readReply() (pooledUDPFrame, error) {
+	buf := udpFramePool.Get().(*[udpFramePoolSize]byte)
+	n, err := f.conn.Read(buf[len(f.header):])
+	pkt := pooledUDPFrame{buf: buf, n: len(f.header) + n}
+	if err != nil || pkt.n >= udpFramePoolSize {
+		pkt.release()
+		return pooledUDPFrame{}, err
+	}
+	copy(buf[:], f.header)
+	return pkt, nil
+}
+
+// Drain only frames already queued, without a coalescing timer. The caller
+// is the sole consumer, so the snapshot never waits for a new packet.
+func writeUDPBatch(w io.Writer, first pooledUDPFrame, out <-chan pooledUDPFrame, flush func() error) error {
+	pkt := first
+	for extra := min(len(out), 7); ; extra-- {
+		err := udpproto.WriteFrameBuffer(w, pkt.buf[:pkt.n])
+		pkt.release()
+		if err != nil {
+			return err
+		}
+		if extra == 0 {
+			return flush()
+		}
+		pkt = <-out
+	}
 }
 
 func (s *Server) serveUDPStream(w http.ResponseWriter, r *http.Request) {
@@ -128,13 +176,7 @@ func (s *Server) runUDPStream(parent context.Context, body io.ReadCloser, w io.W
 				if !ok {
 					return
 				}
-				err := udpproto.WriteFrameBuffer(w, pkt.buf[:pkt.n])
-				pkt.release()
-				if err != nil {
-					cancel()
-					return
-				}
-				if err := flush(); err != nil {
+				if err := writeUDPBatch(w, pkt, out, flush); err != nil {
 					cancel()
 					return
 				}
@@ -173,10 +215,13 @@ func (s *Server) runUDPStream(parent context.Context, body io.ReadCloser, w io.W
 			frameError = err
 			return
 		}
+		if !access.AllowUDP(ctx, false) {
+			continue
+		}
 		key := udpStreamKey{host: packet.Host, port: packet.Port}
 		now := time.Now()
 		f := flows[key]
-		if f != nil && (f.dead.Load() || now.Sub(f.last) >= udpFlowIdle) {
+		if f != nil && (f.dead.Load() || now.Sub(f.activity()) >= udpFlowIdle) {
 			_ = f.conn.Close()
 			delete(flows, key)
 			f = nil
@@ -196,19 +241,21 @@ func (s *Server) runUDPStream(parent context.Context, body io.ReadCloser, w io.W
 				var oldest time.Time
 				found := false
 				for k, candidate := range flows {
-					if !found || candidate.last.Before(oldest) {
-						oldestKey, oldest = k, candidate.last
+					if last := candidate.activity(); !found || last.Before(oldest) {
+						oldestKey, oldest = k, last
 						found = true
 					}
 				}
 				_ = flows[oldestKey].conn.Close()
 				delete(flows, oldestKey)
 			}
-			// Start activity deadlines after resolution and dial. One cancel
-			// hook covers all sends and receives for this destination.
-			now = time.Now()
+			header, err := udpproto.EncodeFrameBuffer(udpproto.Packet{Host: ip.String(), Port: packet.Port})
+			if err != nil {
+				_ = conn.Close()
+				continue
+			}
 			stopFlow := context.AfterFunc(ctx, func() { _ = conn.Close() })
-			f = &udpStreamFlow{conn: conn, ip: ip.String(), port: packet.Port, last: now}
+			f = &udpStreamFlow{conn: conn, header: header}
 			flows[key] = f
 			readers.Add(1)
 			go func(flow *udpStreamFlow) {
@@ -216,25 +263,19 @@ func (s *Server) runUDPStream(parent context.Context, body io.ReadCloser, w io.W
 				defer stopFlow()
 				defer flow.dead.Store(true)
 				defer flow.conn.Close()
-				buf := make([]byte, udpproto.MaxDatagram+1)
 				for {
-					n, err := flow.conn.Read(buf)
+					pkt, err := flow.readReply()
 					if err != nil {
 						return
 					}
-					// Refresh idle deadline on active replies so receive-heavy
-					// UDP flows stay alive even without periodic client writes.
-					_ = flow.conn.SetReadDeadline(time.Now().Add(udpFlowIdle))
-					encoded, err := udpproto.Encode(udpproto.Packet{
-						Host: flow.ip, Port: flow.port, Data: buf[:n],
-					})
-					if err != nil {
+					if pkt.buf == nil {
 						continue
 					}
-					frameBuf := udpFramePool.Get().(*[udpFramePoolSize]byte)
-					frameLen := udpproto.FramePrefixSize + len(encoded)
-					copy(frameBuf[udpproto.FramePrefixSize:frameLen], encoded)
-					pkt := pooledUDPFrame{buf: frameBuf, n: frameLen}
+					if !access.AllowUDP(ctx, true) {
+						pkt.release()
+						continue
+					}
+					flow.touch()
 					select {
 					case out <- pkt:
 					case <-ctx.Done():
@@ -246,8 +287,7 @@ func (s *Server) runUDPStream(parent context.Context, body io.ReadCloser, w io.W
 				}
 			}(f)
 		}
-		f.last = now
-		_ = f.conn.SetReadDeadline(now.Add(udpFlowIdle))
+		now = f.touch()
 		_ = f.conn.SetWriteDeadline(now.Add(min(s.timeout(), 3*time.Second)))
 		if _, writeError := f.conn.Write(packet.Data); writeError != nil {
 			_ = f.conn.Close()

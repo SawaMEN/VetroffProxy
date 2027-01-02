@@ -64,6 +64,8 @@ type Client struct {
 	Endpoints          []*url.URL
 	Transport          http.RoundTripper
 	RetryableH3        func(error) bool
+	OnVATUploadACK     func(httpMajor int)
+	OnVATRecovered     func()
 	Username, Password string
 	AttemptTimeout     time.Duration
 	SetupTimeout       time.Duration
@@ -94,6 +96,7 @@ type Client struct {
 	authPass     string
 	authHeader   string
 	qualityEpoch uint64
+	widePipeline bool
 	paths        []pathState
 	routeMetrics []multihop.Measurement
 	routeState   multihop.State
@@ -263,6 +266,7 @@ func (c *Client) ResetRouteQuality() {
 	c.routeMetrics = make([]multihop.Measurement, len(c.Endpoints))
 	c.routeState = multihop.State{}
 	c.qualityEpoch++
+	c.widePipeline = false
 	c.vatPaths = nil
 	c.adaptiveNext = [2]uint64{}
 	for i := range c.paths {
@@ -428,7 +432,9 @@ func (c *Client) requestViaClass(ctx context.Context, transport http.RoundTrippe
 			if route.rejected || (err != nil && status != 0 && badStatus) {
 				retry = false
 			}
-			c.finishVAT(route, ctx.Err() == nil && err != nil && retry, err == nil && !badStatus, time.Now())
+			if c.finishVAT(route, ctx.Err() == nil && err != nil && retry, err == nil && !badStatus, time.Now()) && c.OnVATRecovered != nil {
+				c.OnVATRecovered()
+			}
 		}
 		invalidReply := err == nil && badStatus
 		if invalidReply {
@@ -436,6 +442,9 @@ func (c *Client) requestViaClass(ctx context.Context, transport http.RoundTrippe
 		}
 		accepted := err == nil && !retry && !invalidReply
 		delivered := 0
+		if accepted && op == opWrite && status == http.StatusOK && route != nil && c.OnVATUploadACK != nil {
+			c.OnVATUploadACK(resp.ProtoMajor)
+		}
 		if accepted && attemptNumber == 0 && op == opWrite && status == http.StatusOK {
 			delivered = len(payload)
 		}
@@ -716,20 +725,38 @@ func (s *Stream) Write(p []byte) (int, error) {
 	return s.writeBlocks(p)
 }
 
+// acquireUpload runs under writeMu. On a smaller measured target, retire
+// only free or returned slots. Workers retain their immutable retry payloads.
+// Context cancellation always unblocks the writer, including while shrinking.
+func (s *Stream) acquireUpload(desired int) (*[chunkSize]byte, error) {
+	for s.uploadCapacity < desired {
+		s.uploadSlots <- nil
+		s.uploadCapacity++
+	}
+	for {
+		select {
+		case <-s.ctx.Done():
+			return nil, s.ctx.Err()
+		case buffer := <-s.uploadSlots:
+			if s.uploadCapacity <= desired {
+				return buffer, nil
+			}
+			s.uploadCapacity--
+		}
+	}
+}
+
 // writeBlocks runs under writeMu. Each slot owns one immutable retry payload.
 func (s *Stream) writeBlocks(p []byte) (int, error) {
 	written := 0
 	for len(p) > 0 {
-		// Capacity grows monotonically for this stream; there is no revocation of
-		// slots already owned by workers and no change to the server wire window.
-		for desired := s.client.pipelineDepth(); s.uploadCapacity < desired; s.uploadCapacity++ {
-			s.uploadSlots <- nil
+		desired := s.client.pipelineDepth()
+		if !s.client.AutoTune {
+			desired = max(s.uploadCapacity, desired)
 		}
-		var buffer *[chunkSize]byte
-		select {
-		case buffer = <-s.uploadSlots:
-		case <-s.ctx.Done():
-			return written, s.ctx.Err()
+		buffer, err := s.acquireUpload(desired)
+		if err != nil {
+			return written, err
 		}
 		n := min(len(p), chunkSize)
 		if buffer == nil {

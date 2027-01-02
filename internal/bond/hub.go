@@ -75,7 +75,9 @@ type session struct {
 	writeClosed               bool
 	hasFin                    bool
 	finSeq                    uint64
-	touched                   atomic.Int64
+	lastActivity              time.Time
+	hub                       *Hub
+	cancel                    context.CancelFunc
 	tombstoneUntil            atomic.Int64
 	nextUp, nextDown, ackDown uint64
 	up, down                  map[uint64]block
@@ -84,40 +86,63 @@ type session struct {
 }
 
 func (s *session) signal() { close(s.changed); s.changed = make(chan struct{}) }
+
+// A timer callback may already be queued when another record arrives.
+// Recheck the monotonic deadline under the same lock as record admission.
+// Only the timer callback rearms the timer, never the hot path.
+func (s *session) expire() {
+	s.mu.Lock()
+	if s.closed.Load() {
+		s.mu.Unlock()
+		return
+	}
+	if remaining := lifetime - time.Since(s.lastActivity); remaining > 0 {
+		s.idle.Reset(remaining)
+		s.mu.Unlock()
+		return
+	}
+	s.stopLocked(context.DeadlineExceeded)
+}
+
 func (s *session) stop(err error) {
 	s.mu.Lock()
-	var laneClosers []func()
-	if !s.closed.Load() {
-		s.closed.Store(true)
-		if s.stopOwner != nil {
-			s.stopOwner()
-		}
-		if len(s.lanes) > 0 {
-			laneClosers = make([]func(), 0, len(s.lanes))
-			for body, closer := range s.lanes {
-				if closer != nil {
-					laneClosers = append(laneClosers, closer)
-				} else {
-					body := body
-					laneClosers = append(laneClosers, func() { _ = body.Close() })
-				}
-			}
-		}
-		s.up = nil
-		s.down = nil
-		s.receiveBuffers = [window][]byte{}
-		if s.idle != nil {
-			s.idle.Stop()
-		}
-		s.err = err
-		if s.conn != nil {
-			s.conn.Close()
-		}
-		s.signal()
+	s.stopLocked(err)
+}
+
+// stopLocked releases mu and performs potentially blocking I/O outside it.
+// Hub.mu never waits for the lock of a published session.
+func (s *session) stopLocked(err error) {
+	if s.closed.Load() {
+		s.mu.Unlock()
+		return
 	}
+	h := s.hub
+	h.mu.Lock()
+	s.closed.Store(true)
+	h.active--
+	if s.owner != "" {
+		h.tombstones[s.owner]++
+	}
+	h.mu.Unlock()
+	s.stopOwner()
+	s.cancel()
+	s.idle.Stop()
+	lanes, conn := s.lanes, s.conn
+	s.lanes = nil
+	s.up, s.down = nil, nil
+	s.receiveBuffers = [window][]byte{}
+	s.err = err
+	s.signal()
 	s.mu.Unlock()
-	for _, closer := range laneClosers {
-		closer()
+	if conn != nil {
+		_ = conn.Close()
+	}
+	for body, closer := range lanes {
+		if closer != nil {
+			closer()
+		} else {
+			_ = body.Close()
+		}
 	}
 }
 
@@ -132,6 +157,8 @@ type Hub struct {
 	MaxSessions    int
 	mu             sync.Mutex
 	sessions       map[string]*session
+	active         int
+	tombstones     map[string]int
 	lastSweep      time.Time
 	closed         bool
 }
@@ -145,23 +172,20 @@ func validToken(token []byte, now time.Time) bool {
 func (h *Hub) get(ctx context.Context, token []byte, target string) (*session, error) {
 	return h.getMode(ctx, token, target, Plain)
 }
-func (h *Hub) sweepLocked(now time.Time) []*session {
-	nowUnix := now.UnixNano()
-	var expired []*session
+func (h *Hub) sweepLocked(now time.Time) {
 	for k, s := range h.sessions {
-		if s.closed.Load() {
-			if nowUnix > s.tombstoneUntil.Load() {
-				delete(h.sessions, k)
-			}
+		if !s.closed.Load() || now.UnixNano() <= s.tombstoneUntil.Load() {
 			continue
 		}
-		if nowUnix-s.touched.Load() > int64(lifetime) {
-			expired = append(expired, s)
-			delete(h.sessions, k)
+		delete(h.sessions, k)
+		if s.owner != "" {
+			h.tombstones[s.owner]--
+			if h.tombstones[s.owner] == 0 {
+				delete(h.tombstones, s.owner)
+			}
 		}
 	}
 	h.lastSweep = now
-	return expired
 }
 
 func (h *Hub) getMode(ctx context.Context, token []byte, target string, mode Mode) (*session, error) {
@@ -180,20 +204,16 @@ func (h *Hub) getMode(ctx context.Context, token []byte, target string, mode Mod
 	}
 	if h.sessions == nil {
 		h.sessions = make(map[string]*session)
+		h.tombstones = make(map[string]int)
 	}
-	var expired []*session
-	// Lazy cleanup has no background timer and retains closed-session tombstones
-	// only until their open token replay window expires.
+	// Live sessions own their idle timers. Sweep only closed entries.
 	if now.Sub(h.lastSweep) > 5*time.Second {
-		expired = h.sweepLocked(now)
+		h.sweepLocked(now)
 	}
 
 	s := h.sessions[key]
 	if s != nil {
 		h.mu.Unlock()
-		for _, old := range expired {
-			old.stop(net.ErrClosed)
-		}
 		if opening && (s.target != target || s.mode != mode) {
 			return nil, errors.New("session target mismatch")
 		}
@@ -206,37 +226,19 @@ func (h *Hub) getMode(ctx context.Context, token []byte, target string, mode Mod
 	}
 	if !opening || !validToken(token, now) {
 		h.mu.Unlock()
-		for _, old := range expired {
-			old.stop(net.ErrClosed)
-		}
 		return nil, errors.New("unknown or expired session")
 	}
 	maxSessions := h.MaxSessions
 	if maxSessions <= 0 {
 		maxSessions = 256
 	}
-	countSessions := func() (active, ownerTombstones int) {
-		for _, existing := range h.sessions {
-			if !existing.closed.Load() {
-				active++
-			} else if owner != "" && existing.owner == owner {
-				ownerTombstones++
-			}
-		}
-		return active, ownerTombstones
+	// Keep normal admission O(1), including failed dials and owner revocation.
+	if len(h.sessions) >= 4096 || h.tombstones[owner] >= maxOwnerTombstones {
+		h.sweepLocked(now)
 	}
-	active, ownerTombstones := countSessions()
-	if active >= maxSessions || len(h.sessions) >= 4096 || (owner != "" && ownerTombstones >= maxOwnerTombstones) {
-		// Sweep on demand before failing closed at capacity.
-		expired = append(expired, h.sweepLocked(now)...)
-		active, ownerTombstones = countSessions()
-		if active >= maxSessions || len(h.sessions) >= 4096 || (owner != "" && ownerTombstones >= maxOwnerTombstones) {
-			h.mu.Unlock()
-			for _, old := range expired {
-				old.stop(net.ErrClosed)
-			}
-			return nil, errors.New("session capacity reached")
-		}
+	if h.active >= maxSessions || len(h.sessions) >= 4096 || h.tombstones[owner] >= maxOwnerTombstones {
+		h.mu.Unlock()
+		return nil, errors.New("session capacity reached")
 	}
 	created := time.Unix(int64(binary.BigEndian.Uint64(token[:8])), 0)
 	tombstone := created.Add(tombstoneGrace)
@@ -244,26 +246,22 @@ func (h *Hub) getMode(ctx context.Context, token []byte, target string, mode Mod
 		tombstone = minTomb
 	}
 	s = &session{mode: mode, target: target, owner: owner, changed: make(chan struct{}), ready: make(chan struct{}), up: make(map[uint64]block), down: make(map[uint64]block)}
-	s.touched.Store(now.UnixNano())
 	s.tombstoneUntil.Store(tombstone.UnixNano())
-	s.idle = time.AfterFunc(lifetime, func() { s.stop(context.DeadlineExceeded) })
-	sessionCtx := context.Background()
+	parent := context.Background()
 	if h.SessionContext != nil {
-		sessionCtx = h.SessionContext(ctx)
+		parent = h.SessionContext(ctx)
 	}
-	stopOwner := context.AfterFunc(sessionCtx, func() { s.stop(context.Canceled) })
+	sessionCtx, cancelSession := context.WithCancel(parent)
+	// Install both callbacks before publishing the session, even if its
+	// owner has already been revoked.
 	s.mu.Lock()
-	if s.closed.Load() {
-		stopOwner()
-	} else {
-		s.stopOwner = stopOwner
-	}
-	s.mu.Unlock()
+	s.hub, s.lastActivity, s.cancel = h, now, cancelSession
+	s.idle = time.AfterFunc(lifetime, s.expire)
+	s.stopOwner = context.AfterFunc(sessionCtx, func() { s.stop(context.Canceled) })
 	h.sessions[key] = s
+	h.active++
 	h.mu.Unlock()
-	for _, old := range expired {
-		old.stop(net.ErrClosed)
-	}
+	s.mu.Unlock()
 	// Dial belongs to the session, not the first HTTP attempt; losing that attempt
 	// cannot create a second destination connection on a retry through another node.
 	go func() {
@@ -277,30 +275,26 @@ func (h *Hub) getMode(ctx context.Context, token []byte, target string, mode Mod
 			conn, err = h.DialExtended(dialCtx, sessionCtx, target, mode)
 		}
 		s.mu.Lock()
-		if s.closed.Load() {
-			if conn != nil {
-				conn.Close()
-			}
+		if err == nil && conn == nil {
 			err = net.ErrClosed
 		}
-		s.conn = conn
-		s.err = err
-		if err != nil {
-			s.closed.Store(true)
-			if s.stopOwner != nil {
-				s.stopOwner()
+		if err != nil || s.closed.Load() || sessionCtx.Err() != nil {
+			if err == nil {
+				err = net.ErrClosed
 			}
-			if s.idle != nil {
-				s.idle.Stop()
+			s.stopLocked(err)
+			close(s.ready)
+			if conn != nil {
+				_ = conn.Close()
 			}
+			return
 		}
+		s.conn = conn
 		close(s.ready)
 		s.signal()
 		s.mu.Unlock()
-		if err == nil {
-			go s.upload()
-			go s.download()
-		}
+		go s.upload()
+		go s.download()
 	}()
 	select {
 	case <-s.ready:
@@ -397,10 +391,7 @@ func (h *Hub) serveFrameWait(w http.ResponseWriter, r *http.Request, body []byte
 		http.Error(w, "session closed", 410)
 		return
 	}
-	s.touched.Store(time.Now().UnixNano())
-	if s.idle != nil {
-		s.idle.Reset(lifetime)
-	}
+	s.lastActivity = time.Now()
 	switch op {
 	case opOpen:
 		s.mu.Unlock()

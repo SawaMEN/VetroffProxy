@@ -4,6 +4,7 @@
 package common
 
 import (
+	"math/bits"
 	"time"
 
 	"github.com/apernet/quic-go/congestion"
@@ -42,22 +43,31 @@ func (p *Pacer) SentPacket(sendTime monotime.Time, size congestion.ByteCount) {
 	p.lastSentTime = sendTime
 }
 
-func (p *Pacer) Budget(now monotime.Time) congestion.ByteCount {
-	if p.lastSentTime.IsZero() {
-		return p.maxBurstSize()
+// credit caps the product before it can wrap after a long idle period.
+// Keep the common case small and use full precision at high rates.
+func credit(rate congestion.ByteCount, elapsed time.Duration, limit congestion.ByteCount) congestion.ByteCount {
+	if rate <= 0 || elapsed <= 0 || limit <= 0 {
+		return 0
 	}
-	budget := p.budgetAtLastSent + (p.getBandwidth()*congestion.ByteCount(now.Sub(p.lastSentTime).Nanoseconds()))/1e9
-	if budget < 0 { // protect against overflows
-		budget = congestion.ByteCount(1<<62 - 1)
+	hi, lo := bits.Mul64(uint64(rate), uint64(elapsed))
+	if hi == 0 {
+		return min(limit, congestion.ByteCount(lo/1e9))
 	}
-	return min(p.maxBurstSize(), budget)
+	if hi >= 1e9 {
+		return limit
+	}
+	q, _ := bits.Div64(hi, lo, 1e9)
+	return congestion.ByteCount(min(q, uint64(limit)))
 }
 
-func (p *Pacer) maxBurstSize() congestion.ByteCount {
-	return max(
-		congestion.ByteCount((maxBurstPacingDelayMultiplier*congestion.MinPacingDelay).Nanoseconds())*p.getBandwidth()/1e9,
-		maxBurstPackets*p.maxDatagramSize,
-	)
+func (p *Pacer) Budget(now monotime.Time) congestion.ByteCount {
+	rate := max(p.getBandwidth(), 1)
+	burst := max(credit(rate, maxBurstPacingDelayMultiplier*congestion.MinPacingDelay, 1<<62-1), maxBurstPackets*p.maxDatagramSize)
+	if p.lastSentTime.IsZero() {
+		return burst
+	}
+	current := min(p.budgetAtLastSent, burst)
+	return current + credit(rate, now.Sub(p.lastSentTime), burst-current)
 }
 
 // TimeUntilSend returns when the next packet should be sent.
@@ -67,7 +77,7 @@ func (p *Pacer) TimeUntilSend() monotime.Time {
 		return 0
 	}
 	diff := 1e9 * uint64(p.maxDatagramSize-p.budgetAtLastSent)
-	bw := uint64(p.getBandwidth())
+	bw := uint64(max(p.getBandwidth(), 1))
 	// We might need to round up this value.
 	// Otherwise, we might have a budget (slightly) smaller than the datagram size when the timer expires.
 	d := diff / bw

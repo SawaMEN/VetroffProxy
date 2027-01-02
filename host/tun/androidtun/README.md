@@ -146,3 +146,14 @@ transport and identity settings. Do not log or persist the object or
 its values. Unsupported non-default options are rejected. The Java
 integration adapter uses the identity-aware constructor and must never
 fall back to schema 1. This API requires a new native TUN AAR.
+
+## UDP size diagnostics
+
+The TUN relay applies the same per-destination limit as the SDK's
+`MaxUDPPayload` after any DNS address rewrite. A datagram above that
+limit is discarded individually. The next valid datagram can still use
+the same association. `TrafficJSON` exposes the number of these drops in
+`udp_oversize_drops.ipv4` and `udp_oversize_drops.ipv6`, grouped by the
+original TUN address family. Byte totals exclude discarded packets.
+These counters describe the encapsulation limit. They cannot measure the
+path MTU of a remote network.

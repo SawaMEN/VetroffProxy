@@ -176,6 +176,7 @@ func (c *Client) TransportStatus() enginestatus.Snapshot {
 	s.TCPCongestion, s.QUICCongestion = c.quic.tcpCC, c.quic.quicCC
 	if c.vat {
 		s.Transport = "vat"
+		s.VATUDP = c.EnableUDP
 	}
 	return s
 }

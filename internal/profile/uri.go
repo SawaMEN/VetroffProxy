@@ -95,7 +95,7 @@ func (c *Config) normalize() error {
 		c.Transport = "h2-connect"
 	}
 	if c.Transport == "vat" {
-		if !c.Bond || c.BondUDP || c.Padding || c.AdaptivePadding || c.Reality != nil ||
+		if !c.Bond || c.Padding || c.AdaptivePadding ||
 			(c.H3Fallback != "" && c.H3Fallback != "h2") {
 			return invalid()
 		}

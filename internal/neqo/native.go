@@ -197,7 +197,8 @@ func (e *serverEngine) close() {
 }
 
 func (e *serverEngine) input(remote, local netip.AddrPort, packet []byte) error {
-	addr := putFields(remote.String(), local.String())
+	// Input and output are synchronous calls serialized by the actor.
+	addr := encodePacketAddresses(e.remote[:0], remote, local)
 	if C.ftn_server_input(e.p, ptr(addr), C.size_t(len(addr)), ptr(packet), C.size_t(len(packet))) < 0 {
 		return errProtocol
 	}

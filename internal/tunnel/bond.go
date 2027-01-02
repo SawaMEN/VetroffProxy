@@ -38,7 +38,7 @@ func (c *Client) BondMetrics() []bond.BondPathMetric {
 // ConfigureVAT selects a single logical Bond session across native H3 and H2.
 // Configure the authenticated transports first, then enable Bond as usual.
 func (c *Client) ConfigureVAT() error {
-	if c.managed != nil || c.reality != nil || c.nativeTransport != "h3-connect" || !c.quic.fallback || c.bondClient != nil || c.bondDiscovery != nil {
+	if c.managed != nil || c.nativeTransport != "h3-connect" || !c.quic.fallback || c.bondClient != nil || c.bondDiscovery != nil {
 		return errors.New("VAT requires native HTTP/3 with HTTP/2 recovery")
 	}
 	c.vat = true
@@ -47,8 +47,8 @@ func (c *Client) ConfigureVAT() error {
 
 func (c *Client) configureBondScheduling() error {
 	if c.vat {
-		if c.EnableUDP || c.UDPStreaming || c.UDPMultiNode || c.BondLanes || c.Padding || c.AdaptivePadding {
-			return errors.New("VAT requires TCP-only Bond records without padding or persistent lanes")
+		if (c.UDPStreaming && !c.EnableUDP) || c.UDPMultiNode || c.BondLanes || c.Padding || c.AdaptivePadding {
+			return errors.New("VAT requires Bond records without independent UDP routes, padding or persistent lanes")
 		}
 		c.BondAdaptive, c.BondAutoTune = true, true
 		if c.BondTraffic == "" || c.BondTraffic == "builtin" {
@@ -100,7 +100,7 @@ func (c *Client) EnableBond() error {
 	if c.FallbackAttemptTimeout > 0 && c.FallbackAttemptTimeout < 100*time.Millisecond {
 		return errors.New(i18n.Text("bond attempt timeout must be at least 100ms"))
 	}
-	c.bondClient = &bond.Client{VAT: c.vat, RetryableH3: retryableBondH3, Endpoints: append([]*url.URL{c.ServerURL}, c.fallbackServers...), Transport: c.transport, Username: c.Username, Password: c.Password, AttemptTimeout: c.FallbackAttemptTimeout, SetupTimeout: c.ConnectTimeout, Pipeline: c.BondPipeline, PersistentLanes: c.BondLanes, Adaptive: c.BondAdaptive, AutoTune: c.BondAutoTune, TrafficMode: c.BondTraffic}
+	c.bondClient = &bond.Client{VAT: c.vat, OnVATUploadACK: c.status.VATUploadACK, OnVATRecovered: c.status.VATRecovered, RetryableH3: retryableBondH3, Endpoints: append([]*url.URL{c.ServerURL}, c.fallbackServers...), Transport: c.transport, Username: c.Username, Password: c.Password, AttemptTimeout: c.FallbackAttemptTimeout, SetupTimeout: c.ConnectTimeout, Pipeline: c.BondPipeline, PersistentLanes: c.BondLanes, Adaptive: c.BondAdaptive, AutoTune: c.BondAutoTune, TrafficMode: c.BondTraffic}
 	return nil
 }
 func (c *Client) handleBondContext(ctx context.Context, conn net.Conn, target string) {

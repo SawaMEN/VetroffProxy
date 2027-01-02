@@ -29,15 +29,16 @@ const maxAccounts = 4096
 const reservation = int64(1 << 20)
 
 type User struct {
-	ID                string  `json:"id"`
-	Username          string  `json:"username"`
-	Password          string  `json:"password"`
-	Disabled          bool    `json:"disabled,omitempty"`
-	MaxRequests       int     `json:"max_requests,omitempty"`
-	MaxTunnels        int     `json:"max_tunnels,omitempty"`
-	RequestsPerSecond float64 `json:"requests_per_second,omitempty"`
-	Burst             int     `json:"burst,omitempty"`
-	QuotaBytes        int64   `json:"quota_bytes,omitempty"` // Combined target upload/download; 0 is unlimited.
+	ID                  string  `json:"id"`
+	Username            string  `json:"username"`
+	Password            string  `json:"password"`
+	Disabled            bool    `json:"disabled,omitempty"`
+	MaxRequests         int     `json:"max_requests,omitempty"`
+	MaxTunnels          int     `json:"max_tunnels,omitempty"`
+	RequestsPerSecond   float64 `json:"requests_per_second,omitempty"`
+	Burst               int     `json:"burst,omitempty"`
+	UDPPacketsPerSecond int     `json:"udp_packets_per_second,omitempty"`
+	QuotaBytes          int64   `json:"quota_bytes,omitempty"` // Combined target upload/download; 0 is unlimited.
 }
 type Document struct {
 	Version           int     `json:"v"`
@@ -69,6 +70,8 @@ type account struct {
 	charged, available, pending, inflight, used int64
 	requests, tunnels                           int
 	rate                                        bucket
+	udpSend, udpReply                           bucket
+	udpDrops                                    uint64
 }
 type grant struct {
 	owner              *Controller
@@ -95,6 +98,7 @@ type Controller struct {
 }
 type Stats struct {
 	ID             string `json:"id"`
+	UDPDrops       uint64 `json:"udp_rate_drops,omitempty"`
 	Disabled       bool   `json:"disabled"`
 	ActiveRequests int    `json:"active_requests"`
 	ActiveTunnels  int    `json:"active_tunnels"`
@@ -163,7 +167,7 @@ func normalize(d Document) (Document, error) {
 		if u.Burst == 0 {
 			u.Burst = 200
 		}
-		if u.MaxRequests < 1 || u.MaxRequests > 4096 || u.MaxTunnels < 1 || u.MaxTunnels > 4096 || !validRate(u.RequestsPerSecond, u.Burst) {
+		if u.UDPPacketsPerSecond < 0 || u.UDPPacketsPerSecond > 1000000 || u.MaxRequests < 1 || u.MaxRequests > 4096 || u.MaxTunnels < 1 || u.MaxTunnels > 4096 || !validRate(u.RequestsPerSecond, u.Burst) {
 			return d, ErrConfig
 		}
 	}
@@ -291,7 +295,7 @@ func (c *Controller) Snapshot() Snapshot {
 	s := Snapshot{Persistent: c.statePath != "", Users: make([]Stats, 0, len(c.users)), Rejected: c.rejected, StateFailed: c.failed}
 	for _, g := range c.users {
 		a := g.account
-		s.Users = append(s.Users, Stats{ID: g.config.ID, Disabled: g.config.Disabled, ActiveRequests: a.requests, ActiveTunnels: a.tunnels, Bytes: a.used, ChargedBytes: a.charged, QuotaBytes: g.config.QuotaBytes})
+		s.Users = append(s.Users, Stats{ID: g.config.ID, UDPDrops: a.udpDrops, Disabled: g.config.Disabled, ActiveRequests: a.requests, ActiveTunnels: a.tunnels, Bytes: a.used, ChargedBytes: a.charged, QuotaBytes: g.config.QuotaBytes})
 	}
 	sort.Slice(s.Users, func(i, j int) bool { return s.Users[i].ID < s.Users[j].ID })
 	return s
@@ -301,6 +305,38 @@ type grantKey struct{}
 
 func from(ctx context.Context) *grant        { g, _ := ctx.Value(grantKey{}).(*grant); return g }
 func Authenticated(ctx context.Context) bool { g := from(ctx); return g != nil && g.ctx.Err() == nil }
+
+// AllowUDP shares independent request and reply budgets across all UDP
+// associations of a managed account. It is an optional post-authentication
+// control and never replaces HTTP admission, destination checks or quotas.
+func AllowUDP(ctx context.Context, reply bool) bool {
+	g := from(ctx)
+	if g == nil {
+		return true
+	}
+	if g.ctx.Err() != nil {
+		return false
+	}
+	limit := g.config.UDPPacketsPerSecond
+	if limit == 0 {
+		return true
+	}
+	c, a := g.owner, g.account
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.failed || g.ctx.Err() != nil {
+		return false
+	}
+	b := &a.udpSend
+	if reply {
+		b = &a.udpReply
+	}
+	if b.take(time.Now(), float64(limit), limit) {
+		return true
+	}
+	a.udpDrops++
+	return false
+}
 
 // Scope detaches HTTP request cancellation while retaining the authenticated
 // owner's revocation lifetime, for paired carriers and retryable bond sessions.

@@ -76,10 +76,13 @@ func Current() Info {
 		quicBackends = []string{"neqo"}
 	}
 	stability := map[string]string{"xhttp-stream-one": "stable", "xhttp-stream-up": "stable", "xhttp-packet-up": "stable", "bond": "stable", "bond-lanes": "stable", "bond-adaptive": "stable", "bond-autotune": "stable", "bond-traffic": "stable", "bond-route-smart": "stable"}
+	stability["udp-user-rate"] = "experimental"
+	stability["vat-udp"] = "experimental"
 	if NSSAvailable && nsstls.RealityAvailable() {
 		stability["nss-reality"] = "experimental"
 		if neqo.Available && nsstls.RealityQUICAvailable() {
 			stability["neqo-reality-quic-v1"] = "experimental"
+			stability["vat-reality"] = "experimental"
 		}
 	}
 	return Info{FeatureStability: stability, SDKSchema: SDKSchema, ProcessSchema: ProcessSchema, Product: "protocol-core", IntegrationSchema: 1, TransportEngines: engines, QUICBackends: quicBackends, NeqoVersion: neqoVersion, NeqoRevision: neqoRevision, NSSVersion: linkedNSSVersion(), Schema: 1, Version: Version, Commit: Commit, BuildDate: BuildDate, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Variant: Variant, GoVersion: runtime.Version(), BuildFlavor: Flavor, TLSBackends: backends, DefaultTLSBackend: defaultBackend, ProtocolDraft: ProtocolDraft, Experimental: true, Dirty: Dirty != "false"}

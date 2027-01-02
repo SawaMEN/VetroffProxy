@@ -171,7 +171,7 @@ func (s *Server) ServeHTTPSContext(ctx context.Context, listener net.Listener, c
 			return reality.ErrConfig
 		}
 		var err error
-		cfg, err = reality.LoadServer(config.RealityFile)
+		cfg, err = reality.LoadServerWithCache(config.RealityFile, s.replay)
 		if err != nil {
 			return err
 		}
@@ -242,7 +242,7 @@ func (s *Server) ServeHTTP3Context(ctx context.Context, socket net.PacketConn, c
 		if !nsstls.RealityQUICAvailable() {
 			return reality.ErrUnavailable
 		}
-		identity, loadErr := reality.LoadServer(config.RealityFile)
+		identity, loadErr := reality.LoadServerWithCache(config.RealityFile, s.replay)
 		if loadErr != nil {
 			return loadErr
 		}

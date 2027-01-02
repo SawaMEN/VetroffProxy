@@ -43,6 +43,38 @@ func TestCombinationLinks(t *testing.T) {
 	}
 }
 
+func TestVATRealityLinkPolicy(t *testing.T) {
+	cfg := v2Identity(t)
+	cfg.Transport = "vat"
+	cfg.EnableUDP = true
+	link, err := ft.ClientConfigToLink(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ft.ClientConfigFromLink(link)
+	if err != nil || got.Reality == nil || got.Reality.ServerName != "private.example" || !got.Bond || !got.EnableUDP {
+		t.Fatal("lost VAT identity", err)
+	}
+	if !nsstls.RealityQUICAvailable() && ft.ValidateClientConfig(got) == nil {
+		t.Fatal("accepted unavailable REALITY backend")
+	}
+	for _, change := range []func(*ft.ClientConfig){
+		func(c *ft.ClientConfig) { c.TLSBackend = "go" },
+		func(c *ft.ClientConfig) { c.QUICBackend = "quic-go" },
+		func(c *ft.ClientConfig) { c.ServerName = "other.example" },
+		func(c *ft.ClientConfig) { c.H3Fallback = "none" },
+	} {
+		bad := got
+		change(&bad)
+		if ft.ValidateClientConfig(bad) == nil {
+			t.Fatal("accepted incompatible identity or transport")
+		}
+		if _, err := ft.ClientConfigToLink(bad); err == nil {
+			t.Fatal("exported incompatible VAT identity")
+		}
+	}
+}
+
 func TestRealityCombinationLoopback(t *testing.T) {
 	if !nsstls.RealityAvailable() {
 		t.Skip("requires native REALITY")
@@ -205,6 +237,19 @@ func TestRealityCombinationLoopback(t *testing.T) {
 		}
 		count++
 		go func() { servers <- s.ServeHTTP3Context(ctx, udp, ft.ServerHTTPSConfig{RealityFile: serverPath}) }()
+		t.Run("vat-reality", func(t *testing.T) {
+			cfg := base
+			cfg.Transport, cfg.Padding, cfg.AdaptivePadding = "vat", false, false
+			c, err := ft.NewClient(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			exchange(t, c)
+			if status := c.Status(); status.Security != "reality" || status.H3Selected == 0 || status.H2Selected != 0 {
+				t.Fatal(status)
+			}
+		})
 		t.Run("h3-authentication", func(t *testing.T) {
 			for _, valid := range []bool{true, false} {
 				cfg := base

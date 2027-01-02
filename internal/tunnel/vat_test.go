@@ -16,7 +16,12 @@ import (
 
 func enableTestVAT(t *testing.T, c *Client) {
 	t.Helper()
-	c.FallbackAttemptTimeout = 800 * time.Millisecond
+	// Leave room for a QUIC handshake under -race after the fixture starts
+	// serving its previously silent socket. Stay well below the 30 s cooldown.
+	if err := c.SetQUICBackend("quic-go", true, 750*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	c.FallbackAttemptTimeout = 1400 * time.Millisecond
 	if err := c.ConfigureVAT(); err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +212,117 @@ func TestVATRecoversFromH2BeforeHandshakeCooldown(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, err := io.ReadAll(stream)
+	status := c.TransportStatus()
+	if status.VATH3Recoveries != 1 || status.VATH3UploadACKs != 1 || status.VATH2UploadACKs != 0 {
+		t.Fatalf("expected a single confirmed H3 upload before cooldown: %+v", status)
+	}
 	if err != nil || string(data) != "payload" || seen.h2.Load() != 1 || seen.h3.Load() != 1 || dials.Load() != 1 {
 		t.Fatalf("H2=%d H3=%d bytes=%d dials=%d err=%v", seen.h2.Load(), seen.h3.Load(), len(data), dials.Load(), err)
+	}
+}
+
+func TestVATUDPRecoversWithoutDuplicateOrRebinding(t *testing.T) {
+	for _, failOn := range []int{2, 3} {
+		t.Run(map[int]string{2: "H2toH3", 3: "H3toH2"}[failOn], func(t *testing.T) {
+			dst, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer dst.Close()
+			server, seen := vatAckLossServer(t, failOn)
+			server.EnableUDP = true
+			c, start := goH3Fixture(t, "h3-connect", true, server)
+			if failOn == 3 {
+				start()
+			}
+			c.EnableUDP, c.UDPStreaming = true, true
+			enableTestVAT(t, c)
+			ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+			defer cancel()
+			u, err := c.OpenUDP(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer u.Close()
+			if failOn == 2 {
+				start()
+			}
+			var source string
+			for i, payload := range [][]byte{[]byte("first"), {}, bytes.Repeat([]byte{7}, 1222), []byte("last")} {
+				if i == 1 {
+					// A parallel read can win the single H3 recovery trial while
+					// the original upload is acknowledged on H2. Do not wait
+					// for a second upload before actually sending it.
+					for {
+						s := c.TransportStatus()
+						if (failOn == 2 && s.VATH3Recoveries > 0) || (failOn == 3 && s.VATH2UploadACKs > 0) {
+							break
+						}
+						select {
+						case <-ctx.Done():
+							t.Fatalf("no recovery, H2=%d H3=%d status=%+v", seen.h2.Load(), seen.h3.Load(), s)
+						case <-time.After(5 * time.Millisecond):
+						}
+					}
+				}
+				if i == 2 {
+					// Check the return path before explicitly resetting route quality.
+					select {
+					case <-seen.recovered:
+					case <-ctx.Done():
+						t.Fatalf("upload stayed on the old path: %+v", c.TransportStatus())
+					}
+					c.NotifyNetworkChange()
+				}
+				if err := u.Send(ctx, Datagram{Address: dst.LocalAddr().String(), Payload: payload}); err != nil {
+					t.Fatal(err)
+				}
+				_ = dst.SetReadDeadline(time.Now().Add(4 * time.Second))
+				var buf [1300]byte
+				n, peer, err := dst.ReadFromUDP(buf[:])
+				if err != nil || !bytes.Equal(buf[:n], payload) {
+					t.Fatalf("packet %d out of order or duplicated: %v", i, err)
+				}
+				if i == 0 {
+					source = peer.String()
+				} else if peer.String() != source {
+					t.Fatal("changed UDP exit socket")
+				}
+				if _, err := dst.WriteToUDP(buf[:n], peer); err != nil {
+					t.Fatal(err)
+				}
+				got, err := u.Receive(ctx)
+				if err != nil || !bytes.Equal(got.Payload, payload) || got.Address != dst.LocalAddr().String() {
+					t.Fatal("bad reply", i, err)
+				}
+			}
+			s := c.TransportStatus()
+			if !s.VATUDP || s.NetworkChanges == 0 || (failOn == 2 && s.VATH3UploadACKs == 0) || (failOn == 3 && s.VATH2UploadACKs == 0) {
+				t.Fatalf("missing VAT recovery observations: %+v", s)
+			}
+			if seen.h2.Load() == 0 || seen.h3.Load() == 0 {
+				t.Fatal("both paths required")
+			}
+		})
+	}
+}
+
+func TestVATUDPRequiresHubOptIn(t *testing.T) {
+	s := &Server{Username: "alice", Password: "secret"}
+	hub := s.NewBondHub()
+	defer hub.Close()
+	s.Bond = hub
+	c, start := goH3Fixture(t, "h3-connect", true, s)
+	start()
+	c.EnableUDP = true
+	enableTestVAT(t, c)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if u, err := c.OpenUDP(ctx); err == nil {
+		u.Close()
+		t.Fatal("hub did not allow UDP")
+	}
+	if c.TransportStatus().H2Selected != 0 {
+		t.Fatal("unexpected downgrade")
 	}
 }

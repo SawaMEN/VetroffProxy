@@ -113,7 +113,7 @@ func TestSetupAndJoinProduceUsablePrivateProfiles(t *testing.T) {
 }
 
 func TestSetupNativeTransports(t *testing.T) {
-	for _, mode := range []string{"h2-connect", "h2-post", "wss", "h3-post", "h3-connect", "xhttp-stream-one", "xhttp-stream-up", "xhttp-packet-up"} {
+	for _, mode := range []string{"h2-connect", "h2-post", "wss", "h3-post", "h3-connect", "vat", "xhttp-stream-one", "xhttp-stream-up", "xhttp-packet-up"} {
 		t.Run(mode, func(t *testing.T) {
 			o := fixture(t, "main.example")
 			o.Transport = mode
@@ -130,7 +130,7 @@ func TestSetupNativeTransports(t *testing.T) {
 			}
 			p, err := profile.Read(f)
 			f.Close()
-			if err != nil || p.Transport != mode || (config.H3Listen != "") != (mode == "h3-post" || mode == "h3-connect") {
+			if err != nil || p.Transport != mode || (config.H3Listen != "") != (mode == "vat" || mode == "h3-post" || mode == "h3-connect") {
 				t.Fatal("inconsistent native profile", err)
 			}
 			join := fixture(t, "relay.example")
@@ -139,7 +139,7 @@ func TestSetupNativeTransports(t *testing.T) {
 				t.Fatal(err)
 			}
 			relay, err := ReadServer(filepath.Join(join.Output, "server.json"))
-			if err != nil || (relay.H3Listen != "") != (mode == "h3-post" || mode == "h3-connect") {
+			if err != nil || (relay.H3Listen != "") != (mode == "vat" || mode == "h3-post" || mode == "h3-connect") {
 				t.Fatal("joined transport listener", err)
 			}
 		})
@@ -325,5 +325,25 @@ func TestServerJSONExplicitOptions(t *testing.T) {
 		if (err == nil) != tc.valid || cfg.Padding != tc.padding || cfg.AllowPrivate != tc.private {
 			t.Errorf("unexpected server options for %q: %v", tc.extra, err)
 		}
+	}
+}
+
+func TestSetupVATStaticUDP(t *testing.T) {
+	o := fixture(t, "main.example")
+	o.VATStatic, o.EnableUDP = true, true
+	if err := Generate(o); err == nil {
+		t.Fatal("static accepted outside VAT")
+	}
+	o.Transport = "vat"
+	if err := Generate(o); err != nil {
+		t.Fatal(err)
+	}
+	c, err := ReadServer(filepath.Join(o.Output, "server.json"))
+	if err != nil || c.Listen != c.H3Listen || !c.EnableUDP || !c.BondHub {
+		t.Fatal("bad server", err)
+	}
+	p, err := profile.ReadSecretFile(filepath.Join(o.Output, "connection.txt"))
+	if err != nil || p.Discover || !p.Bond || !p.BondUDP || p.Transport != "vat" || len(p.Servers) != 1 {
+		t.Fatal("bad Android link", err)
 	}
 }

@@ -98,6 +98,10 @@ Addresses use host:port, with bracketed IPv6. Names resolve at the exit; replies
 contain numeric addresses. Zoned IPv6 is unsupported.
 `MaxUDPDatagram` is 1232 encoded bytes **including the address header**:
 maximum payload 1222 bytes for IPv4, 1210 for IPv6, variable for names.
+Call `MaxUDPPayload(address)` in Go or the Android SDK for the exact encoded
+payload limit. This calculation performs no DNS lookup or path MTU measurement.
+For VAT with protected sockets use an explicit origin and disable discovery.
+The server must allow UDP on the same Bond hub for both carriers.
 An invalid/oversized Send does not close an otherwise healthy association.
 
 The client queues at most 32 replies and remembers 64 requested destinations.

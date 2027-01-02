@@ -197,7 +197,7 @@ func TestVATProfileWithBondExtensions(t *testing.T) {
 	}
 	for _, change := range []func(*Config){
 		func(c *Config) { c.H3Fallback = "none" },
-		func(c *Config) { c.BondUDP = true },
+		func(c *Config) { c.BondUDP, c.Bond = true, false },
 		func(c *Config) { c.Bond = false },
 		func(c *Config) { c.Padding = true },
 		func(c *Config) { c.AdaptivePadding = true },
